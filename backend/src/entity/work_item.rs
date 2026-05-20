@@ -1,0 +1,103 @@
+use chrono::{DateTime, FixedOffset, NaiveDate};
+use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "work_items")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i64,
+
+    pub project_id: i64,
+    pub iteration_id: Option<i64>,
+
+    /// 全局唯一 key，例如 "WEB-12"
+    #[sea_orm(unique, indexed)]
+    pub key: String,
+
+    /// "requirement" | "task" | "bug"
+    pub r#type: String,
+
+    pub title: String,
+
+    #[sea_orm(column_type = "Text", nullable)]
+    pub description: Option<String>,
+
+    /// "backlog" | "doing" | "reviewing" | "done"
+    pub status: String,
+
+    /// "p0" | "p1" | "p2" | "p3"
+    pub priority: String,
+
+    pub assignee_id: Option<i64>,
+    pub reporter_id: i64,
+
+    pub estimate_hours: Option<f32>,
+    pub start_date: Option<NaiveDate>,
+    pub due_date: Option<NaiveDate>,
+
+    /// 类型特有的额外字段（Bug 的 severity / reproduce_steps 等）。
+    #[sea_orm(column_type = "JsonBinary")]
+    pub extras: JsonValue,
+
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+    pub deleted_at: Option<DateTime<FixedOffset>>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::project::Entity",
+        from = "Column::ProjectId",
+        to = "super::project::Column::Id"
+    )]
+    Project,
+    #[sea_orm(
+        belongs_to = "super::iteration::Entity",
+        from = "Column::IterationId",
+        to = "super::iteration::Column::Id"
+    )]
+    Iteration,
+}
+
+impl Related<super::project::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Project.def()
+    }
+}
+impl Related<super::iteration::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Iteration.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+
+// 类型
+pub const TYPE_REQUIREMENT: &str = "requirement";
+pub const TYPE_TASK: &str = "task";
+pub const TYPE_BUG: &str = "bug";
+pub const ALL_TYPES: &[&str] = &[TYPE_REQUIREMENT, TYPE_TASK, TYPE_BUG];
+
+// 状态
+pub const STATUS_BACKLOG: &str = "backlog";
+pub const STATUS_DOING: &str = "doing";
+pub const STATUS_REVIEWING: &str = "reviewing";
+pub const STATUS_DONE: &str = "done";
+pub const ALL_STATUSES: &[&str] =
+    &[STATUS_BACKLOG, STATUS_DOING, STATUS_REVIEWING, STATUS_DONE];
+
+// 优先级
+pub const ALL_PRIORITIES: &[&str] = &["p0", "p1", "p2", "p3"];
+
+pub fn is_valid_type(t: &str) -> bool {
+    ALL_TYPES.contains(&t)
+}
+pub fn is_valid_status(s: &str) -> bool {
+    ALL_STATUSES.contains(&s)
+}
+pub fn is_valid_priority(p: &str) -> bool {
+    ALL_PRIORITIES.contains(&p)
+}

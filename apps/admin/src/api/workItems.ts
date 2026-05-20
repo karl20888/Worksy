@@ -1,0 +1,112 @@
+import client from './client'
+
+export type WorkItemType = 'requirement' | 'task' | 'bug'
+export type WorkItemStatus = 'backlog' | 'doing' | 'reviewing' | 'done'
+export type WorkItemPriority = 'p0' | 'p1' | 'p2' | 'p3'
+
+export interface WorkItem {
+  id: number
+  project_id: number
+  iteration_id: number | null
+  key: string
+  type: WorkItemType
+  title: string
+  description: string | null
+  status: WorkItemStatus
+  priority: WorkItemPriority
+  assignee_id: number | null
+  reporter_id: number
+  estimate_hours: number | null
+  start_date: string | null
+  due_date: string | null
+  extras: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateWorkItemPayload {
+  type: WorkItemType
+  title: string
+  description?: string
+  priority?: WorkItemPriority
+  assignee_id?: number | null
+  iteration_id?: number | null
+  estimate_hours?: number
+  start_date?: string
+  due_date?: string
+  extras?: Record<string, unknown>
+}
+
+export interface UpdateWorkItemPayload {
+  title?: string
+  description?: string
+  status?: WorkItemStatus
+  priority?: WorkItemPriority
+  assignee_id?: number | null
+  iteration_id?: number | null
+  estimate_hours?: number | null
+  start_date?: string | null
+  due_date?: string | null
+  extras?: Record<string, unknown>
+}
+
+export interface ListWorkItemsQuery {
+  type?: WorkItemType
+  status?: WorkItemStatus
+  iteration_id?: number
+  assignee?: string // "me" | "unassigned" | numeric id
+  q?: string
+}
+
+export async function listWorkItems(projectId: number, query: ListWorkItemsQuery = {}) {
+  const { data } = await client.get<WorkItem[]>(`/projects/${projectId}/work-items`, {
+    params: query,
+  })
+  return data
+}
+
+export async function createWorkItem(projectId: number, payload: CreateWorkItemPayload) {
+  const { data } = await client.post<WorkItem>(`/projects/${projectId}/work-items`, payload)
+  return data
+}
+
+export async function getWorkItem(id: number) {
+  const { data } = await client.get<WorkItem>(`/work-items/${id}`)
+  return data
+}
+
+export async function updateWorkItem(id: number, payload: UpdateWorkItemPayload) {
+  const { data } = await client.patch<WorkItem>(`/work-items/${id}`, payload)
+  return data
+}
+
+export async function deleteWorkItem(id: number) {
+  await client.delete(`/work-items/${id}`)
+}
+
+// ============ 视觉辅助 ============
+
+export const STATUS_META: Record<
+  WorkItemStatus,
+  { label: string; color: string; bg: string }
+> = {
+  backlog: { label: '待办', color: '#909399', bg: '#f4f4f5' },
+  doing: { label: '进行中', color: '#409eff', bg: '#ecf5ff' },
+  reviewing: { label: '待评审', color: '#e6a23c', bg: '#fdf6ec' },
+  done: { label: '已完成', color: '#67c23a', bg: '#f0f9eb' },
+}
+
+export const TYPE_META: Record<WorkItemType, { label: string; color: string; icon: string }> = {
+  requirement: { label: '需求', color: '#67c23a', icon: 'Document' },
+  task: { label: '任务', color: '#409eff', icon: 'Memo' },
+  bug: { label: 'Bug', color: '#f56c6c', icon: 'WarnTriangleFilled' },
+}
+
+export const PRIORITY_META: Record<WorkItemPriority, { label: string; color: string }> = {
+  p0: { label: 'P0', color: '#f56c6c' },
+  p1: { label: 'P1', color: '#e6a23c' },
+  p2: { label: 'P2', color: '#409eff' },
+  p3: { label: 'P3', color: '#909399' },
+}
+
+export const STATUS_ORDER: WorkItemStatus[] = ['backlog', 'doing', 'reviewing', 'done']

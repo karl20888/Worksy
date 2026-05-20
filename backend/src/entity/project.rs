@@ -1,0 +1,70 @@
+use chrono::{DateTime, FixedOffset};
+use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "projects")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i64,
+
+    pub org_id: i64,
+
+    /// 项目编码，全大写 2-6 字符，作为工作项 key 前缀（如 "ABC-1"）。
+    #[sea_orm(unique, indexed)]
+    pub key: String,
+
+    pub name: String,
+
+    #[sea_orm(column_type = "Text", nullable)]
+    pub description: Option<String>,
+
+    /// "active" | "archived"
+    pub status: String,
+
+    pub owner_id: i64,
+
+    /// 下一个工作项编号种子；写入工作项时原子 +1。
+    pub next_work_item_seq: i64,
+
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+    pub deleted_at: Option<DateTime<FixedOffset>>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::user::Entity",
+        from = "Column::OwnerId",
+        to = "super::user::Column::Id"
+    )]
+    Owner,
+    #[sea_orm(has_many = "super::project_member::Entity")]
+    Members,
+    #[sea_orm(has_many = "super::iteration::Entity")]
+    Iterations,
+    #[sea_orm(has_many = "super::work_item::Entity")]
+    WorkItems,
+}
+
+impl Related<super::project_member::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Members.def()
+    }
+}
+impl Related<super::iteration::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Iterations.def()
+    }
+}
+impl Related<super::work_item::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::WorkItems.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+
+pub const STATUS_ACTIVE: &str = "active";
+pub const STATUS_ARCHIVED: &str = "archived";

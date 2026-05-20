@@ -1,0 +1,64 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import {
+  fetchMe as apiFetchMe,
+  login as apiLogin,
+  register as apiRegister,
+  type LoginPayload,
+  type PublicUser,
+  type RegisterPayload,
+} from '@/api/auth'
+
+const TOKEN_KEY = 'worksy_token'
+
+export const useAuthStore = defineStore('auth', () => {
+  const token = ref<string | null>(localStorage.getItem(TOKEN_KEY))
+  const user = ref<PublicUser | null>(null)
+
+  const isAuthenticated = computed(() => !!token.value)
+  const isSuperAdmin = computed(() => user.value?.system_role === 'super_admin')
+
+  function setToken(value: string | null) {
+    token.value = value
+    if (value) {
+      localStorage.setItem(TOKEN_KEY, value)
+    } else {
+      localStorage.removeItem(TOKEN_KEY)
+    }
+  }
+
+  async function login(payload: LoginPayload) {
+    const result = await apiLogin(payload)
+    setToken(result.token)
+    user.value = result.user
+    return result.user
+  }
+
+  async function register(payload: RegisterPayload) {
+    const result = await apiRegister(payload)
+    setToken(result.token)
+    user.value = result.user
+    return result.user
+  }
+
+  async function fetchMe() {
+    user.value = await apiFetchMe()
+    return user.value
+  }
+
+  function logout() {
+    setToken(null)
+    user.value = null
+  }
+
+  return {
+    token,
+    user,
+    isAuthenticated,
+    isSuperAdmin,
+    login,
+    register,
+    fetchMe,
+    logout,
+  }
+})

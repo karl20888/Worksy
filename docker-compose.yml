@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: worksy-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: worksy
+      POSTGRES_PASSWORD: worksy
+      POSTGRES_DB: worksy
+      TZ: Asia/Shanghai
+    ports:
+      # 宿主机 5432/5433 已被其他服务占用，本仓库用 5434
+      - "5434:5432"
+    volumes:
+      - worksy_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U worksy -d worksy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  worksy_pg_data:

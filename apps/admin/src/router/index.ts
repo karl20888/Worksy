@@ -1,0 +1,127 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/auth',
+    component: () => import('@/layouts/AuthLayout.vue'),
+    meta: { public: true },
+    children: [
+      { path: '', redirect: '/auth/login' },
+      {
+        path: 'login',
+        name: 'login',
+        component: () => import('@/views/auth/Login.vue'),
+      },
+      {
+        path: 'register',
+        name: 'register',
+        component: () => import('@/views/auth/Register.vue'),
+      },
+    ],
+  },
+  {
+    path: '/',
+    component: () => import('@/layouts/DefaultLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'workspace',
+        component: () => import('@/views/workspace/Index.vue'),
+      },
+      {
+        path: 'projects',
+        name: 'projects',
+        component: () => import('@/views/project/ProjectList.vue'),
+      },
+      {
+        path: 'dashboard',
+        component: () => import('@/views/dashboard/DashboardLayout.vue'),
+        children: [
+          { path: '', redirect: { name: 'dashboard-overview' } },
+          {
+            path: 'overview',
+            name: 'dashboard-overview',
+            component: () => import('@/views/dashboard/BossOverview.vue'),
+          },
+          {
+            path: 'gantt',
+            name: 'dashboard-gantt',
+            component: () => import('@/views/dashboard/BossGantt.vue'),
+          },
+          {
+            path: 'burndown',
+            name: 'dashboard-burndown',
+            component: () => import('@/views/dashboard/BurndownView.vue'),
+          },
+        ],
+      },
+      {
+        path: 'projects/:id',
+        component: () => import('@/views/project/ProjectLayout.vue'),
+        children: [
+          { path: '', redirect: { name: 'project-overview' } },
+          {
+            path: 'overview',
+            name: 'project-overview',
+            component: () => import('@/views/project/ProjectOverview.vue'),
+          },
+          {
+            path: 'board',
+            name: 'project-board',
+            component: () => import('@/views/project/ProjectBoard.vue'),
+          },
+          {
+            path: 'list',
+            name: 'project-list',
+            component: () => import('@/views/project/ProjectWorkItems.vue'),
+          },
+          {
+            path: 'iterations',
+            name: 'project-iterations',
+            component: () => import('@/views/project/ProjectIterations.vue'),
+          },
+          {
+            path: 'docs',
+            name: 'project-docs',
+            component: () => import('@/views/project/ProjectDocs.vue'),
+          },
+          {
+            path: 'gantt',
+            name: 'project-gantt',
+            component: () => import('@/views/project/ProjectGantt.vue'),
+          },
+          {
+            path: 'members',
+            name: 'project-members',
+            component: () => import('@/views/project/ProjectMembers.vue'),
+          },
+        ],
+      },
+    ],
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/',
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  const isPublic = to.matched.some((r) => r.meta?.public)
+
+  if (!isPublic && !auth.isAuthenticated) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  if (isPublic && auth.isAuthenticated && to.name !== undefined) {
+    return { name: 'workspace' }
+  }
+  return true
+})
+
+export default router

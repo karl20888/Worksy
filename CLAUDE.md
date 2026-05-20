@@ -1,0 +1,146 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 项目概述
+
+**Worksy** — 面向小团队的敏捷协作工作台。
+**项目 → 迭代 → 需求/任务/Bug → 文档 → 通知/邮件 → 老板驾驶舱** 一站搞定。零外部中间件：单 Rust 进程 + 单 PostgreSQL 即可跑通。
+
+```
+working/
+├── backend/         Rust + Axum + SeaORM + PostgreSQL
+├── apps/admin/      Vue 3 + Vite + Element Plus 管理后台
+└── docker-compose.yml  本地 PostgreSQL (端口 5434)
+```
+
+完整设计计划：`/home/karl/.claude/plans/bug-toasty-iverson.md`
+
+## 常用命令
+
+### 数据库
+
+```bash
+docker compose up -d            # 启动 PostgreSQL（端口 5434）
+docker compose down             # 停止
+docker compose down -v          # 停止并清数据卷（销毁所有数据）
+```
+
+### Backend (Rust)
+
+```bash
+cd backend
+cp .env.example .env            # 首次准备环境变量（默认对齐 docker-compose）
+cargo check                     # 快速语法/类型检查
+cargo run                       # 开发服务器 http://127.0.0.1:8080
+cargo build --release           # 生产构建
+
+RUST_LOG=worksy_backend=debug,sea_orm=warn cargo run   # 业务 debug
+```
+
+### Admin Dashboard (Vue)
+
+```bash
+cd apps/admin
+pnpm install                    # 装依赖（首次）
+pnpm dev                        # 开发服务器 http://localhost:5173
+pnpm type-check                 # vue-tsc 类型检查
+pnpm build                      # 生产构建（输出 dist/）
+pnpm lint                       # ESLint 检查
+```
+
+Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前后端各跑各端口即可联调。
+
+## 架构概览
+
+### Backend
+
+**入口** [`src/main.rs`](backend/src/main.rs)：加载 `.env`、连接 PG、自动建表（`bootstrap::ensure_schema`）、种子默认组织、确认上传目录、启动 mailer worker、挂载 `/api/*` 路由。
+
+**关键模块**：
+- `config.rs` — 环境变量 → `Config`（`SmtpConfig` / `MailerConfig` 嵌套）
+- `db.rs` — SeaORM `DatabaseConnection` 池
+- `state.rs` — `AppState { db, config, notifier }`，注入所有 handler
+- `error.rs` — 统一 `ApiError → IntoResponse`：`{ code, message, details }` JSON
+- `bootstrap.rs` — 启动时建 11 张表 + 种子 + 上传目录
+- `services/notify.rs` — `NotifyDispatcher`（DB 入库 + 出站邮件 + 内存 broadcast 三合一）
+- `workers/mailer.rs` — Tokio 后台扫表 + lettre SMTP + 指数退避
+
+**目录约定**：
+- `entity/` — SeaORM `DeriveEntityModel` 实体（一表一文件）
+- `handlers/` — HTTP 处理器（薄，调 services 编排）
+- `services/` — 业务编排层（notify + 后续 audit）
+- `workers/` — Tokio 后台任务（mailer + 后续可加更多）
+- `auth/` — `jwt.rs` + `password.rs` + `middleware.rs`（`CurrentUser` 提取器）+ `project_role.rs`（成员/角色门槛）
+- `utils/` — 通用工具（`time::now()` 默认 Asia/Shanghai 时区）
+
+**已实现实体（11 张表）**：
+- `organizations` — 多租户预留（MVP 仅 1 条）
+- `users` — `system_role: super_admin | member`
+- `projects` — `key (unique 2-6 大写字母) / next_work_item_seq`（事务原子 +1）
+- `project_members` — 复合主键 `(project_id, user_id)`，6 种项目角色
+- `iterations` — 项目下的迭代/Sprint
+- `work_items` — 单表 + `type (requirement/task/bug)` + `extras` JSONB（Bug 装 severity 等）
+- `documents` — 目录树 + Markdown，`kind: doc | folder`
+- `document_revisions` — 显式 save_revision 时存的版本快照
+- `attachments` — 工作项 / 文档附件，本地文件存储
+- `notifications` — 站内通知，`payload` JSONB
+- `outbound_emails` — 出站邮件队列，`status: pending|sent|failed|dead`
+
+**主要接口（前缀 `/api`）**：
+
+| 模块 | 路径 |
+|---|---|
+| Auth | `POST /auth/register`、`POST /auth/login`、`GET /auth/me` |
+| Users | `GET /users?q=` 模糊搜索 |
+| Projects | `GET/POST /projects`、`GET/PATCH/DELETE /projects/:id` |
+| Members | `GET/POST /projects/:id/members`、`PATCH/DELETE /projects/:id/members/:user_id` |
+| Iterations | `GET/POST /projects/:id/iterations`、`GET/PATCH/DELETE /iterations/:id` |
+| Work Items | `GET/POST /projects/:id/work-items`、`GET/PATCH/DELETE /work-items/:id` |
+| Documents | `GET/POST /projects/:id/documents`、`GET/PATCH/DELETE /documents/:id`、`GET /documents/:id/revisions`、`GET /document-revisions/:id` |
+| Attachments | `GET/POST /attachments?target_type=&target_id=`、`DELETE /attachments/:id`、`GET /attachments/:id/download` |
+| Notifications | `GET /notifications`、`GET /notifications/unread-count`、`POST /notifications/read`、`GET /notifications/stream` (SSE) |
+| Dashboard | `GET /dashboard/overview`、`GET /dashboard/gantt?scope=`、`GET /dashboard/burndown?iteration_id=`、`GET /dashboard/bug-trend?project_id=` |
+| Health | `GET /health` |
+
+### Admin Dashboard
+
+- `src/main.ts` — 挂载 Element Plus（含 zh-CN 语言包）+ Pinia + router
+- `src/router/index.ts` — `/auth/*` 公开，其余强制登录；项目内嵌 7 个子路由
+- `src/stores/auth.ts` — token 持久化 localStorage(`worksy_token`)
+- `src/stores/project.ts` — 当前项目 + 成员 + 迭代缓存
+- `src/stores/notification.ts` — SSE 连接（`@microsoft/fetch-event-source` 带 Bearer），未读列表
+- `src/api/client.ts` — axios 单例 + 401 自动跳登录
+
+**关键视图**：
+- 工作台 `/` — 三大数字 + 分配给我（未完成）+ 最近通知
+- 项目 `/projects` — 项目卡片列表 + 新建对话框
+- 项目空间 `/projects/:id/{overview,board,list,iterations,gantt,docs,members}` — 7 Tab
+- 老板驾驶舱 `/dashboard/{overview,gantt,burndown}` — 跨项目卡片 + 全公司/我经办甘特 + 燃尽与 Bug 趋势
+
+**通用组件**：
+- `WorkItemDialog.vue` — 工作项创建/编辑统一弹窗，Bug 类型自动出 severity / 复现步骤区段，编辑模式自带附件管理
+- `NotificationBell.vue` — 顶栏铃铛，未读角标 + 连接状态绿点 + 下拉列表 + 点击跳转
+
+## 设计约定
+
+- 所有业务表统一加 `org_id`（默认 1，多租户预留）+ `created_at` + `updated_at` + `deleted_at`（软删）
+- 所有时间字段类型：`DateTime<FixedOffset>`，由 `utils::time::now()` 统一产出（+08:00）
+- 状态机一律硬编码字符串（如 `backlog / doing / reviewing / done`），不引入数据库 enum 类型
+- 权限分层做在后端：`auth::project_role::ensure_role_in(&db, project_id, &user, &[ROLE_OWNER, ROLE_PM])`，super_admin 自动放行
+- 通知事件以"自己改自己不通知"为基本规则；emit 是 fire-and-forget（DB 失败也不影响业务路径）
+- 附件物理文件按 `storage/uploads/{yyyy}/{mm}/{uuid}-{filename}` 落盘
+- 邮件发送：业务层只往 `outbound_emails` 插数据，Tokio worker 异步扫表（SMTP 未配置时停 pending）
+
+## 里程碑状态
+
+- ✅ **M0 脚手架** — 目录、依赖、auth、自动建表、登录注册 UI
+- ✅ **M1 项目骨架** — projects/members/iterations/work_items/拖拽看板（vuedraggable）
+- ✅ **M2 文档与附件** — documents 目录树/revisions/md-editor-v3/multipart 上传下载
+- ✅ **M3 通知 + 邮件** — NotifyDispatcher/SSE/outbound_emails/mailer worker/前端铃铛
+- ✅ **M4 甘特图 + 驾驶舱** — vue-ganttastic/chart.js/4 个聚合接口/3 个老板视图 + 项目内甘特 Tab
+- ✅ **M5 打磨与验收** — 11 条必测路径全过（详见 README）
+
+## MVP 显式不做
+
+实时多人协作编辑、工作流可配置、自定义字段、SSO/LDAP、钉钉/飞书集成、多租户 UI、移动端 App、报表导出、audit_logs UI、文档评论 @ 提及。

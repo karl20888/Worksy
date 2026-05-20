@@ -1,0 +1,311 @@
+use axum::{
+    body::Body,
+    extract::{Multipart, Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::IntoResponse,
+    Json,
+};
+use chrono::Datelike;
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
+};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tokio::io::AsyncWriteExt;
+use tokio_util::io::ReaderStream;
+
+use crate::{
+    auth::{
+        middleware::CurrentUser,
+        project_role::{ensure_member, ensure_role_in, load_role},
+    },
+    entity::{
+        attachment::{self, is_valid_target_type, TARGET_DOCUMENT, TARGET_WORK_ITEM},
+        document, work_item,
+    },
+    error::{ApiError, ApiResult},
+    state::AppState,
+    utils::time,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct AttachmentTargetQuery {
+    pub target_type: String,
+    pub target_id: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AttachmentView {
+    pub id: i64,
+    pub project_id: i64,
+    pub target_type: String,
+    pub target_id: i64,
+    pub filename: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    pub uploader_id: i64,
+    pub created_at: String,
+}
+
+impl From<attachment::Model> for AttachmentView {
+    fn from(m: attachment::Model) -> Self {
+        Self {
+            id: m.id,
+            project_id: m.project_id,
+            target_type: m.target_type,
+            target_id: m.target_id,
+            filename: m.filename,
+            mime: m.mime,
+            size_bytes: m.size_bytes,
+            uploader_id: m.uploader_id,
+            created_at: m.created_at.to_rfc3339(),
+        }
+    }
+}
+
+async fn resolve_project_id(
+    state: &AppState,
+    target_type: &str,
+    target_id: i64,
+) -> ApiResult<i64> {
+    match target_type {
+        TARGET_WORK_ITEM => {
+            let wi = work_item::Entity::find_by_id(target_id)
+                .filter(work_item::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("工作项"))?;
+            Ok(wi.project_id)
+        }
+        TARGET_DOCUMENT => {
+            let doc = document::Entity::find_by_id(target_id)
+                .filter(document::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("文档"))?;
+            Ok(doc.project_id)
+        }
+        _ => Err(ApiError::BadRequest("非法的 target_type".into())),
+    }
+}
+
+pub async fn list_attachments(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(q): Query<AttachmentTargetQuery>,
+) -> ApiResult<Json<Vec<AttachmentView>>> {
+    if !is_valid_target_type(&q.target_type) {
+        return Err(ApiError::BadRequest("非法的 target_type".into()));
+    }
+    let project_id = resolve_project_id(&state, &q.target_type, q.target_id).await?;
+    ensure_member(&state.db, project_id, &user).await?;
+
+    let rows = attachment::Entity::find()
+        .filter(attachment::Column::TargetType.eq(q.target_type))
+        .filter(attachment::Column::TargetId.eq(q.target_id))
+        .order_by_desc(attachment::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(AttachmentView::from).collect()))
+}
+
+pub async fn upload_attachment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(q): Query<AttachmentTargetQuery>,
+    mut multipart: Multipart,
+) -> ApiResult<Json<AttachmentView>> {
+    if !is_valid_target_type(&q.target_type) {
+        return Err(ApiError::BadRequest("非法的 target_type".into()));
+    }
+    let project_id = resolve_project_id(&state, &q.target_type, q.target_id).await?;
+    ensure_member(&state.db, project_id, &user).await?;
+
+    let max_bytes = state.config.max_upload_bytes;
+
+    let mut filename: Option<String> = None;
+    let mut mime: String = "application/octet-stream".to_string();
+    let mut payload: Vec<u8> = Vec::new();
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("multipart 解析失败: {e}")))?
+    {
+        if field.name() == Some("file") {
+            filename = field.file_name().map(|s| s.to_string());
+            if let Some(ct) = field.content_type() {
+                mime = ct.to_string();
+            }
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| ApiError::BadRequest(format!("读取文件失败: {e}")))?;
+            if bytes.len() > max_bytes {
+                return Err(ApiError::BadRequest(format!(
+                    "文件超过限额 {} 字节",
+                    max_bytes
+                )));
+            }
+            payload = bytes.to_vec();
+        }
+    }
+
+    let original_name = filename.ok_or(ApiError::BadRequest("缺少 file 字段".into()))?;
+    if original_name.trim().is_empty() {
+        return Err(ApiError::BadRequest("文件名不能为空".into()));
+    }
+    if payload.is_empty() {
+        return Err(ApiError::BadRequest("不允许空文件".into()));
+    }
+
+    let now = time::now();
+    let safe_name = sanitize_filename(&original_name);
+    let rel_dir = format!("{:04}/{:02}", now.year(), now.month());
+    let uid = uuid::Uuid::new_v4().simple().to_string();
+    let stored_name = format!("{}-{}", &uid[..12], safe_name);
+    let rel_path = format!("{rel_dir}/{stored_name}");
+
+    let abs_dir: PathBuf = PathBuf::from(&state.config.upload_dir).join(&rel_dir);
+    tokio::fs::create_dir_all(&abs_dir).await.map_err(|e| {
+        ApiError::Internal(anyhow::anyhow!("无法创建上传目录: {e}"))
+    })?;
+    let abs_path = abs_dir.join(&stored_name);
+    let mut f = tokio::fs::File::create(&abs_path).await.map_err(|e| {
+        ApiError::Internal(anyhow::anyhow!("写文件失败: {e}"))
+    })?;
+    f.write_all(&payload).await.map_err(|e| {
+        ApiError::Internal(anyhow::anyhow!("写文件失败: {e}"))
+    })?;
+    f.flush().await.ok();
+
+    let am = attachment::ActiveModel {
+        project_id: Set(project_id),
+        target_type: Set(q.target_type),
+        target_id: Set(q.target_id),
+        filename: Set(original_name),
+        mime: Set(mime),
+        size_bytes: Set(payload.len() as i64),
+        storage_path: Set(rel_path),
+        uploader_id: Set(user.id),
+        created_at: Set(now),
+        ..Default::default()
+    };
+    let inserted = am.insert(&state.db).await?;
+    Ok(Json(AttachmentView::from(inserted)))
+}
+
+pub async fn download_attachment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<axum::response::Response> {
+    let row = attachment::Entity::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("附件"))?;
+    ensure_member(&state.db, row.project_id, &user).await?;
+
+    let abs_path = PathBuf::from(&state.config.upload_dir).join(&row.storage_path);
+    let file = tokio::fs::File::open(&abs_path).await.map_err(|e| {
+        ApiError::Internal(anyhow::anyhow!("打开附件失败: {e}"))
+    })?;
+
+    let stream = ReaderStream::new(file);
+    let body = Body::from_stream(stream);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&row.mime)
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    let disposition = format!(
+        "attachment; filename*=UTF-8''{}",
+        percent_encoding(&row.filename)
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition)
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    headers.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&row.size_bytes.to_string()).unwrap(),
+    );
+
+    Ok((StatusCode::OK, headers, body).into_response())
+}
+
+pub async fn delete_attachment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let row = attachment::Entity::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("附件"))?;
+    let project_id = row.project_id;
+
+    let is_uploader = row.uploader_id == user.id;
+    let can_manage = if user.is_super_admin() {
+        true
+    } else {
+        matches!(load_role(&state.db, project_id, user.id).await?.as_deref(),
+            Some("owner") | Some("pm"))
+    };
+    if !is_uploader && !can_manage {
+        return Err(ApiError::Forbidden);
+    }
+    // 防止从未加入项目却恰好是 uploader（不应发生，但兜底）
+    let _ = ensure_role_in(
+        &state.db,
+        project_id,
+        &user,
+        &["owner", "pm", "dev", "qa", "po"],
+    )
+    .await
+    .or(if is_uploader { Ok(()) } else { Err(ApiError::Forbidden) });
+
+    let abs_path = PathBuf::from(&state.config.upload_dir).join(&row.storage_path);
+    let storage_path = abs_path.clone();
+    let id_to_delete = row.id;
+
+    attachment::Entity::delete_by_id(id_to_delete)
+        .exec(&state.db)
+        .await?;
+
+    if let Err(e) = tokio::fs::remove_file(&storage_path).await {
+        tracing::warn!("删除附件物理文件失败 {:?}: {}", storage_path, e);
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+fn sanitize_filename(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('.')
+        .to_string()
+}
+
+fn percent_encoding(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.as_bytes() {
+        let c = *b;
+        if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~') {
+            out.push(c as char);
+        } else {
+            out.push_str(&format!("%{:02X}", c));
+        }
+    }
+    out
+}
+
