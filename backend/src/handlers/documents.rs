@@ -19,6 +19,7 @@ use crate::{
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
     },
     error::{ApiError, ApiResult},
+    services::audit::{self, AuditEntry},
     state::AppState,
     utils::time,
 };
@@ -180,6 +181,31 @@ pub async fn create_document(
     };
     let inserted = am.insert(&state.db).await?;
     let brief = to_brief(&inserted);
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_DOCUMENT_CREATE,
+            target_type: audit::TARGET_DOCUMENT,
+            target_id: inserted.id,
+            project_id: Some(project_id),
+            summary: format!(
+                "新建{}「{}」",
+                if inserted.kind == "folder" { "目录" } else { "文档" },
+                inserted.title
+            ),
+            before: None,
+            after: Some(serde_json::json!({
+                "title": inserted.title,
+                "kind": inserted.kind,
+                "parent_id": inserted.parent_id,
+            })),
+        },
+    )
+    .await;
+
     Ok(Json(DocumentDetail {
         content: inserted.content,
         brief,
@@ -284,6 +310,34 @@ pub async fn update_document(
     }
     txn.commit().await?;
 
+    let version_bumped = updated.version != old_version;
+    let summary = if version_bumped {
+        format!(
+            "把文档「{}」存到 v{}",
+            updated.title, updated.version
+        )
+    } else {
+        format!("更新了文档「{}」", updated.title)
+    };
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_DOCUMENT_UPDATE,
+            target_type: audit::TARGET_DOCUMENT,
+            target_id: updated.id,
+            project_id: Some(project_id),
+            summary,
+            before: Some(serde_json::json!({ "version": old_version })),
+            after: Some(serde_json::json!({
+                "version": updated.version,
+                "title": updated.title,
+            })),
+        },
+    )
+    .await;
+
     let brief = to_brief(&updated);
     Ok(Json(DocumentDetail {
         content: updated.content,
@@ -315,11 +369,35 @@ pub async fn delete_document(
         }
     }
 
+    let doc_title = row.title.clone();
+    let doc_kind = row.kind.clone();
+    let doc_project_id = row.project_id;
     let mut am: document::ActiveModel = row.into();
     let now = time::now();
     am.deleted_at = Set(Some(now));
     am.updated_at = Set(now);
     am.update(&state.db).await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_DOCUMENT_DELETE,
+            target_type: audit::TARGET_DOCUMENT,
+            target_id: id,
+            project_id: Some(doc_project_id),
+            summary: format!(
+                "删除了{}「{}」",
+                if doc_kind == "folder" { "目录" } else { "文档" },
+                doc_title
+            ),
+            before: Some(serde_json::json!({ "title": doc_title, "kind": doc_kind })),
+            after: None,
+        },
+    )
+    .await;
+
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 

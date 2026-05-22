@@ -19,7 +19,10 @@ use crate::{
         user,
     },
     error::{ApiError, ApiResult},
-    services::notify::lookup_email,
+    services::{
+        audit::{self, AuditEntry},
+        notify::lookup_email,
+    },
     state::AppState,
     utils::time,
 };
@@ -159,6 +162,25 @@ pub async fn add_member(
             .await;
     }
 
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_MEMBER_ADD,
+            target_type: audit::TARGET_MEMBER,
+            target_id: target.id,
+            project_id: Some(project_id),
+            summary: format!(
+                "把 {} 加入项目作为「{}」",
+                target.display_name, payload.role
+            ),
+            before: None,
+            after: Some(serde_json::json!({ "role": payload.role })),
+        },
+    )
+    .await;
+
     Ok(Json(MemberView {
         user_id: target.id,
         username: target.username,
@@ -201,9 +223,35 @@ pub async fn update_member(
         }
     }
 
+    let old_role = row.role.clone();
+    let new_role = payload.role.clone();
     let mut am: project_member::ActiveModel = row.into();
     am.role = Set(payload.role);
     am.update(&state.db).await?;
+
+    let target_label = user::Entity::find_by_id(target_user_id)
+        .one(&state.db)
+        .await?
+        .map(|u| u.display_name)
+        .unwrap_or_else(|| format!("#{target_user_id}"));
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_MEMBER_ROLE_CHANGE,
+            target_type: audit::TARGET_MEMBER,
+            target_id: target_user_id,
+            project_id: Some(project_id),
+            summary: format!(
+                "把 {} 的角色从「{}」改为「{}」",
+                target_label, old_role, new_role
+            ),
+            before: Some(serde_json::json!({ "role": old_role })),
+            after: Some(serde_json::json!({ "role": new_role })),
+        },
+    )
+    .await;
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -233,11 +281,33 @@ pub async fn remove_member(
         }
     }
 
+    let removed_role = row.role.clone();
     project_member::Entity::delete_many()
         .filter(project_member::Column::ProjectId.eq(project_id))
         .filter(project_member::Column::UserId.eq(target_user_id))
         .exec(&state.db)
         .await?;
+
+    let target_label = user::Entity::find_by_id(target_user_id)
+        .one(&state.db)
+        .await?
+        .map(|u| u.display_name)
+        .unwrap_or_else(|| format!("#{target_user_id}"));
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_MEMBER_REMOVE,
+            target_type: audit::TARGET_MEMBER,
+            target_id: target_user_id,
+            project_id: Some(project_id),
+            summary: format!("把 {} (原角色「{}」) 移出了项目", target_label, removed_role),
+            before: Some(serde_json::json!({ "role": removed_role })),
+            after: None,
+        },
+    )
+    .await;
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }

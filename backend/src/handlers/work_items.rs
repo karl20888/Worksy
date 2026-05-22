@@ -24,7 +24,10 @@ use crate::{
         },
     },
     error::{ApiError, ApiResult},
-    services::notify::lookup_email,
+    services::{
+        audit::{self, AuditEntry},
+        notify::lookup_email,
+    },
     state::AppState,
     utils::time,
 };
@@ -40,6 +43,8 @@ pub struct CreateWorkItemPayload {
     pub assignee_id: Option<i64>,
     pub iteration_id: Option<i64>,
     pub estimate_hours: Option<f32>,
+    pub story_point: Option<i32>,
+    pub acceptance_criteria: Option<String>,
     pub start_date: Option<NaiveDate>,
     pub due_date: Option<NaiveDate>,
     pub extras: Option<JsonValue>,
@@ -54,6 +59,9 @@ pub struct UpdateWorkItemPayload {
     pub assignee_id: Option<Option<i64>>,
     pub iteration_id: Option<Option<i64>>,
     pub estimate_hours: Option<Option<f32>>,
+    pub story_point: Option<Option<i32>>,
+    pub acceptance_criteria: Option<Option<String>>,
+    pub dod_checklist: Option<JsonValue>,
     pub start_date: Option<Option<NaiveDate>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub extras: Option<JsonValue>,
@@ -82,6 +90,9 @@ pub struct WorkItemView {
     pub assignee_id: Option<i64>,
     pub reporter_id: i64,
     pub estimate_hours: Option<f32>,
+    pub story_point: Option<i32>,
+    pub acceptance_criteria: Option<String>,
+    pub dod_checklist: Option<JsonValue>,
     pub start_date: Option<NaiveDate>,
     pub due_date: Option<NaiveDate>,
     pub extras: JsonValue,
@@ -104,6 +115,9 @@ impl From<work_item::Model> for WorkItemView {
             assignee_id: m.assignee_id,
             reporter_id: m.reporter_id,
             estimate_hours: m.estimate_hours,
+            story_point: m.story_point,
+            acceptance_criteria: m.acceptance_criteria,
+            dod_checklist: m.dod_checklist,
             start_date: m.start_date,
             due_date: m.due_date,
             extras: m.extras,
@@ -209,6 +223,14 @@ pub async fn create_work_item(
         return Err(ApiError::BadRequest("非法的优先级".into()));
     }
 
+    if let Some(sp) = payload.story_point {
+        if !work_item::is_valid_story_point(sp) {
+            return Err(ApiError::BadRequest(
+                "故事点取值需为 1/2/3/5/8/13/21".into(),
+            ));
+        }
+    }
+
     if let Some(iter_id) = payload.iteration_id {
         let iter = iteration::Entity::find_by_id(iter_id)
             .one(&state.db)
@@ -228,6 +250,9 @@ pub async fn create_work_item(
     let proj_id = proj.id;
     let proj_key = proj.key.clone();
 
+    // 从项目 DoD 模板初始化工作项的检查清单。
+    let dod_init = build_dod_from_template(proj.dod_template.as_ref());
+
     let mut proj_am: project::ActiveModel = proj.into();
     proj_am.next_work_item_seq = Set(seq + 1);
     proj_am.updated_at = Set(now);
@@ -245,6 +270,9 @@ pub async fn create_work_item(
         assignee_id: Set(payload.assignee_id),
         reporter_id: Set(user.id),
         estimate_hours: Set(payload.estimate_hours),
+        story_point: Set(payload.story_point),
+        acceptance_criteria: Set(payload.acceptance_criteria),
+        dod_checklist: Set(dod_init),
         start_date: Set(payload.start_date),
         due_date: Set(payload.due_date),
         extras: Set(payload.extras.unwrap_or_else(|| JsonValue::Object(Default::default()))),
@@ -282,6 +310,30 @@ pub async fn create_work_item(
                 .await;
         }
     }
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_WORK_ITEM_CREATE,
+            target_type: audit::TARGET_WORK_ITEM,
+            target_id: inserted.id,
+            project_id: Some(inserted.project_id),
+            summary: format!(
+                "创建了 {} [{}]：{}",
+                inserted.key, inserted.r#type, inserted.title
+            ),
+            before: None,
+            after: Some(serde_json::json!({
+                "type": inserted.r#type,
+                "title": inserted.title,
+                "priority": inserted.priority,
+                "assignee_id": inserted.assignee_id,
+            })),
+        },
+    )
+    .await;
 
     Ok(Json(WorkItemView::from(inserted)))
 }
@@ -321,12 +373,31 @@ pub async fn update_work_item(
     )
     .await?;
 
-    // 记录改动前的关键字段，用于后续 emit 通知
+    // 记录改动前的关键字段，用于后续 emit 通知 + diff 审计
     let old_status = row.status.clone();
     let old_assignee_id = row.assignee_id;
     let project_id_snap = row.project_id;
     let key_snap = row.key.clone();
     let title_snap = row.title.clone();
+    let snap = row.clone();
+
+    // DoD 校验：若状态从非 done 推到 done，未勾完的 DoD 项要拦截。
+    if let Some(new_status) = payload.status.as_deref() {
+        if new_status == work_item::STATUS_DONE && old_status != work_item::STATUS_DONE {
+            // 新提交的 dod_checklist 优先；否则用 DB 里的现状。
+            let checklist = payload
+                .dod_checklist
+                .as_ref()
+                .or(row.dod_checklist.as_ref())
+                .cloned();
+            if let Some(unchecked) = first_unchecked_dod_item(checklist.as_ref()) {
+                return Err(ApiError::BadRequest(format!(
+                    "DoD 未全部满足：未完成「{}」",
+                    unchecked
+                )));
+            }
+        }
+    }
 
     let mut am: work_item::ActiveModel = row.into();
     if let Some(title) = payload.title {
@@ -358,6 +429,22 @@ pub async fn update_work_item(
     }
     if let Some(e) = payload.estimate_hours {
         am.estimate_hours = Set(e);
+    }
+    if let Some(sp) = payload.story_point {
+        if let Some(v) = sp {
+            if !work_item::is_valid_story_point(v) {
+                return Err(ApiError::BadRequest(
+                    "故事点取值需为 1/2/3/5/8/13/21".into(),
+                ));
+            }
+        }
+        am.story_point = Set(sp);
+    }
+    if let Some(ac) = payload.acceptance_criteria {
+        am.acceptance_criteria = Set(ac);
+    }
+    if let Some(cl) = payload.dod_checklist {
+        am.dod_checklist = Set(Some(cl));
     }
     if let Some(s) = payload.start_date {
         am.start_date = Set(s);
@@ -410,8 +497,27 @@ pub async fn update_work_item(
         }
     }
 
-    // 2) 状态变了 → 通知当前经办人（动手的不是他自己时）
+    // 2) 状态变了 → 通知当前经办人（动手的不是他自己时） + 写 audit
     if updated.status != old_status {
+        audit::log(
+            &state.db,
+            AuditEntry {
+                org_id: user.org_id,
+                actor_id: user.id,
+                action: audit::ACTION_WORK_ITEM_STATUS_CHANGE,
+                target_type: audit::TARGET_WORK_ITEM,
+                target_id: updated.id,
+                project_id: Some(project_id_snap),
+                summary: format!(
+                    "把 {} 从「{}」推到「{}」",
+                    updated.key, old_status, updated.status
+                ),
+                before: Some(serde_json::json!({ "status": old_status })),
+                after: Some(serde_json::json!({ "status": updated.status })),
+            },
+        )
+        .await;
+
         if let Some(assignee_id) = updated.assignee_id {
             if assignee_id != user.id {
                 let email = lookup_email(&state.db, assignee_id).await;
@@ -445,6 +551,52 @@ pub async fn update_work_item(
         }
     }
 
+    // 3) 非 status 字段的变更 → 一条 work_item.update（status 已单独走 STATUS_CHANGE）
+    let mut before_map = serde_json::Map::new();
+    let mut after_map = serde_json::Map::new();
+    let mut changed_labels: Vec<&'static str> = Vec::new();
+
+    macro_rules! diff {
+        ($key:literal, $label:literal, $old:expr, $new:expr) => {
+            if $old != $new {
+                before_map.insert($key.to_string(), serde_json::to_value(&$old).unwrap_or(JsonValue::Null));
+                after_map.insert($key.to_string(), serde_json::to_value(&$new).unwrap_or(JsonValue::Null));
+                changed_labels.push($label);
+            }
+        };
+    }
+
+    diff!("title",                "标题",        snap.title,                updated.title);
+    diff!("description",          "描述",        snap.description,          updated.description);
+    diff!("priority",             "优先级",      snap.priority,             updated.priority);
+    diff!("assignee_id",          "经办人",      snap.assignee_id,          updated.assignee_id);
+    diff!("iteration_id",         "所属迭代",    snap.iteration_id,         updated.iteration_id);
+    diff!("estimate_hours",       "估时",        snap.estimate_hours,       updated.estimate_hours);
+    diff!("story_point",          "故事点",      snap.story_point,          updated.story_point);
+    diff!("acceptance_criteria",  "验收标准",    snap.acceptance_criteria,  updated.acceptance_criteria);
+    diff!("dod_checklist",        "DoD",         snap.dod_checklist,        updated.dod_checklist);
+    diff!("start_date",           "起始日",      snap.start_date,           updated.start_date);
+    diff!("due_date",             "截止日",      snap.due_date,             updated.due_date);
+    diff!("extras",               "扩展字段",    snap.extras,               updated.extras);
+
+    if !changed_labels.is_empty() {
+        audit::log(
+            &state.db,
+            AuditEntry {
+                org_id: user.org_id,
+                actor_id: user.id,
+                action: audit::ACTION_WORK_ITEM_UPDATE,
+                target_type: audit::TARGET_WORK_ITEM,
+                target_id: updated.id,
+                project_id: Some(project_id_snap),
+                summary: format!("更新 {}：{}", updated.key, changed_labels.join("、")),
+                before: Some(JsonValue::Object(before_map)),
+                after: Some(JsonValue::Object(after_map)),
+            },
+        )
+        .await;
+    }
+
     let _ = (key_snap, title_snap);
     Ok(Json(WorkItemView::from(updated)))
 }
@@ -461,10 +613,74 @@ pub async fn delete_work_item(
         .ok_or(ApiError::NotFound("工作项"))?;
     ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
 
+    let wi_key = row.key.clone();
+    let wi_title = row.title.clone();
+    let wi_project_id = row.project_id;
     let mut am: work_item::ActiveModel = row.into();
     let now = time::now();
     am.deleted_at = Set(Some(now));
     am.updated_at = Set(now);
     am.update(&state.db).await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_WORK_ITEM_DELETE,
+            target_type: audit::TARGET_WORK_ITEM,
+            target_id: id,
+            project_id: Some(wi_project_id),
+            summary: format!("删除了 {}：{}", wi_key, wi_title),
+            before: Some(serde_json::json!({ "key": wi_key, "title": wi_title })),
+            after: None,
+        },
+    )
+    .await;
+
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ============ DoD helpers ============
+
+/// 从项目模板（字符串数组）构造一个工作项级的 DoD 检查清单。
+/// 模板缺失或解析失败时返回 None，表示该工作项暂无 DoD 约束。
+fn build_dod_from_template(template: Option<&JsonValue>) -> Option<JsonValue> {
+    let arr = template.and_then(|v| v.as_array())?;
+    let items: Vec<JsonValue> = arr
+        .iter()
+        .filter_map(|v| v.as_str())
+        .map(|text| {
+            let id = uuid::Uuid::new_v4().to_string();
+            serde_json::json!({
+                "id": id,
+                "text": text,
+                "checked": false,
+                "checked_by": null,
+                "checked_at": null,
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        None
+    } else {
+        Some(JsonValue::Array(items))
+    }
+}
+
+/// 找到第一个未勾选的 DoD 项的文本。None 表示全部完成或无清单。
+fn first_unchecked_dod_item(checklist: Option<&JsonValue>) -> Option<String> {
+    let arr = checklist.and_then(|v| v.as_array())?;
+    for item in arr {
+        let checked = item.get("checked").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !checked {
+            return Some(
+                item.get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("(未命名 DoD 项)")
+                    .to_string(),
+            );
+        }
+    }
+    None
 }

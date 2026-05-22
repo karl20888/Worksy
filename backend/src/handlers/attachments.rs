@@ -24,6 +24,7 @@ use crate::{
         document, work_item,
     },
     error::{ApiError, ApiResult},
+    services::audit::{self, AuditEntry},
     state::AppState,
     utils::time,
 };
@@ -179,6 +180,8 @@ pub async fn upload_attachment(
     })?;
     f.flush().await.ok();
 
+    let target_type_for_audit = q.target_type.clone();
+    let target_id_for_audit = q.target_id;
     let am = attachment::ActiveModel {
         project_id: Set(project_id),
         target_type: Set(q.target_type),
@@ -192,6 +195,30 @@ pub async fn upload_attachment(
         ..Default::default()
     };
     let inserted = am.insert(&state.db).await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_ATTACHMENT_UPLOAD,
+            target_type: audit::TARGET_ATTACHMENT,
+            target_id: inserted.id,
+            project_id: Some(project_id),
+            summary: format!(
+                "上传了附件「{}」（{} 字节）到 {}#{}",
+                inserted.filename, inserted.size_bytes, target_type_for_audit, target_id_for_audit
+            ),
+            before: None,
+            after: Some(serde_json::json!({
+                "filename": inserted.filename,
+                "mime": inserted.mime,
+                "size_bytes": inserted.size_bytes,
+            })),
+        },
+    )
+    .await;
+
     Ok(Json(AttachmentView::from(inserted)))
 }
 
@@ -279,6 +306,26 @@ pub async fn delete_attachment(
     if let Err(e) = tokio::fs::remove_file(&storage_path).await {
         tracing::warn!("删除附件物理文件失败 {:?}: {}", storage_path, e);
     }
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_ATTACHMENT_DELETE,
+            target_type: audit::TARGET_ATTACHMENT,
+            target_id: id_to_delete,
+            project_id: Some(project_id),
+            summary: format!(
+                "删除了附件「{}」（来自 {}#{}）",
+                row.filename, row.target_type, row.target_id
+            ),
+            before: Some(serde_json::json!({ "filename": row.filename })),
+            after: None,
+        },
+    )
+    .await;
+
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
