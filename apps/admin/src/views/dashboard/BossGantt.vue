@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { GGanttChart, GGanttRow } from '@infectoone/vue-ganttastic'
-import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import dayjs from 'dayjs'
+import { toast } from '@/ui'
+import { Loader2 } from 'lucide-vue-next'
 import {
   fetchGantt,
   type GanttBar,
@@ -9,66 +11,98 @@ import {
   type GanttScope,
 } from '@/api/dashboard'
 import { useAuthStore } from '@/stores/auth'
-import { PRIORITY_META, STATUS_META, TYPE_META } from '@/api/workItems'
+import EmptyArt from '@/components/EmptyArt.vue'
+import { UiRadioGroup } from '@/ui'
+import WorksyGantt, {
+  type WgBar,
+  type WgGroup,
+} from '@/components/WorksyGantt.vue'
 
 const auth = useAuthStore()
+const router = useRouter()
 
 const scope = ref<GanttScope>('org')
+const timeRange = ref<'30d' | 'all'>('30d')
 const loading = ref(false)
 const data = ref<GanttResponse | null>(null)
 
-// vue-ganttastic 需要 string 时间
-const chartStart = computed(() => `${data.value?.min_date ?? '2026-05-01'} 00:00`)
-const chartEnd = computed(() => `${data.value?.max_date ?? '2026-06-01'} 23:59`)
+const BAR_PALETTE: Record<string, string> = {
+  requirement: '#4e7e6b',
+  task:        '#4a6db5',
+  bug:         '#a55a5a',
+}
+const BAR_PALETTE_DONE = '#9aa1ad'
 
-interface VgBar {
-  beginDate: string
-  endDate: string
-  ganttBarConfig: {
-    id: string
-    label: string
-    style: Record<string, string>
-    immobile: boolean
+function inTimeRange(b: GanttBar): boolean {
+  if (timeRange.value === 'all') return true
+  const today = dayjs().startOf('day')
+  const start = today.subtract(15, 'day')
+  const end = today.add(15, 'day')
+  const bs = dayjs(b.start)
+  const be = dayjs(b.end)
+  return !be.isBefore(start) && !bs.isAfter(end)
+}
+
+function toWgBar(b: GanttBar): WgBar {
+  return {
+    id: b.id,
+    key: b.key,
+    title: b.title,
+    start: b.start,
+    end: b.end,
+    type: b.type,
+    status: b.status,
+    projectId: b.project_id,
   }
-  __raw: GanttBar
 }
 
-interface VgRow {
-  label: string
-  bars: VgBar[]
-}
-
-const rows = computed<VgRow[]>(() => {
+const groups = computed<WgGroup[]>(() => {
   if (!data.value) return []
-  return data.value.rows.map((r) => ({
-    label: r.label,
-    bars: r.bars.map((b) => barToVg(b)),
-  }))
+  const byAssignee = new Map<string, { bar: WgBar; raw: GanttBar }[]>()
+  for (const r of data.value.rows) {
+    for (const b of r.bars) {
+      if (!inTimeRange(b)) continue
+      const arr = byAssignee.get(r.label) ?? []
+      arr.push({ bar: toWgBar(b), raw: b })
+      byAssignee.set(r.label, arr)
+    }
+  }
+  const sortedKeys = [...byAssignee.keys()].sort((a, b) => a.localeCompare(b, 'zh'))
+  return sortedKeys.map((label) => {
+    const items = byAssignee.get(label)!
+    items.sort((a, b) => a.raw.start.localeCompare(b.raw.start))
+    return {
+      label,
+      items: items.map(({ bar }) => ({
+        label: `${bar.key}  ${bar.title}`,
+        bar,
+      })),
+    }
+  })
 })
 
-function barToVg(b: GanttBar): VgBar {
-  const typeMeta = TYPE_META[b.type as keyof typeof TYPE_META]
-  const statusMeta = STATUS_META[b.status as keyof typeof STATUS_META]
-  const color = typeMeta?.color ?? '#409eff'
-  const opaque = b.status === 'done' ? 0.5 : 1
-  return {
-    beginDate: `${b.start} 09:00`,
-    endDate: `${b.end} 18:00`,
-    ganttBarConfig: {
-      id: `wi-${b.id}`,
-      label: `${b.key} ${b.title}`,
-      style: {
-        background: color,
-        opacity: String(opaque),
-        color: '#fff',
-        borderRadius: '6px',
-        border: b.status === 'reviewing' ? '2px dashed #fff' : 'none',
-      },
-      immobile: true,
-    },
-    __raw: b,
+const totalCount = computed(() =>
+  groups.value.reduce((sum, g) => sum + g.items.length, 0),
+)
+const assigneeCount = computed(() => groups.value.length)
+
+const timeStart = computed(() => {
+  if (timeRange.value !== 'all') {
+    return dayjs().subtract(15, 'day').format('YYYY-MM-DD')
   }
-}
+  const dates = groups.value.flatMap((g) => g.items.map((i) => i.bar.start))
+  if (dates.length === 0) return dayjs().format('YYYY-MM-DD')
+  return dates.reduce((a, b) => (a < b ? a : b))
+})
+
+const timeEnd = computed(() => {
+  if (timeRange.value !== 'all') {
+    return dayjs().add(15, 'day').format('YYYY-MM-DD')
+  }
+  const dates = groups.value.flatMap((g) => g.items.map((i) => i.bar.end))
+  if (dates.length === 0) return dayjs().add(30, 'day').format('YYYY-MM-DD')
+  return dates.reduce((a, b) => (a > b ? a : b))
+})
 
 async function refresh() {
   loading.value = true
@@ -78,7 +112,7 @@ async function refresh() {
     data.value = await fetchGantt(params)
   } catch (e) {
     console.error(e)
-    ElMessage.error('加载甘特数据失败')
+    toast.error('加载甘特数据失败')
   } finally {
     loading.value = false
   }
@@ -87,93 +121,64 @@ async function refresh() {
 onMounted(refresh)
 watch(scope, refresh)
 
-function onClickBar(bar: VgBar) {
-  ElMessage.info(
-    `${bar.__raw.key} · ${bar.__raw.title} · ${STATUS_META[bar.__raw.status as keyof typeof STATUS_META]?.label ?? bar.__raw.status} · ${PRIORITY_META[bar.__raw.priority as keyof typeof PRIORITY_META]?.label ?? bar.__raw.priority}`,
-  )
+function onBarClick(bar: WgBar) {
+  router.push({
+    name: 'project-list',
+    params: { id: String(bar.projectId) },
+    query: { wi: String(bar.id) },
+  })
 }
 
-function onBarClickEvent(payload: unknown) {
-  const p = payload as { bar?: VgBar } | undefined
-  if (p?.bar) onClickBar(p.bar)
-}
+const SCOPE_ITEMS = computed(() => [
+  { value: 'org' as GanttScope,  label: '全公司', disabled: !auth.isSuperAdmin },
+  { value: 'user' as GanttScope, label: '我经办的' },
+])
+
+const RANGE_ITEMS = [
+  { value: '30d' as const, label: '近 30 天' },
+  { value: 'all' as const, label: '全部' },
+]
 </script>
 
 <template>
-  <div class="boss-gantt" v-loading="loading">
-    <div class="toolbar">
-      <el-radio-group v-model="scope" size="default">
-        <el-radio-button :value="'org' as GanttScope" :disabled="!auth.isSuperAdmin">
-          全公司
-        </el-radio-button>
-        <el-radio-button :value="'user' as GanttScope">我经办的</el-radio-button>
-      </el-radio-group>
-      <div class="legend">
-        <span class="lg-item"><span class="dot" style="background: #67c23a"></span>需求</span>
-        <span class="lg-item"><span class="dot" style="background: #409eff"></span>任务</span>
-        <span class="lg-item"><span class="dot" style="background: #f56c6c"></span>Bug</span>
-        <span class="text-muted">透明=已完成</span>
+  <div class="flex flex-col gap-2.5">
+    <div class="flex items-center justify-between gap-4 flex-wrap">
+      <div class="flex items-center gap-3">
+        <UiRadioGroup v-model="scope" :items="SCOPE_ITEMS" />
+        <UiRadioGroup v-model="timeRange" :items="RANGE_ITEMS" />
+      </div>
+      <div class="flex items-center gap-3.5 text-xs text-[var(--color-text-muted)]">
+        <span v-if="loading" class="inline-flex items-center gap-1">
+          <Loader2 :size="12" class="animate-spin" />加载中…
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" :style="{ background: BAR_PALETTE.requirement }" />需求
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" :style="{ background: BAR_PALETTE.task }" />任务
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" :style="{ background: BAR_PALETTE.bug }" />Bug
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block opacity-60" :style="{ background: BAR_PALETTE_DONE }" />已完成
+        </span>
       </div>
     </div>
 
-    <el-empty
-      v-if="data && data.rows.length === 0"
-      description="没有可绘制的甘特数据（仅显示设置了起止日期的工作项）"
-    />
-    <div v-else class="chart-wrap">
-      <GGanttChart
-        :chart-start="chartStart"
-        :chart-end="chartEnd"
-        precision="day"
-        bar-start="beginDate"
-        bar-end="endDate"
-        :row-height="44"
-        @click-bar="onBarClickEvent"
-      >
-        <GGanttRow
-          v-for="r in rows"
-          :key="r.label"
-          :label="r.label"
-          :bars="r.bars"
-        />
-      </GGanttChart>
+    <div class="text-xs text-[var(--color-text-muted)]">
+      共 <b class="text-[var(--color-text-soft)]">{{ totalCount }}</b> 条工作项 · 分布在
+      <b class="text-[var(--color-text-soft)]">{{ assigneeCount }}</b> 人 ·
+      {{ timeRange === '30d' ? '今日 ±15 天的窗口' : '全部时间范围' }}
     </div>
+
+    <EmptyArt v-if="!loading && totalCount === 0" type="box" title="所选范围里没有可显示的工作项" />
+    <WorksyGantt
+      v-else
+      :groups="groups"
+      :time-start="timeStart"
+      :time-end="timeEnd"
+      @bar-click="onBarClick"
+    />
   </div>
 </template>
-
-<style scoped>
-.boss-gantt {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.legend {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
-}
-.lg-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.chart-wrap {
-  background: var(--worksy-surface);
-  border: 1px solid var(--worksy-border);
-  border-radius: 8px;
-  padding: 12px;
-}
-</style>
