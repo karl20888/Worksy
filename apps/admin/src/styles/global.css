@@ -1,15 +1,118 @@
+/* ============== 全局主题变量（克制版） ==============
+
+   设计原则：
+   - 主色仅一种（蓝），中性灰是主旋律
+   - 渐变只在关键的强调位（登录页 hero / 状态色徽章）使用
+   - 项目/分组等"装饰色"用低饱和的 muted 调色板，hash 决定 H/S 不变
+*/
+
 :root {
-  --worksy-bg: #f5f7fb;
+  /* 表面 */
+  --worksy-bg: #f6f7f9;
+  --worksy-bg-elevated: #ffffff;
   --worksy-surface: #ffffff;
-  --worksy-border: #e4e7ed;
+  --worksy-surface-soft: #f5f6f8;
+  --worksy-border: #e6e8ec;
+  --worksy-border-strong: #d4d8df;
+
+  /* 文字 */
   --worksy-text: #1f2937;
+  --worksy-text-soft: #4b5563;
   --worksy-text-muted: #6b7280;
-  --worksy-primary: #409eff;
+  --worksy-text-faint: #9ca3af;
+  --worksy-text-on-primary: #ffffff;
+
+  /* 品牌色 */
+  --worksy-primary: #3b6fe0;
+  --worksy-primary-soft: #eaf0fb;
+  --worksy-primary-strong: #2b56b8;
+
+  /* 语义色（降饱和、统一明度） */
+  --worksy-success: #16a36a;
+  --worksy-success-soft: #e6f5ed;
+  --worksy-warning: #d97706;
+  --worksy-warning-soft: #fdf2dc;
+  --worksy-danger: #d23f3f;
+  --worksy-danger-soft: #fbe9e9;
+  --worksy-info: #6b7280;
+  --worksy-info-soft: #f1f3f6;
+
+  /* 工作项类型色（与语义色对齐） */
+  --worksy-type-requirement: #16a36a;
+  --worksy-type-task: #3b6fe0;
+  --worksy-type-bug: #d23f3f;
+
+  /* 优先级色 */
+  --worksy-p0: #d23f3f;
+  --worksy-p1: #d97706;
+  --worksy-p2: #3b6fe0;
+  --worksy-p3: #9ca3af;
+
+  /* 阴影（温和） */
+  --worksy-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --worksy-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --worksy-shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --worksy-shadow-primary: 0 4px 14px rgba(59, 111, 224, 0.14);
+
+  /* 渐变 — 仅在 Hero / 登录页 / 大数字按钮处用 */
+  --worksy-gradient-primary: linear-gradient(135deg, #3b6fe0 0%, #5267d8 100%);
+  --worksy-gradient-soft:    linear-gradient(135deg, #eaf0fb 0%, #f5f6f8 100%);
+
+  /* 半径 */
+  --worksy-radius-sm: 6px;
+  --worksy-radius: 10px;
+  --worksy-radius-lg: 14px;
+  --worksy-radius-pill: 999px;
+
+  /* Element Plus 主色重写 */
+  --el-color-primary: var(--worksy-primary);
+  --el-color-primary-light-3: #6f93e8;
+  --el-color-primary-light-5: #9bb4ef;
+  --el-color-primary-light-7: #c5d3f5;
+  --el-color-primary-light-9: var(--worksy-primary-soft);
+  --el-color-primary-dark-2: var(--worksy-primary-strong);
 }
 
-* {
-  box-sizing: border-box;
+html.dark {
+  --worksy-bg: #161a24;
+  --worksy-bg-elevated: #1d212d;
+  --worksy-surface: #1d212d;
+  --worksy-surface-soft: #232836;
+  --worksy-border: #2a3040;
+  --worksy-border-strong: #3a4256;
+
+  --worksy-text: #e4e6ea;
+  --worksy-text-soft: #b6bbc6;
+  --worksy-text-muted: #828998;
+  --worksy-text-faint: #5d6478;
+
+  --worksy-primary: #6989e3;
+  --worksy-primary-soft: rgba(105, 137, 227, 0.14);
+  --worksy-primary-strong: #8aa3ec;
+
+  --worksy-success: #34a87a;
+  --worksy-success-soft: rgba(52, 168, 122, 0.14);
+  --worksy-warning: #d99030;
+  --worksy-warning-soft: rgba(217, 144, 48, 0.14);
+  --worksy-danger: #d56262;
+  --worksy-danger-soft: rgba(213, 98, 98, 0.14);
+  --worksy-info-soft: rgba(255, 255, 255, 0.05);
+
+  --worksy-type-requirement: #34a87a;
+  --worksy-type-task: #6989e3;
+  --worksy-type-bug: #d56262;
+
+  --worksy-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --worksy-shadow: 0 4px 12px rgba(0, 0, 0, 0.30);
+  --worksy-shadow-lg: 0 10px 26px rgba(0, 0, 0, 0.40);
+  --worksy-shadow-primary: 0 6px 18px rgba(105, 137, 227, 0.22);
+
+  --worksy-gradient-soft: linear-gradient(135deg, rgba(105, 137, 227, 0.12) 0%, rgba(255, 255, 255, 0.02) 100%);
 }
+
+/* ============== 基础重置 ============== */
+
+* { box-sizing: border-box; }
 
 html, body, #app {
   margin: 0;
@@ -20,13 +123,67 @@ html, body, #app {
   background: var(--worksy-bg);
   color: var(--worksy-text);
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 a {
   color: var(--worksy-primary);
   text-decoration: none;
 }
+a:hover { color: var(--worksy-primary-strong); }
 
-.text-muted {
-  color: var(--worksy-text-muted);
+/* ============== 工具 class ============== */
+
+.text-muted    { color: var(--worksy-text-muted); }
+.text-faint    { color: var(--worksy-text-faint); }
+.text-soft     { color: var(--worksy-text-soft); }
+.text-primary  { color: var(--worksy-primary); }
+.text-success  { color: var(--worksy-success); }
+.text-warning  { color: var(--worksy-warning); }
+.text-danger   { color: var(--worksy-danger); }
+
+.gradient-text {
+  background: var(--worksy-gradient-primary);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
 }
+
+.lift {
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.lift:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--worksy-shadow);
+}
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb {
+  background: var(--worksy-border-strong);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--worksy-text-faint); }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 暗色下让 Element Plus 表面颜色融合得更自然 */
+html.dark .el-card,
+html.dark .el-popover,
+html.dark .el-dialog,
+html.dark .el-dropdown-menu,
+html.dark .el-menu,
+html.dark .el-table,
+html.dark .el-table tr,
+html.dark .el-table th.el-table__cell,
+html.dark .el-table td.el-table__cell {
+  background-color: var(--worksy-surface) !important;
+}
+html.dark .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background-color: var(--worksy-surface-soft) !important;
+}
+html.dark .el-input__wrapper,
+html.dark .el-textarea__inner {
+  background-color: var(--worksy-surface-soft);
+}
+html.dark .el-divider { border-color: var(--worksy-border); }

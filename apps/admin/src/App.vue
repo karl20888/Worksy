@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notification'
+import { ToastViewport, ConfirmHost, PromptHost } from '@/ui'
 
 const auth = useAuthStore()
 const notify = useNotificationStore()
@@ -23,4 +24,7 @@ onMounted(async () => {
 
 <template>
   <router-view />
+  <ToastViewport />
+  <ConfirmHost />
+  <PromptHost />
 </template>

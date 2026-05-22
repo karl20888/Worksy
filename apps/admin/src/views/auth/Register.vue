@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { FormInstance, FormRules } from 'element-plus'
-import { ElMessage } from 'element-plus'
+import { toast } from '@/ui'
+import { IdCard, Lock, Mail, User } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { UiButton } from '@/ui'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -15,30 +16,45 @@ const form = reactive({
   password: '',
 })
 
-const formRef = ref<FormInstance>()
+const errors = reactive({ username: '', email: '', display_name: '', password: '' })
 const submitting = ref(false)
 
-const rules: FormRules = {
-  username: [
-    { required: true, message: '请输入用户名', trigger: 'blur' },
-    { min: 3, max: 32, message: '长度 3-32 字符', trigger: 'blur' },
-  ],
-  email: [
-    { required: true, message: '请输入邮箱', trigger: 'blur' },
-    { type: 'email', message: '邮箱格式不正确', trigger: 'blur' },
-  ],
-  display_name: [{ required: true, message: '请输入显示名', trigger: 'blur' }],
-  password: [
-    { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, max: 64, message: '密码长度 6-64', trigger: 'blur' },
-  ],
+function validate(): boolean {
+  errors.username = ''
+  errors.email = ''
+  errors.display_name = ''
+  errors.password = ''
+  let ok = true
+  if (!form.username.trim()) {
+    errors.username = '请输入用户名'
+    ok = false
+  } else if (form.username.length < 3 || form.username.length > 32) {
+    errors.username = '长度 3-32 字符'
+    ok = false
+  }
+  if (!form.email.trim()) {
+    errors.email = '请输入邮箱'
+    ok = false
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+    errors.email = '邮箱格式不正确'
+    ok = false
+  }
+  if (!form.display_name.trim()) {
+    errors.display_name = '请输入显示名'
+    ok = false
+  }
+  if (!form.password) {
+    errors.password = '请输入密码'
+    ok = false
+  } else if (form.password.length < 6 || form.password.length > 64) {
+    errors.password = '密码长度 6-64'
+    ok = false
+  }
+  return ok
 }
 
 async function onSubmit() {
-  if (!formRef.value) return
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
-
+  if (!validate()) return
   submitting.value = true
   try {
     const user = await auth.register({
@@ -47,7 +63,7 @@ async function onSubmit() {
       display_name: form.display_name,
       password: form.password,
     })
-    ElMessage.success(`注册成功，欢迎 ${user.display_name}`)
+    toast.success(`注册成功，欢迎 ${user.display_name}`)
     await router.replace('/')
   } finally {
     submitting.value = false
@@ -56,57 +72,57 @@ async function onSubmit() {
 </script>
 
 <template>
-  <div class="register-form">
-    <h2>注册新账号</h2>
-    <el-alert
-      type="info"
-      :closable="false"
-      title="首位注册的账号将自动成为系统管理员"
-      style="margin-bottom: 16px"
-    />
-    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="onSubmit">
-      <el-form-item label="用户名" prop="username">
-        <el-input v-model="form.username" placeholder="3-32 字符" autocomplete="username" />
-      </el-form-item>
-      <el-form-item label="邮箱" prop="email">
-        <el-input v-model="form.email" placeholder="you@example.com" autocomplete="email" />
-      </el-form-item>
-      <el-form-item label="显示名" prop="display_name">
-        <el-input v-model="form.display_name" placeholder="队友看到的名字" />
-      </el-form-item>
-      <el-form-item label="密码" prop="password">
-        <el-input
-          v-model="form.password"
-          type="password"
-          show-password
-          placeholder="6-64 字符"
-          autocomplete="new-password"
-        />
-      </el-form-item>
-      <el-button type="primary" :loading="submitting" native-type="submit" class="submit" @click="onSubmit">
-        注册
-      </el-button>
-    </el-form>
-    <div class="footer text-muted">
-      已有账号？
-      <router-link to="/auth/login">去登录</router-link>
-    </div>
-  </div>
-</template>
+  <form class="flex flex-col" @submit.prevent="onSubmit">
+    <h2 class="m-0 mb-1 text-center text-[22px] font-bold text-[var(--color-text)]">创建账号</h2>
+    <p class="m-0 mb-5 text-center text-[13px] text-[var(--color-text-muted)]">
+      首位注册账号自动获得系统管理员权限 👑
+    </p>
 
-<style scoped>
-.register-form h2 {
-  margin-top: 0;
-  margin-bottom: 12px;
-  text-align: center;
-}
-.submit {
-  width: 100%;
-  margin-top: 8px;
-}
-.footer {
-  margin-top: 16px;
-  font-size: 13px;
-  text-align: center;
-}
-</style>
+    <div class="flex flex-col gap-3.5">
+      <div
+        v-for="field in [
+          { key: 'username',     label: '用户名',  icon: User,   type: 'text',     placeholder: '3-32 字符',         autocomplete: 'username' },
+          { key: 'email',        label: '邮箱',    icon: Mail,   type: 'email',    placeholder: 'you@example.com',   autocomplete: 'email' },
+          { key: 'display_name', label: '显示名',  icon: IdCard, type: 'text',     placeholder: '队友看到的名字',     autocomplete: 'name' },
+          { key: 'password',     label: '密码',    icon: Lock,   type: 'password', placeholder: '6-64 字符',         autocomplete: 'new-password' },
+        ] as const"
+        :key="field.key"
+      >
+        <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">{{ field.label }}</label>
+        <div class="relative">
+          <component :is="field.icon" :size="16" class="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-faint)]" />
+          <input
+            v-model="form[field.key]"
+            :type="field.type"
+            :autocomplete="field.autocomplete"
+            :placeholder="field.placeholder"
+            class="w-full h-11 pl-9 pr-3 text-[15px] rounded-md bg-[var(--color-surface)] text-[var(--color-text)]
+                   border outline-none transition-colors
+                   placeholder:text-[var(--color-text-faint)]
+                   focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
+            :class="errors[field.key] ? 'border-[var(--color-danger)]' : 'border-[var(--color-border)]'"
+          />
+        </div>
+        <p v-if="errors[field.key]" class="text-xs text-[var(--color-danger)] mt-1">{{ errors[field.key] }}</p>
+      </div>
+
+      <UiButton
+        as="button"
+        type="submit"
+        variant="primary"
+        size="lg"
+        :loading="submitting"
+        class="!h-11 w-full !text-[15px] !font-semibold tracking-widest"
+      >
+        注&nbsp;册
+      </UiButton>
+    </div>
+
+    <div class="text-center text-[13px] text-[var(--color-text-muted)] mt-4">
+      已有账号？
+      <router-link to="/auth/login" class="font-semibold text-[var(--color-primary)] hover:underline">
+        去登录
+      </router-link>
+    </div>
+  </form>
+</template>

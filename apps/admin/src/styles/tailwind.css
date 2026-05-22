@@ -1,0 +1,109 @@
+@import "tailwindcss";
+
+/* dark 模式：当 html.dark 存在时启用 ──────────────────── */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* 设计令牌（Tailwind v4 CSS-first 配置） ──────────────── */
+@theme {
+  /* 亮色基底（与现有 worksy-* 变量对齐） */
+  --color-bg: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f5f6f8;
+  --color-border: #e6e8ec;
+  --color-border-strong: #d4d8df;
+
+  --color-text: #1f2937;
+  --color-text-soft: #4b5563;
+  --color-text-muted: #6b7280;
+  --color-text-faint: #9ca3af;
+
+  --color-primary: #3b6fe0;
+  --color-primary-soft: #eaf0fb;
+  --color-primary-strong: #2b56b8;
+
+  --color-success: #16a36a;
+  --color-success-soft: #e6f5ed;
+  --color-warning: #d97706;
+  --color-warning-soft: #fdf2dc;
+  --color-danger: #d23f3f;
+  --color-danger-soft: #fbe9e9;
+
+  /* 圆角 */
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+
+  /* 阴影 */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.08);
+
+  /* 字体 */
+  --font-mono: "SFMono-Regular", Consolas, monospace;
+}
+
+/* dark 覆盖 */
+.dark {
+  --color-bg: #161a24;
+  --color-surface: #1d212d;
+  --color-surface-soft: #232836;
+  --color-border: #2a3040;
+  --color-border-strong: #3a4256;
+
+  --color-text: #e4e6ea;
+  --color-text-soft: #b6bbc6;
+  --color-text-muted: #828998;
+  --color-text-faint: #5d6478;
+
+  --color-primary: #6989e3;
+  --color-primary-soft: rgba(105, 137, 227, 0.14);
+  --color-primary-strong: #8aa3ec;
+
+  --color-success: #34a87a;
+  --color-success-soft: rgba(52, 168, 122, 0.14);
+  --color-warning: #d99030;
+  --color-warning-soft: rgba(217, 144, 48, 0.14);
+  --color-danger: #d56262;
+  --color-danger-soft: rgba(213, 98, 98, 0.14);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow: 0 4px 12px rgba(0, 0, 0, 0.30);
+  --shadow-lg: 0 10px 26px rgba(0, 0, 0, 0.40);
+}
+
+/* base layer：全局重置 */
+@layer base {
+  html, body, #app {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+  body {
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+      'Hiragino Sans GB', 'Microsoft YaHei', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 0.2s, color 0.2s;
+  }
+  a {
+    color: var(--color-primary);
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--color-primary-strong);
+  }
+}
+
+/* 自定义 utility：kbd 键盘按键 */
+@utility kbd {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: var(--color-text-soft);
+}

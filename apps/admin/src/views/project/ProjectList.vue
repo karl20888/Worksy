@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { FormInstance, FormRules } from 'element-plus'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { toast, confirmDialog } from '@/ui'
+import { Loader2, Plus } from 'lucide-vue-next'
 import {
   createProject,
   deleteProject,
@@ -11,11 +10,19 @@ import {
   type Project,
 } from '@/api/projects'
 import { ROLE_LABELS } from '@/api/members'
+import {
+  fetchOverview,
+  type OverviewProjectRow,
+} from '@/api/dashboard'
+import { STATUS_META } from '@/api/workItems'
+import EmptyArt from '@/components/EmptyArt.vue'
+import { UiBadge, UiButton, UiDialog, UiInput, UiTextarea } from '@/ui'
 
 const router = useRouter()
 const projects = ref<Project[]>([])
+const stats = ref<Record<number, OverviewProjectRow>>({})
 const loading = ref(false)
-const dialogVisible = ref(false)
+const dialogOpen = ref(false)
 const submitting = ref(false)
 
 const form = reactive({
@@ -23,27 +30,44 @@ const form = reactive({
   name: '',
   description: '',
 })
-const formRef = ref<FormInstance>()
 
-const rules: FormRules = {
-  key: [
-    { required: true, message: '请输入项目 key', trigger: 'blur' },
-    {
-      validator: (_r, val, cb) =>
-        /^[A-Z]{2,6}$/.test(val) ? cb() : cb(new Error('2-6 位大写字母')),
-      trigger: 'blur',
-    },
-  ],
-  name: [
-    { required: true, message: '请输入项目名称', trigger: 'blur' },
-    { max: 100, message: '不超过 100 字', trigger: 'blur' },
-  ],
+const errors = reactive({
+  key: '',
+  name: '',
+})
+
+function validate(): boolean {
+  errors.key = ''
+  errors.name = ''
+  let ok = true
+  if (!form.key) {
+    errors.key = '请输入项目 key'
+    ok = false
+  } else if (!/^[A-Z]{2,6}$/.test(form.key)) {
+    errors.key = '2-6 位大写字母'
+    ok = false
+  }
+  if (!form.name) {
+    errors.name = '请输入项目名称'
+    ok = false
+  } else if (form.name.length > 100) {
+    errors.name = '不超过 100 字'
+    ok = false
+  }
+  return ok
 }
 
 async function refresh() {
   loading.value = true
   try {
-    projects.value = await listProjects()
+    const [projList, overview] = await Promise.all([
+      listProjects(),
+      fetchOverview().catch(() => ({ projects: [], totals: { projects: 0, total_work_items: 0, done: 0, open_bugs: 0, progress: 0 } })),
+    ])
+    projects.value = projList
+    const map: Record<number, OverviewProjectRow> = {}
+    for (const p of overview.projects) map[p.id] = p
+    stats.value = map
   } finally {
     loading.value = false
   }
@@ -55,13 +79,13 @@ function openDialog() {
   form.key = ''
   form.name = ''
   form.description = ''
-  dialogVisible.value = true
+  errors.key = ''
+  errors.name = ''
+  dialogOpen.value = true
 }
 
 async function onSubmit() {
-  if (!formRef.value) return
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
+  if (!validate()) return
   submitting.value = true
   try {
     const proj = await createProject({
@@ -69,8 +93,8 @@ async function onSubmit() {
       name: form.name,
       description: form.description || undefined,
     })
-    ElMessage.success(`项目 ${proj.key} 已创建`)
-    dialogVisible.value = false
+    toast.success(`项目 ${proj.key} 已创建`)
+    dialogOpen.value = false
     await refresh()
   } finally {
     submitting.value = false
@@ -83,135 +107,222 @@ function goProject(p: Project) {
 
 async function onArchive(p: Project, ev: Event) {
   ev.stopPropagation()
-  await ElMessageBox.confirm(`确定归档项目「${p.name}」？`, '提示', { type: 'warning' })
+  if (!(await confirmDialog({ message: `确定归档项目「${p.name}」？`, type: 'warning' }))) return
   await deleteProject(p.id)
-  ElMessage.success('已归档')
+  toast.success('已归档')
   await refresh()
 }
+
+function projectAccent(key: string): string {
+  const palette = [
+    '#4a6db5', '#4e7e6b', '#9a6b3b', '#7b5b9a',
+    '#3f7180', '#a55a5a', '#5d6280',
+  ]
+  let hash = 0
+  for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) % 1000003
+  return palette[hash % palette.length]
+}
+
+const ringCircumference = 2 * Math.PI * 32
+function ringDash(percent: number) {
+  return `${(percent / 100) * ringCircumference} ${ringCircumference}`
+}
+
+const activeProjects = computed(() => projects.value.filter((p) => p.status === 'active'))
+const archivedProjects = computed(() => projects.value.filter((p) => p.status === 'archived'))
 </script>
 
 <template>
-  <div class="project-list">
-    <div class="header">
-      <h2>项目</h2>
-      <el-button type="primary" :icon="Plus" @click="openDialog">新建项目</el-button>
+  <div class="flex flex-col gap-5">
+    <!-- ============ 头部 ============ -->
+    <div class="flex justify-between items-center">
+      <div>
+        <h2 class="m-0 text-[22px] font-bold text-[var(--color-text)]">项目</h2>
+        <div class="text-[13px] text-[var(--color-text-muted)] mt-1">
+          {{ activeProjects.length }} 个进行中 · {{ archivedProjects.length }} 个已归档
+        </div>
+      </div>
+      <UiButton variant="primary" @click="openDialog">
+        <Plus :size="14" />
+        新建项目
+      </UiButton>
     </div>
 
-    <el-empty v-if="!loading && projects.length === 0" description="还没有项目，从右上角创建一个吧" />
+    <EmptyArt
+      v-if="!loading && projects.length === 0"
+      type="box"
+      title="还没有项目"
+      hint="从右上角「新建项目」开始你的协作之旅吧"
+    />
 
-    <div v-loading="loading" class="grid">
-      <el-card
+    <!-- 加载小提示 -->
+    <div
+      v-if="loading"
+      class="inline-flex items-center gap-1.5 text-sm text-[var(--color-text-muted)]"
+    >
+      <Loader2 :size="14" class="animate-spin" />
+      加载中…
+    </div>
+
+    <!-- ============ 项目卡片网格 ============ -->
+    <div class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-[18px]">
+      <div
         v-for="p in projects"
         :key="p.id"
-        shadow="hover"
-        class="project-card"
+        class="group rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden cursor-pointer shadow-[var(--shadow-sm)] transition-all hover:-translate-y-0.5 hover:shadow-[var(--shadow-lg)] hover:border-[var(--color-primary)]"
         @click="goProject(p)"
       >
-        <div class="card-head">
-          <el-tag size="default" class="key-tag">{{ p.key }}</el-tag>
-          <el-tag v-if="p.my_role" size="small" type="info">
-            {{ ROLE_LABELS[p.my_role] }}
-          </el-tag>
-          <el-tag v-if="p.status === 'archived'" size="small" type="warning">已归档</el-tag>
+        <!-- 卡片头部（accent 色） -->
+        <div
+          class="relative px-[18px] py-4 text-white"
+          :style="{ background: projectAccent(p.key) }"
+        >
+          <div class="flex items-center gap-1.5 mb-2.5 flex-wrap">
+            <span class="inline-block px-2 py-[3px] rounded-md font-bold text-xs bg-white/[0.22] border border-white/30">
+              {{ p.key }}
+            </span>
+            <span
+              v-if="p.my_role"
+              class="inline-block px-2 py-[3px] rounded-md font-semibold text-[11px] bg-white/[0.18] border border-white/20"
+            >
+              {{ ROLE_LABELS[p.my_role] }}
+            </span>
+            <span
+              v-if="p.status === 'archived'"
+              class="inline-block px-2 py-[3px] rounded-md font-semibold text-[11px] bg-white/[0.18] border border-white/20"
+            >
+              已归档
+            </span>
+          </div>
+          <div class="text-[17px] font-bold tracking-wide">{{ p.name }}</div>
+          <!-- 底部斜切装饰（透出表面色） -->
+          <div
+            class="absolute -bottom-px left-0 right-0 h-3.5 bg-[var(--color-surface)]"
+            style="clip-path: polygon(0 100%, 100% 100%, 100% 0, 0 60%);"
+          />
         </div>
-        <div class="name">{{ p.name }}</div>
-        <div class="desc text-muted">{{ p.description || '（无描述）' }}</div>
-        <div class="footer">
-          <span class="text-muted updated">更新于 {{ new Date(p.updated_at).toLocaleString() }}</span>
-          <el-button
-            v-if="p.my_role === 'owner'"
-            link
-            type="danger"
-            size="small"
-            @click="onArchive(p, $event)"
-          >
-            归档
-          </el-button>
+
+        <!-- 卡片主体：完成度环 + 状态分布 -->
+        <div class="flex items-center gap-[18px] p-[18px]">
+          <div class="relative w-[88px] h-[88px] shrink-0">
+            <svg class="w-[88px] h-[88px] -rotate-90" viewBox="0 0 80 80">
+              <circle
+                cx="40" cy="40" r="32"
+                fill="none"
+                stroke="var(--color-border)"
+                stroke-width="8"
+              />
+              <circle
+                cx="40" cy="40" r="32"
+                fill="none"
+                stroke="var(--color-primary)"
+                stroke-width="8"
+                stroke-linecap="round"
+                class="transition-[stroke-dasharray] duration-500 ease-out"
+                :stroke-dasharray="ringDash(stats[p.id]?.progress ?? 0)"
+              />
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center">
+              <div class="text-lg font-extrabold leading-none text-[var(--color-primary)]">
+                {{ (stats[p.id]?.progress ?? 0).toFixed(0) }}<small class="text-[10px] font-semibold">%</small>
+              </div>
+              <div class="text-[10px] mt-0.5 text-[var(--color-text-faint)]">完成度</div>
+            </div>
+          </div>
+
+          <div class="flex-1 grid grid-cols-2 gap-y-1 gap-x-3.5">
+            <div
+              v-for="s in (['backlog','doing','reviewing','done'] as const)"
+              :key="s"
+              class="flex items-center justify-between text-xs"
+            >
+              <span class="font-medium" :style="{ color: STATUS_META[s].color }">
+                {{ STATUS_META[s].label }}
+              </span>
+              <span class="font-bold text-[var(--color-text)]">{{ stats[p.id]?.[s] ?? 0 }}</span>
+            </div>
+          </div>
         </div>
-      </el-card>
+
+        <!-- 卡片底部 -->
+        <div
+          class="flex justify-between items-center px-[18px] py-2.5 border-t border-[var(--color-border)] bg-[var(--color-surface-soft)] text-xs"
+        >
+          <div class="text-[var(--color-text-faint)]">
+            <span v-if="stats[p.id]?.current_iteration">
+              📍 {{ stats[p.id].current_iteration!.name }}
+            </span>
+            <span v-else>暂无迭代</span>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <span
+              v-if="stats[p.id]?.bug_open"
+              class="px-2 py-0.5 rounded-full font-semibold bg-[var(--color-danger-soft)] text-[var(--color-danger)]"
+            >
+              🐛 {{ stats[p.id].bug_open }}
+            </span>
+            <span class="text-[var(--color-text-faint)]">{{ stats[p.id]?.member_count ?? '?' }} 人</span>
+            <button
+              v-if="p.my_role === 'owner' && p.status !== 'archived'"
+              type="button"
+              class="text-[var(--color-danger)] hover:underline cursor-pointer"
+              @click="onArchive(p, $event)"
+            >
+              归档
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <el-dialog v-model="dialogVisible" title="新建项目" width="480px" @closed="formRef?.resetFields()">
-      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
-        <el-form-item label="项目 Key（工作项编号前缀，如 WEB → WEB-1）" prop="key">
-          <el-input
+    <!-- ============ 新建项目对话框 ============ -->
+    <UiDialog v-model:open="dialogOpen" title="新建项目" :width="480">
+      <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
+        <div>
+          <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
+            项目 Key（工作项编号前缀，如 WEB → WEB-1）
+            <span class="text-[var(--color-danger)]">*</span>
+          </label>
+          <UiInput
             v-model="form.key"
             placeholder="2-6 位大写字母"
             maxlength="6"
-            @input="(v: string) => (form.key = v.toUpperCase())"
+            :error="!!errors.key"
+            @update:model-value="(v: string) => (form.key = v.toUpperCase())"
           />
-        </el-form-item>
-        <el-form-item label="项目名称" prop="name">
-          <el-input v-model="form.name" placeholder="给项目起个名字" />
-        </el-form-item>
-        <el-form-item label="描述（可选）">
-          <el-input v-model="form.description" type="textarea" :rows="3" maxlength="2000" />
-        </el-form-item>
-      </el-form>
+          <p v-if="errors.key" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.key }}</p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
+            项目名称
+            <span class="text-[var(--color-danger)]">*</span>
+          </label>
+          <UiInput
+            v-model="form.name"
+            placeholder="给项目起个名字"
+            :error="!!errors.name"
+          />
+          <p v-if="errors.name" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.name }}</p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
+            描述（可选）
+          </label>
+          <UiTextarea
+            v-model="form.description"
+            :rows="3"
+            maxlength="2000"
+            placeholder="一句话介绍这个项目"
+          />
+        </div>
+      </form>
+
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="onSubmit">创建</el-button>
+        <UiButton variant="secondary" @click="dialogOpen = false">取消</UiButton>
+        <UiButton variant="primary" :loading="submitting" @click="onSubmit">创建</UiButton>
       </template>
-    </el-dialog>
+    </UiDialog>
   </div>
 </template>
-
-<style scoped>
-.project-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.header h2 {
-  margin: 0;
-  font-size: 20px;
-}
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
-}
-.project-card {
-  cursor: pointer;
-  transition: transform 0.15s;
-}
-.project-card:hover {
-  transform: translateY(-2px);
-}
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-.key-tag {
-  font-weight: 700;
-}
-.name {
-  font-size: 16px;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-.desc {
-  font-size: 13px;
-  height: 38px;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-.footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 12px;
-}
-.updated {
-  font-size: 12px;
-}
-</style>

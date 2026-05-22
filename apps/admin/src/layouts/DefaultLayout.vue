@@ -1,9 +1,29 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, type FunctionalComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  ChevronRight,
+  Home,
+  FolderKanban,
+  LayoutDashboard,
+  LogOut,
+  Search,
+  type LucideProps,
+} from 'lucide-vue-next'
+import {
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+  DropdownMenuPortal,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from 'reka-ui'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notification'
 import NotificationBell from '@/components/NotificationBell.vue'
+import ThemeToggle from '@/components/ThemeToggle.vue'
+import SearchPalette from '@/components/SearchPalette.vue'
+import ShortcutCheatsheet from '@/components/ShortcutCheatsheet.vue'
+import { UiAvatar } from '@/ui'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,11 +35,29 @@ const roleLabel = computed(() =>
   auth.user?.system_role === 'super_admin' ? '系统管理员' : '成员',
 )
 
-const activeMenu = computed(() => {
-  if (route.path.startsWith('/projects')) return '/projects'
-  if (route.path.startsWith('/dashboard')) return '/dashboard'
-  return route.path
-})
+type LucideIcon = FunctionalComponent<LucideProps>
+
+interface NavItem {
+  path: string
+  label: string
+  icon: LucideIcon
+  desc: string
+}
+
+const NAV: NavItem[] = [
+  { path: '/',          label: '工作台',  icon: Home,             desc: '我的一天' },
+  { path: '/projects',  label: '项目',    icon: FolderKanban,     desc: '看板/迭代/文档' },
+  { path: '/dashboard', label: '驾驶舱',  icon: LayoutDashboard,  desc: '甘特·燃尽·趋势' },
+]
+
+function isActive(p: string): boolean {
+  if (p === '/') return route.path === '/'
+  return route.path.startsWith(p)
+}
+
+function go(p: string) {
+  if (route.path !== p) router.push(p)
+}
 
 async function onLogout() {
   notify.disconnect()
@@ -27,123 +65,220 @@ async function onLogout() {
   auth.logout()
   await router.push({ name: 'login' })
 }
+
+const searchOpen = ref(false)
+const cheatsheetOpen = ref(false)
+
+function isFormElement(el: EventTarget | null): boolean {
+  const tag = (el as HTMLElement | null)?.tagName?.toLowerCase()
+  return tag === 'input' || tag === 'textarea' || tag === 'select'
+}
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    searchOpen.value = true
+    return
+  }
+  if (isFormElement(e.target)) return
+  if (e.key === '/' && !searchOpen.value) {
+    e.preventDefault()
+    searchOpen.value = true
+    return
+  }
+  if (e.key === '?') {
+    e.preventDefault()
+    cheatsheetOpen.value = true
+    return
+  }
+}
+onMounted(() => document.addEventListener('keydown', onGlobalKeydown))
+onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
 </script>
 
 <template>
-  <el-container class="layout">
-    <el-header class="topbar">
-      <div class="brand">
-        <div class="logo">W</div>
-        <span class="brand-text">Worksy</span>
-        <span class="brand-tag">敏捷协作工作台</span>
-      </div>
-      <div class="topbar-right">
-      <NotificationBell />
-      <el-dropdown trigger="click" @command="(c: string) => c === 'logout' && onLogout()">
-        <span class="user">
-          <el-avatar :size="32">{{ displayName.slice(0, 1).toUpperCase() }}</el-avatar>
-          <span class="user-name">{{ displayName }}</span>
-          <el-tag size="small" :type="auth.isSuperAdmin ? 'danger' : 'info'">
-            {{ roleLabel }}
-          </el-tag>
+  <div class="h-screen flex flex-col bg-[var(--color-bg)]">
+    <!-- ============ 顶栏 ============ -->
+    <header
+      class="h-[60px] shrink-0 flex items-center justify-between px-6 bg-[var(--color-surface)] border-b border-[var(--color-border)]"
+    >
+      <!-- 品牌 -->
+      <div class="flex items-center gap-2.5">
+        <div
+          class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white font-extrabold shadow-[0_4px_14px_rgba(59,111,224,0.35)]"
+          style="background: linear-gradient(135deg, #4f7df3, #6c5ce7);"
+        >
+          W
+        </div>
+        <span class="font-extrabold text-[19px] tracking-wide text-[var(--color-text)]">Worksy</span>
+        <span class="text-[13px] text-[var(--color-text-muted)] pl-3 ml-1 border-l border-[var(--color-border)]">
+          敏捷协作工作台
         </span>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item command="logout">
-              <el-icon><SwitchButton /></el-icon>
-              退出登录
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
       </div>
-    </el-header>
 
-    <el-container class="body">
-      <el-aside class="sidebar" width="200px">
-        <el-menu :default-active="activeMenu" router>
-          <el-menu-item index="/">
-            <el-icon><HomeFilled /></el-icon>
-            <span>工作台</span>
-          </el-menu-item>
-          <el-menu-item index="/projects">
-            <el-icon><Folder /></el-icon>
-            <span>项目</span>
-          </el-menu-item>
-          <el-menu-item index="/dashboard">
-            <el-icon><DataAnalysis /></el-icon>
-            <span>老板驾驶舱</span>
-          </el-menu-item>
-        </el-menu>
-      </el-aside>
+      <!-- 顶栏右侧：搜索 + 主题 + 通知 + 用户 -->
+      <div class="flex items-center gap-3">
+        <button
+          class="inline-flex items-center gap-2 h-9 pl-2.5 pr-3 min-w-[180px] text-[13px] rounded-full
+                 bg-[var(--color-surface-soft)] border border-[var(--color-border)]
+                 text-[var(--color-text-muted)] cursor-pointer transition-colors
+                 hover:bg-[var(--color-primary-soft)] hover:text-[var(--color-primary)] hover:border-[var(--color-primary)]"
+          title="全局搜索 (⌘K / Ctrl+K)"
+          @click="searchOpen = true"
+        >
+          <Search :size="16" />
+          <span class="flex-1 text-left">搜索</span>
+          <span class="kbd">⌘K</span>
+        </button>
 
-      <el-main class="main">
-        <router-view />
-      </el-main>
-    </el-container>
-  </el-container>
+        <ThemeToggle />
+        <NotificationBell />
+
+        <DropdownMenuRoot>
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              class="flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer transition-colors
+                     hover:bg-[var(--color-surface-soft)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+            >
+              <UiAvatar :name="displayName" :size="32" />
+              <div class="flex flex-col leading-tight text-left">
+                <span class="text-[13px] font-semibold text-[var(--color-text)]">{{ displayName }}</span>
+                <span class="text-[11px] text-[var(--color-text-faint)]">{{ roleLabel }}</span>
+              </div>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuContent
+              align="end"
+              :side-offset="6"
+              class="z-50 min-w-[160px] rounded-lg p-1
+                     bg-[var(--color-surface)] border border-[var(--color-border)]
+                     shadow-[var(--shadow-lg)]"
+            >
+              <DropdownMenuItem
+                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
+                       cursor-pointer outline-none select-none
+                       data-[highlighted]:bg-[var(--color-surface-soft)] data-[highlighted]:text-[var(--color-danger)]"
+                @select="onLogout"
+              >
+                <LogOut :size="14" />
+                退出登录
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenuPortal>
+        </DropdownMenuRoot>
+      </div>
+    </header>
+
+    <!-- ============ 主体（侧栏 + 主区） ============ -->
+    <div class="flex-1 flex min-h-0">
+      <!-- 侧栏 -->
+      <aside
+        class="w-[220px] shrink-0 flex flex-col gap-3.5 px-3 py-4
+               bg-[var(--color-surface)] border-r border-[var(--color-border)]"
+      >
+        <div class="px-3 py-1 text-[11px] font-bold tracking-[1.5px] uppercase text-[var(--color-text-faint)]">
+          主菜单
+        </div>
+
+        <nav class="flex flex-col gap-1">
+          <button
+            v-for="item in NAV"
+            :key="item.path"
+            type="button"
+            class="group relative flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] overflow-hidden
+                   cursor-pointer transition-colors text-left
+                   hover:bg-[var(--color-surface-soft)]"
+            :class="isActive(item.path) && 'bg-[var(--color-primary-soft)]'"
+            @click="go(item.path)"
+          >
+            <!-- 激活态左侧高亮条 -->
+            <span
+              v-if="isActive(item.path)"
+              class="absolute left-0 top-1/4 bottom-1/4 w-[3px] rounded-r bg-[var(--color-primary)]"
+            />
+
+            <span
+              class="w-9 h-9 rounded-[9px] flex items-center justify-center border transition-colors shrink-0"
+              :class="
+                isActive(item.path)
+                  ? 'bg-[var(--color-primary)] text-white border-transparent'
+                  : 'bg-[var(--color-surface-soft)] text-[var(--color-text-muted)] border-[var(--color-border)]'
+              "
+            >
+              <component :is="item.icon" :size="18" />
+            </span>
+
+            <div class="flex-1 min-w-0">
+              <div
+                class="text-sm font-semibold"
+                :class="isActive(item.path) ? 'text-[var(--color-primary)]' : 'text-[var(--color-text)]'"
+              >
+                {{ item.label }}
+              </div>
+              <div class="text-[11px] mt-px text-[var(--color-text-faint)]">{{ item.desc }}</div>
+            </div>
+
+            <ChevronRight
+              :size="16"
+              class="transition-all"
+              :class="
+                isActive(item.path)
+                  ? 'text-[var(--color-primary)] opacity-100 translate-x-0'
+                  : 'text-[var(--color-text-faint)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0'
+              "
+            />
+          </button>
+        </nav>
+
+        <!-- 底部快捷键提示 -->
+        <div class="mt-auto">
+          <button
+            type="button"
+            class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-left
+                   bg-[var(--color-surface-soft)] border border-[var(--color-border)]
+                   cursor-pointer transition-colors
+                   hover:bg-[var(--color-primary-soft)] hover:border-[var(--color-primary)]"
+            @click="cheatsheetOpen = true"
+          >
+            <div class="text-lg shrink-0">⌨️</div>
+            <div class="text-xs leading-snug text-[var(--color-text-soft)]">
+              <b class="text-[var(--color-text)]">键盘快捷键</b><br />
+              <span class="text-[var(--color-text-muted)]">
+                点开或按 <span class="kbd">?</span> 查看
+              </span>
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      <!-- 主区 -->
+      <main class="flex-1 min-w-0 overflow-y-auto bg-[var(--color-bg)] p-6">
+        <router-view v-slot="{ Component }">
+          <transition name="fade-up" mode="out-in">
+            <component :is="Component" />
+          </transition>
+        </router-view>
+      </main>
+    </div>
+
+    <SearchPalette v-model="searchOpen" />
+    <ShortcutCheatsheet v-model="cheatsheetOpen" />
+  </div>
 </template>
 
 <style scoped>
-.layout {
-  height: 100vh;
+.fade-up-enter-active,
+.fade-up-leave-active {
+  transition: all 0.22s ease;
 }
-.topbar {
-  background: var(--worksy-surface);
-  border-bottom: 1px solid var(--worksy-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
+.fade-up-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
 }
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.logo {
-  width: 32px;
-  height: 32px;
-  background: var(--worksy-primary);
-  color: #fff;
-  font-weight: 700;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.brand-text {
-  font-weight: 700;
-  font-size: 18px;
-}
-.brand-tag {
-  color: var(--worksy-text-muted);
-  font-size: 13px;
-}
-.topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.user {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.user-name {
-  font-weight: 500;
-}
-.body {
-  height: calc(100vh - 60px);
-}
-.sidebar {
-  background: var(--worksy-surface);
-  border-right: 1px solid var(--worksy-border);
-}
-.main {
-  background: var(--worksy-bg);
-  padding: 24px;
-  overflow-y: auto;
+.fade-up-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 </style>

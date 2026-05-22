@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { toast } from '@/ui'
+import { Loader2 } from 'lucide-vue-next'
 import { useProjectStore } from '@/stores/project'
 import { ROLE_LABELS } from '@/api/members'
+import { UiBadge, UiTabs } from '@/ui'
 
 const route = useRoute()
 const router = useRouter()
@@ -19,92 +22,111 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(() => {
-  store.leave()
-})
-
 const activeTab = computed(() => (route.name as string) ?? 'project-overview')
+
+const TAB_ITEMS = computed(() => {
+  const base = [
+    { value: 'project-overview',   label: '概览' },
+    { value: 'project-board',      label: '看板' },
+    { value: 'project-list',       label: '列表' },
+    { value: 'project-iterations', label: '迭代' },
+    { value: 'project-gantt',      label: '甘特' },
+    { value: 'project-docs',       label: '文档' },
+    { value: 'project-members',    label: '成员' },
+    { value: 'project-activity',   label: '动态' },
+  ]
+  if (store.canManage) {
+    base.push({ value: 'project-settings', label: '设置' })
+  }
+  return base
+})
 
 function onTabChange(name: string) {
   router.push({ name, params: { id: projectId.value } })
 }
+
+const TAB_BINDINGS: Record<string, { name: string; label: string }> = {
+  o: { name: 'project-overview',   label: '概览' },
+  b: { name: 'project-board',      label: '看板' },
+  l: { name: 'project-list',       label: '列表' },
+  i: { name: 'project-iterations', label: '迭代' },
+  g: { name: 'project-gantt',      label: '甘特' },
+  d: { name: 'project-docs',       label: '文档' },
+  m: { name: 'project-members',    label: '成员' },
+  a: { name: 'project-activity',   label: '动态' },
+  s: { name: 'project-settings',   label: '设置' },
+}
+
+let gModeUntil = 0
+function isFormElement(el: EventTarget | null): boolean {
+  const tag = (el as HTMLElement | null)?.tagName?.toLowerCase()
+  return tag === 'input' || tag === 'textarea' || tag === 'select'
+}
+
+function onTabKey(e: KeyboardEvent) {
+  if (isFormElement(e.target)) return
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+
+  const now = Date.now()
+  if (e.key === 'g' && now > gModeUntil) {
+    gModeUntil = now + 1500
+    return
+  }
+  if (now <= gModeUntil) {
+    const binding = TAB_BINDINGS[e.key.toLowerCase()]
+    if (binding && route.name !== binding.name) {
+      e.preventDefault()
+      router.push({ name: binding.name, params: { id: projectId.value } })
+      toast.info(`→ ${binding.label}`, 800)
+    }
+    gModeUntil = 0
+  }
+}
+
+onMounted(() => document.addEventListener('keydown', onTabKey))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onTabKey)
+  store.leave()
+})
 </script>
 
 <template>
-  <div v-loading="store.loading && !store.current" class="project-layout">
+  <div class="flex flex-col gap-3">
+    <div
+      v-if="store.loading && !store.current"
+      class="inline-flex items-center gap-1.5 text-sm text-[var(--color-text-muted)] py-6"
+    >
+      <Loader2 :size="14" class="animate-spin" />
+      加载项目中…
+    </div>
+
     <template v-if="store.current">
-      <div class="proj-head">
-        <div class="left">
-          <el-tag class="key-tag" size="default">{{ store.current.key }}</el-tag>
+      <!-- 项目头部 -->
+      <div class="flex justify-between items-center px-4 py-3 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)]">
+        <div class="flex items-center gap-3">
+          <span class="font-bold text-sm px-2.5 py-1 rounded bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
+            {{ store.current.key }}
+          </span>
           <div>
-            <div class="name">{{ store.current.name }}</div>
-            <div class="text-muted desc">{{ store.current.description || '（暂无描述）' }}</div>
+            <div class="text-lg font-semibold text-[var(--color-text)]">{{ store.current.name }}</div>
+            <div class="text-[13px] text-[var(--color-text-muted)]">
+              {{ store.current.description || '（暂无描述）' }}
+            </div>
           </div>
         </div>
-        <div class="right">
-          <el-tag v-if="store.current.my_role" size="small" type="info">
+        <div class="flex gap-1.5">
+          <UiBadge v-if="store.current.my_role">
             我的角色：{{ ROLE_LABELS[store.current.my_role] }}
-          </el-tag>
-          <el-tag v-if="store.current.status === 'archived'" size="small" type="warning">已归档</el-tag>
+          </UiBadge>
+          <UiBadge v-if="store.current.status === 'archived'" variant="warning">已归档</UiBadge>
         </div>
       </div>
 
-      <el-tabs :model-value="activeTab" class="tabs" @tab-change="(n: string | number) => onTabChange(String(n))">
-        <el-tab-pane label="概览" name="project-overview" />
-        <el-tab-pane label="看板" name="project-board" />
-        <el-tab-pane label="列表" name="project-list" />
-        <el-tab-pane label="迭代" name="project-iterations" />
-        <el-tab-pane label="甘特" name="project-gantt" />
-        <el-tab-pane label="文档" name="project-docs" />
-        <el-tab-pane label="成员" name="project-members" />
-      </el-tabs>
+      <UiTabs :model-value="activeTab" :items="TAB_ITEMS" @update:model-value="onTabChange" />
 
-      <div class="tab-content">
+      <div class="min-h-[200px]">
         <router-view />
       </div>
     </template>
   </div>
 </template>
-
-<style scoped>
-.project-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.proj-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  background: var(--worksy-surface);
-  border-radius: 8px;
-  border: 1px solid var(--worksy-border);
-}
-.left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.key-tag {
-  font-weight: 700;
-  font-size: 14px;
-}
-.name {
-  font-size: 18px;
-  font-weight: 600;
-}
-.desc {
-  font-size: 13px;
-}
-.right {
-  display: flex;
-  gap: 6px;
-}
-.tabs {
-  margin: -8px 0 -16px;
-}
-.tab-content {
-  min-height: 200px;
-}
-</style>

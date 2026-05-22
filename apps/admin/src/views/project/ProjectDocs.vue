@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, FolderAdd, Document, Folder, Delete, EditPen, Clock } from '@element-plus/icons-vue'
-import { MdEditor, MdPreview } from 'md-editor-v3'
-import 'md-editor-v3/lib/style.css'
-import 'md-editor-v3/lib/preview.css'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { toast, confirmDialog, promptDialog } from '@/ui'
+import {
+  AlertTriangle,
+  Clock,
+  FolderPlus,
+  History,
+  Loader2,
+  Plus,
+  X,
+} from 'lucide-vue-next'
+
+const MdEditor = defineAsyncComponent(() => import('@/components/md/AsyncMdEditor.vue'))
+const MdPreview = defineAsyncComponent(() => import('@/components/md/AsyncMdPreview.vue'))
 
 import { useProjectStore } from '@/stores/project'
-import { useAuthStore } from '@/stores/auth'
+import CommentSection from '@/components/CommentSection.vue'
+import EmptyArt from '@/components/EmptyArt.vue'
+import DocsTreeNode from './DocsTreeNode.vue'
 import {
   buildTree,
   createDocument,
@@ -22,9 +32,9 @@ import {
   type DocumentTreeNode,
   type RevisionView,
 } from '@/api/documents'
+import { UiBadge, UiButton } from '@/ui'
 
 const store = useProjectStore()
-const auth = useAuthStore()
 
 const docs = ref<DocumentBrief[]>([])
 const tree = computed<DocumentTreeNode[]>(() => buildTree(docs.value))
@@ -61,18 +71,16 @@ async function openDoc(id: number) {
 }
 
 async function onTreeNodeClick(node: DocumentTreeNode) {
-  if (node.kind === 'doc') {
-    await openDoc(node.id)
-  }
+  if (node.kind === 'doc') await openDoc(node.id)
 }
 
 async function onCreate(kind: 'doc' | 'folder', parentId: number | null) {
   if (!store.current) return
-  const { value: title } = await ElMessageBox.prompt(
-    kind === 'folder' ? '新建文件夹' : '新建文档',
-    '请输入名称',
-    { confirmButtonText: '创建', cancelButtonText: '取消' },
-  ).catch(() => ({ value: null as string | null }))
+  const title = await promptDialog({
+    title: kind === 'folder' ? '新建文件夹' : '新建文档',
+    placeholder: kind === 'folder' ? '文件夹名称' : '文档名称',
+    confirmText: '创建',
+  })
   if (!title) return
   const created = await createDocument(store.current.id, {
     title,
@@ -80,22 +88,20 @@ async function onCreate(kind: 'doc' | 'folder', parentId: number | null) {
     parent_id: parentId,
     content: kind === 'doc' ? `# ${title}\n\n` : undefined,
   })
-  ElMessage.success(kind === 'folder' ? '已创建文件夹' : '已创建文档')
+  toast.success(kind === 'folder' ? '已创建文件夹' : '已创建文档')
   await refreshTree()
-  if (kind === 'doc') {
-    await openDoc(created.id)
-  }
+  if (kind === 'doc') await openDoc(created.id)
 }
 
 async function onRename(node: DocumentTreeNode) {
-  const { value: title } = await ElMessageBox.prompt('重命名', '新名称', {
-    inputValue: node.title,
-    confirmButtonText: '保存',
-    cancelButtonText: '取消',
-  }).catch(() => ({ value: null as string | null }))
+  const title = await promptDialog({
+    title: '重命名',
+    defaultValue: node.title,
+    confirmText: '保存',
+  })
   if (!title || title === node.title) return
   await updateDocument(node.id, { title })
-  ElMessage.success('已重命名')
+  toast.success('已重命名')
   await refreshTree()
   if (selected.value?.id === node.id) {
     selected.value = { ...selected.value, title }
@@ -103,13 +109,12 @@ async function onRename(node: DocumentTreeNode) {
 }
 
 async function onDelete(node: DocumentTreeNode) {
-  await ElMessageBox.confirm(
-    `确认删除${node.kind === 'folder' ? '文件夹' : '文档'}「${node.title}」？`,
-    '提示',
-    { type: 'warning' },
-  )
+  if (!(await confirmDialog({
+    message: `确认删除${node.kind === 'folder' ? '文件夹' : '文档'}「${node.title}」？`,
+    type: 'danger',
+  }))) return
   await deleteDocument(node.id)
-  ElMessage.success('已删除')
+  toast.success('已删除')
   await refreshTree()
   if (selected.value?.id === node.id) {
     selected.value = null
@@ -120,18 +125,20 @@ async function onDelete(node: DocumentTreeNode) {
 async function save(saveRevision: boolean) {
   if (!selected.value) return
   if (saveRevision && !editorContent.value.trim()) {
-    ElMessage.warning('空内容不建议存版本')
+    toast.warning('空内容不建议存版本')
     return
   }
   let note: string | undefined
   if (saveRevision) {
-    const r = await ElMessageBox.prompt('版本备注（可选）', '另存为新版本', {
-      inputValue: `${new Date().toLocaleString()}`,
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-    }).catch(() => ({ value: null as string | null }))
-    if (r.value == null) return
-    note = r.value || undefined
+    const input = await promptDialog({
+      title: '另存为新版本',
+      message: '给这个版本写个备注（可选）',
+      defaultValue: new Date().toLocaleString(),
+      placeholder: '版本备注',
+      confirmText: '保存',
+    })
+    if (input == null) return
+    note = input || undefined
   }
   saving.value = true
   try {
@@ -142,10 +149,8 @@ async function save(saveRevision: boolean) {
     })
     selected.value = updated
     editorContent.value = updated.content ?? ''
-    ElMessage.success(saveRevision ? `已保存为 v${updated.version}` : '已保存草稿')
-    if (saveRevision) {
-      revisions.value = await listRevisions(selected.value.id)
-    }
+    toast.success(saveRevision ? `已保存为 v${updated.version}` : '已保存草稿')
+    if (saveRevision) revisions.value = await listRevisions(selected.value.id)
     await refreshTree()
   } finally {
     saving.value = false
@@ -165,12 +170,13 @@ function exitRevisionView() {
 
 async function restoreRevision() {
   if (!selected.value || viewingRevisionContent.value == null) return
-  await ElMessageBox.confirm('用当前版本快照覆盖工作区内容？（仍可再次保存为新版本）', '提示', {
+  if (!(await confirmDialog({
+    message: '用当前版本快照覆盖工作区内容？（仍可再次保存为新版本）',
     type: 'warning',
-  })
+  }))) return
   editorContent.value = viewingRevisionContent.value
   exitRevisionView()
-  ElMessage.info('已载入工作区，记得另存为新版本')
+  toast.info('已载入工作区，记得另存为新版本')
 }
 
 watch(
@@ -187,98 +193,128 @@ watch(
 onMounted(refreshTree)
 
 const authorLabel = (uid: number) => store.memberOf(uid)?.display_name ?? `#${uid}`
+
+const showRevisions = ref(false)
+
+const expanded = ref<Set<number>>(new Set())
+function toggleExpand(id: number) {
+  const next = new Set(expanded.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expanded.value = next
+}
 </script>
 
 <template>
-  <div class="docs">
-    <div class="tree-pane" v-loading="treeLoading">
-      <div class="tree-head">
-        <span class="title">目录</span>
-        <el-button-group v-if="canEdit">
-          <el-button size="small" :icon="FolderAdd" @click="onCreate('folder', null)">文件夹</el-button>
-          <el-button size="small" type="primary" :icon="Plus" @click="onCreate('doc', null)">
-            文档
-          </el-button>
-        </el-button-group>
+  <div
+    class="grid gap-3 min-h-[480px] h-[calc(100vh-240px)] transition-[grid-template-columns] duration-200"
+    :class="selected && showRevisions ? 'grid-cols-[260px_1fr_280px]' : 'grid-cols-[260px_1fr]'"
+  >
+    <!-- ============ 左：目录树 ============ -->
+    <div class="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5">
+      <div class="flex items-center justify-between mb-2">
+        <span class="font-semibold text-[var(--color-text)]">目录</span>
+        <div v-if="canEdit" class="flex items-center gap-1">
+          <UiButton variant="secondary" size="sm" @click="onCreate('folder', null)">
+            <FolderPlus :size="13" /> 文件夹
+          </UiButton>
+          <UiButton variant="primary" size="sm" @click="onCreate('doc', null)">
+            <Plus :size="13" /> 文档
+          </UiButton>
+        </div>
       </div>
-      <el-empty v-if="tree.length === 0" description="还没有文档" :image-size="80" />
-      <el-tree
-        v-else
-        :data="tree"
-        :props="{ label: 'title', children: 'children' }"
-        node-key="id"
-        :expand-on-click-node="false"
-        @node-click="(n: unknown) => onTreeNodeClick(n as DocumentTreeNode)"
+
+      <div
+        v-if="treeLoading"
+        class="inline-flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] py-2"
       >
-        <template #default="{ node, data }">
-          <div class="tree-node">
-            <el-icon class="icon">
-              <Folder v-if="(data as DocumentTreeNode).kind === 'folder'" />
-              <Document v-else />
-            </el-icon>
-            <span class="label" :class="{ active: selected?.id === (data as DocumentTreeNode).id }">
-              {{ node.label }}
-            </span>
-            <span class="actions" v-if="canEdit">
-              <el-icon
-                v-if="(data as DocumentTreeNode).kind === 'folder'"
-                title="在此目录下新建文档"
-                @click.stop="onCreate('doc', (data as DocumentTreeNode).id)"
-              >
-                <Plus />
-              </el-icon>
-              <el-icon title="重命名" @click.stop="onRename(data as DocumentTreeNode)">
-                <EditPen />
-              </el-icon>
-              <el-icon v-if="canManage" title="删除" class="danger" @click.stop="onDelete(data as DocumentTreeNode)">
-                <Delete />
-              </el-icon>
-            </span>
-          </div>
-        </template>
-      </el-tree>
+        <Loader2 :size="12" class="animate-spin" />
+        加载中…
+      </div>
+
+      <EmptyArt v-else-if="tree.length === 0" type="box" title="还没有文档" />
+
+      <div v-else class="flex-1 overflow-y-auto -mx-1">
+        <DocsTreeNode
+          v-for="n in tree"
+          :key="n.id"
+          :node="n"
+          :selected-id="selected?.id ?? null"
+          :expanded="expanded"
+          :can-edit="canEdit"
+          :can-manage="canManage"
+          :level="0"
+          @click="onTreeNodeClick"
+          @toggle="toggleExpand"
+          @create="(kind, pid) => onCreate(kind, pid)"
+          @rename="onRename"
+          @delete="onDelete"
+        />
+      </div>
     </div>
 
-    <div class="editor-pane">
-      <el-empty v-if="!selected" description="左侧选择一个文档开始编辑" />
+    <!-- ============ 中：编辑器 ============ -->
+    <div class="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
+      <EmptyArt v-if="!selected" type="box" title="左侧选择一个文档开始编辑" />
       <template v-else>
-        <div class="doc-head">
-          <h2>{{ selected.title }}</h2>
-          <div class="meta">
-            <el-tag size="small">v{{ selected.version }}</el-tag>
-            <span class="text-muted">作者: {{ authorLabel(selected.author_id) }}</span>
-            <span class="text-muted">更新: {{ new Date(selected.updated_at).toLocaleString() }}</span>
+        <div class="flex flex-col gap-2 mb-2">
+          <h2 class="m-0 text-lg font-bold text-[var(--color-text)]">{{ selected.title }}</h2>
+          <div class="flex items-center gap-2.5 text-[13px] text-[var(--color-text-muted)]">
+            <UiBadge>v{{ selected.version }}</UiBadge>
+            <span>作者: {{ authorLabel(selected.author_id) }}</span>
+            <span>更新: {{ new Date(selected.updated_at).toLocaleString() }}</span>
           </div>
-          <div class="ops">
-            <el-button :disabled="!dirty || !canEdit" :loading="saving" @click="save(false)">
+          <div class="flex items-center justify-end gap-1.5">
+            <UiButton
+              variant="ghost"
+              size="sm"
+              :class="showRevisions && 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]'"
+              @click="showRevisions = !showRevisions"
+            >
+              <History :size="13" />
+              历史版本
+              <span
+                v-if="revisions.length > 0"
+                class="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold bg-[var(--color-primary-soft)] text-[var(--color-primary)]"
+              >
+                {{ revisions.length }}
+              </span>
+            </UiButton>
+            <UiButton
+              variant="secondary"
+              size="sm"
+              :disabled="!dirty || !canEdit"
+              :loading="saving"
+              @click="save(false)"
+            >
               保存草稿
-            </el-button>
-            <el-button
-              type="primary"
+            </UiButton>
+            <UiButton
+              variant="primary"
+              size="sm"
               :disabled="!canEdit"
               :loading="saving"
               @click="save(true)"
             >
               另存为新版本
-            </el-button>
+            </UiButton>
           </div>
         </div>
 
-        <div v-if="viewingRevisionId" class="rev-view">
-          <el-alert
-            type="warning"
-            :closable="false"
-            show-icon
-            class="rev-alert"
+        <div v-if="viewingRevisionId" class="flex-1 overflow-auto">
+          <div
+            class="flex items-center gap-2 px-3 py-2 mb-2 rounded-md border border-[var(--color-warning)]
+                   bg-[var(--color-warning-soft)] text-sm"
           >
-            <template #title>
-              正在预览历史版本（只读）
-              <el-button link size="small" type="primary" @click="restoreRevision">
-                载入此版本到工作区
-              </el-button>
-              <el-button link size="small" @click="exitRevisionView">退出预览</el-button>
-            </template>
-          </el-alert>
+            <AlertTriangle :size="14" class="text-[var(--color-warning)] shrink-0" />
+            <span class="flex-1 text-[var(--color-warning)]">正在预览历史版本（只读）</span>
+            <button type="button" class="text-[var(--color-primary)] text-xs hover:underline" @click="restoreRevision">
+              载入此版本到工作区
+            </button>
+            <button type="button" class="text-[var(--color-text-muted)] text-xs hover:underline" @click="exitRevisionView">
+              退出预览
+            </button>
+          </div>
           <MdPreview :model-value="viewingRevisionContent ?? ''" />
         </div>
         <MdEditor
@@ -286,181 +322,57 @@ const authorLabel = (uid: number) => store.memberOf(uid)?.display_name ?? `#${ui
           v-model="editorContent"
           language="zh-CN"
           :preview="false"
-          style="flex: 1; min-height: 0"
+        />
+
+        <CommentSection
+          v-if="selected.kind === 'doc'"
+          target-type="document"
+          :target-id="selected.id"
         />
       </template>
     </div>
 
-    <div v-if="selected" class="rev-pane">
-      <div class="rev-head">
-        <el-icon><Clock /></el-icon>
-        <span>历史版本 ({{ revisions.length }})</span>
+    <!-- ============ 右：版本历史（默认收起，点头部按钮展开） ============ -->
+    <div
+      v-if="selected && showRevisions"
+      class="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5"
+    >
+      <div class="flex items-center gap-1.5 font-semibold mb-2 text-[var(--color-text)]">
+        <Clock :size="14" />
+        <span class="flex-1">历史版本 ({{ revisions.length }})</span>
+        <button
+          type="button"
+          class="inline-flex items-center justify-center w-6 h-6 rounded text-[var(--color-text-muted)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-text)] cursor-pointer"
+          title="收起"
+          @click="showRevisions = false"
+        >
+          <X :size="14" />
+        </button>
       </div>
-      <el-empty v-if="revisions.length === 0" description="尚未存版本" :image-size="60" />
-      <div v-else class="rev-list">
-        <div
+      <EmptyArt v-if="revisions.length === 0" type="box" title="尚未存版本" />
+      <div v-else class="flex flex-col gap-1.5 overflow-y-auto">
+        <button
           v-for="r in revisions"
           :key="r.id"
-          class="rev-item"
-          :class="{ active: viewingRevisionId === r.id }"
+          type="button"
+          class="text-left p-2.5 rounded-md border cursor-pointer transition-colors"
+          :class="
+            viewingRevisionId === r.id
+              ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]'
+              : 'border-[var(--color-border)] hover:bg-[var(--color-surface-soft)]'
+          "
           @click="viewRevision(r)"
         >
-          <div class="rev-line">
-            <el-tag size="small" type="primary">v{{ r.version }}</el-tag>
-            <span class="rev-author">{{ authorLabel(r.author_id) }}</span>
+          <div class="flex items-center gap-1.5 mb-1">
+            <UiBadge variant="primary">v{{ r.version }}</UiBadge>
+            <span class="text-xs text-[var(--color-text-muted)]">{{ authorLabel(r.author_id) }}</span>
           </div>
-          <div class="rev-note">{{ r.note || '（无备注）' }}</div>
-          <div class="text-muted rev-time">{{ new Date(r.created_at).toLocaleString() }}</div>
-        </div>
+          <div class="text-[13px] mb-1 text-[var(--color-text)]">{{ r.note || '（无备注）' }}</div>
+          <div class="text-[11px] text-[var(--color-text-faint)]">
+            {{ new Date(r.created_at).toLocaleString() }}
+          </div>
+        </button>
       </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.docs {
-  display: grid;
-  grid-template-columns: 260px 1fr 260px;
-  gap: 12px;
-  height: calc(100vh - 240px);
-  min-height: 480px;
-}
-.tree-pane,
-.rev-pane,
-.editor-pane {
-  background: var(--worksy-surface);
-  border: 1px solid var(--worksy-border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.tree-head,
-.rev-head,
-.doc-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.tree-head {
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.tree-head .title {
-  font-weight: 600;
-}
-.tree-node {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  padding: 2px 0;
-  font-size: 13px;
-}
-.tree-node .icon {
-  color: var(--worksy-text-muted);
-}
-.tree-node .label {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tree-node .label.active {
-  color: var(--worksy-primary);
-  font-weight: 600;
-}
-.tree-node .actions {
-  display: none;
-  gap: 6px;
-}
-.tree-node:hover .actions {
-  display: inline-flex;
-}
-.tree-node .actions .el-icon {
-  cursor: pointer;
-  color: var(--worksy-text-muted);
-}
-.tree-node .actions .el-icon:hover {
-  color: var(--worksy-primary);
-}
-.tree-node .actions .el-icon.danger:hover {
-  color: #f56c6c;
-}
-
-.editor-pane {
-  display: flex;
-  flex-direction: column;
-}
-.doc-head {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.doc-head h2 {
-  margin: 0;
-  font-size: 18px;
-}
-.doc-head .meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-}
-.doc-head .ops {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.rev-view {
-  flex: 1;
-  overflow: auto;
-}
-.rev-alert {
-  margin-bottom: 8px;
-}
-
-.rev-head {
-  font-weight: 600;
-  margin-bottom: 8px;
-}
-.rev-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow-y: auto;
-}
-.rev-item {
-  padding: 8px 10px;
-  border: 1px solid var(--worksy-border);
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.rev-item:hover {
-  background: #f7faff;
-}
-.rev-item.active {
-  border-color: var(--worksy-primary);
-  background: #ecf5ff;
-}
-.rev-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.rev-author {
-  font-size: 12px;
-  color: var(--worksy-text-muted);
-}
-.rev-note {
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-.rev-time {
-  font-size: 11px;
-}
-</style>

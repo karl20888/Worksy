@@ -1,5 +1,5 @@
 import axios, { AxiosError, type AxiosInstance } from 'axios'
-import { ElMessage } from 'element-plus'
+import { toast } from '@/ui/toast'
 
 export interface ApiErrorBody {
   code: string
@@ -34,9 +34,9 @@ client.interceptors.response.use(
         location.replace('/auth/login')
       }
     } else if (status && status >= 400) {
-      ElMessage.error(message)
+      toast.error(message)
     } else if (!error.response) {
-      ElMessage.error('网络错误，请稍后重试')
+      toast.error('网络错误，请稍后重试')
     }
 
     return Promise.reject(error)

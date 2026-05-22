@@ -1,22 +1,32 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import type { FormInstance, FormRules } from 'element-plus'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { computed, reactive, ref } from 'vue'
+import { toast, confirmDialog } from '@/ui'
+import { Plus } from 'lucide-vue-next'
 import { useProjectStore } from '@/stores/project'
 import {
+  closeIteration,
   createIteration,
   deleteIteration,
+  startIteration,
   updateIteration,
   type Iteration,
   type IterationStatus,
 } from '@/api/iterations'
+import EmptyArt from '@/components/EmptyArt.vue'
+import {
+  UiBadge,
+  UiButton,
+  UiDialog,
+  UiInput,
+  UiSelect,
+  UiTextarea,
+  type SelectOption,
+} from '@/ui'
 
 const store = useProjectStore()
-const dialogVisible = ref(false)
+const dialogOpen = ref(false)
 const submitting = ref(false)
 const editingId = ref<number | null>(null)
-const formRef = ref<FormInstance>()
 
 const form = reactive({
   name: '',
@@ -26,10 +36,26 @@ const form = reactive({
   status: 'planned' as IterationStatus,
 })
 
-const rules: FormRules = {
-  name: [{ required: true, message: '请输入迭代名称', trigger: 'blur' }],
-  start_date: [{ required: true, message: '请选择开始日期', trigger: 'change' }],
-  end_date: [{ required: true, message: '请选择结束日期', trigger: 'change' }],
+const errors = reactive({ name: '', start_date: '', end_date: '' })
+
+function validate(): boolean {
+  errors.name = ''
+  errors.start_date = ''
+  errors.end_date = ''
+  let ok = true
+  if (!form.name.trim()) {
+    errors.name = '请输入迭代名称'
+    ok = false
+  }
+  if (!form.start_date) {
+    errors.start_date = '请选择开始日期'
+    ok = false
+  }
+  if (!form.end_date) {
+    errors.end_date = '请选择结束日期'
+    ok = false
+  }
+  return ok
 }
 
 function openCreate() {
@@ -39,7 +65,10 @@ function openCreate() {
   form.start_date = ''
   form.end_date = ''
   form.status = 'planned'
-  dialogVisible.value = true
+  errors.name = ''
+  errors.start_date = ''
+  errors.end_date = ''
+  dialogOpen.value = true
 }
 
 function openEdit(it: Iteration) {
@@ -49,13 +78,14 @@ function openEdit(it: Iteration) {
   form.start_date = it.start_date
   form.end_date = it.end_date
   form.status = it.status
-  dialogVisible.value = true
+  errors.name = ''
+  errors.start_date = ''
+  errors.end_date = ''
+  dialogOpen.value = true
 }
 
 async function onSubmit() {
-  if (!formRef.value || !store.current) return
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
+  if (!validate() || !store.current) return
   submitting.value = true
   try {
     if (editingId.value == null) {
@@ -65,7 +95,7 @@ async function onSubmit() {
         start_date: form.start_date,
         end_date: form.end_date,
       })
-      ElMessage.success('迭代已创建')
+      toast.success('迭代已创建')
     } else {
       await updateIteration(editingId.value, {
         name: form.name,
@@ -74,9 +104,9 @@ async function onSubmit() {
         end_date: form.end_date,
         status: form.status,
       })
-      ElMessage.success('已保存')
+      toast.success('已保存')
     }
-    dialogVisible.value = false
+    dialogOpen.value = false
     await store.reloadIterations()
   } finally {
     submitting.value = false
@@ -84,132 +114,217 @@ async function onSubmit() {
 }
 
 async function onDelete(it: Iteration) {
-  await ElMessageBox.confirm(`确认删除迭代「${it.name}」？`, '提示', { type: 'warning' })
+  if (!(await confirmDialog({ message: `确认删除迭代「${it.name}」？`, type: 'danger' }))) return
   await deleteIteration(it.id)
-  ElMessage.success('已删除')
+  toast.success('已删除')
   await store.reloadIterations()
 }
 
-const STATUS_LABEL: Record<IterationStatus, { label: string; tag: 'info' | 'primary' | 'success' }> = {
-  planned: { label: '规划中', tag: 'info' },
-  active: { label: '进行中', tag: 'primary' },
-  closed: { label: '已完结', tag: 'success' },
+async function onStart(it: Iteration) {
+  const ok = await confirmDialog({
+    message: `开始迭代「${it.name}」？\n承诺点数会被锁定（用于 Velocity 趋势）。`,
+    type: 'info',
+  })
+  if (!ok) return
+  try {
+    await startIteration(it.id)
+    toast.success(`迭代「${it.name}」已开始 🚀`)
+    await store.reloadIterations()
+  } catch (e) {
+    console.error(e)
+  }
 }
+
+async function onClose(it: Iteration) {
+  const unfinished = it.stats.total_count - it.stats.done_count
+  const ok = await confirmDialog({
+    message:
+      unfinished > 0
+        ? `关闭迭代「${it.name}」？\n仍有 ${unfinished} 项未完成（请考虑回归 Backlog 或顺延）。`
+        : `关闭迭代「${it.name}」？所有工作项已完成 🎉`,
+    type: unfinished > 0 ? 'warning' : 'info',
+  })
+  if (!ok) return
+  try {
+    const resp = await closeIteration(it.id)
+    if (resp.unfinished_count > 0) {
+      toast.warning(`迭代已关闭，${resp.unfinished_count} 项未完成请回归 Backlog`)
+    } else {
+      toast.success(`迭代「${it.name}」已关闭 🏁`)
+    }
+    await store.reloadIterations()
+  } catch (e) {
+    console.error(e)
+  }
+}
+
+const STATUS_LABEL: Record<IterationStatus, { label: string; variant: 'default' | 'primary' | 'success' }> = {
+  planned: { label: '规划中', variant: 'default' },
+  active:  { label: '进行中', variant: 'primary' },
+  closed:  { label: '已完结', variant: 'success' },
+}
+
+const STATUS_OPTIONS: SelectOption[] = [
+  { value: 'planned', label: '规划中' },
+  { value: 'active',  label: '进行中' },
+  { value: 'closed',  label: '已完结' },
+]
+
+const dialogTitle = computed(() => (editingId.value == null ? '新建迭代' : '编辑迭代'))
 </script>
 
 <template>
-  <div class="iterations">
-    <div class="header">
-      <h3>迭代</h3>
-      <el-button v-if="store.canManage" type="primary" :icon="Plus" @click="openCreate">新建迭代</el-button>
+  <div class="flex flex-col gap-3">
+    <div class="flex justify-between items-center">
+      <h3 class="m-0 text-lg font-bold text-[var(--color-text)]">迭代</h3>
+      <UiButton v-if="store.canManage" variant="primary" @click="openCreate">
+        <Plus :size="14" />
+        新建迭代
+      </UiButton>
     </div>
 
-    <el-empty v-if="store.iterations.length === 0" description="还没有迭代" />
+    <EmptyArt v-if="store.iterations.length === 0" type="box" title="还没有迭代" />
 
-    <el-table v-else :data="store.iterations" stripe class="table">
-      <el-table-column label="名称" prop="name" min-width="160">
-        <template #default="{ row }">
-          <span class="iter-name">{{ row.name }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="目标" prop="goal" min-width="200">
-        <template #default="{ row }">
-          <span class="text-muted">{{ row.goal || '—' }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="开始" prop="start_date" width="130" />
-      <el-table-column label="结束" prop="end_date" width="130" />
-      <el-table-column label="状态" prop="status" width="100">
-        <template #default="{ row }">
-          <el-tag :type="STATUS_LABEL[row.status as IterationStatus].tag" size="small">
-            {{ STATUS_LABEL[row.status as IterationStatus].label }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="160" align="right">
-        <template #default="{ row }">
-          <el-button v-if="store.canManage" link size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button
-            v-if="store.canManage"
-            link
-            size="small"
-            type="danger"
-            @click="onDelete(row)"
-          >
-            删除
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <el-dialog
-      v-model="dialogVisible"
-      :title="editingId == null ? '新建迭代' : '编辑迭代'"
-      width="500px"
-      @closed="formRef?.resetFields()"
+    <div
+      v-else
+      class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden"
     >
-      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
-        <el-form-item label="名称" prop="name">
-          <el-input v-model="form.name" placeholder="Sprint-1 / Q1-第一轮 ..." />
-        </el-form-item>
-        <el-form-item label="目标（可选）">
-          <el-input v-model="form.goal" type="textarea" :rows="2" maxlength="500" />
-        </el-form-item>
-        <el-form-item label="开始日期" prop="start_date">
-          <el-date-picker
-            v-model="form.start_date"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="选择日期"
-            style="width: 100%"
+      <table class="w-full text-sm border-collapse">
+        <thead class="bg-[var(--color-surface-soft)]">
+          <tr class="text-left text-[12px] font-semibold text-[var(--color-text-muted)]">
+            <th class="px-3 py-2.5">名称</th>
+            <th class="px-3 py-2.5">目标</th>
+            <th class="px-3 py-2.5 w-[110px]">起止</th>
+            <th class="px-3 py-2.5 w-[200px]">完成度</th>
+            <th class="px-3 py-2.5 w-[100px]">状态</th>
+            <th class="px-3 py-2.5 w-[240px] text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in store.iterations"
+            :key="row.id"
+            class="border-t border-[var(--color-border)] transition-colors hover:bg-[var(--color-surface-soft)]"
+          >
+            <td class="px-3 py-2.5 font-semibold text-[var(--color-text)]">{{ row.name }}</td>
+            <td class="px-3 py-2.5 text-[var(--color-text-muted)]">{{ row.goal || '—' }}</td>
+            <td class="px-3 py-2.5 text-[var(--color-text)] text-[12px]">
+              <div>{{ row.start_date }}</div>
+              <div class="text-[var(--color-text-muted)]">→ {{ row.end_date }}</div>
+            </td>
+            <td class="px-3 py-2.5">
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center gap-2 text-[12px] text-[var(--color-text-muted)]">
+                  <span>{{ row.stats.done_count }}/{{ row.stats.total_count }} 项</span>
+                  <span v-if="row.stats.total_points > 0">
+                    · {{ row.stats.done_points }}/{{ row.stats.total_points }} pt
+                  </span>
+                  <span
+                    v-if="row.committed_points_snapshot != null"
+                    class="text-[var(--color-text-faint)]"
+                    :title="`承诺 ${row.committed_points_snapshot} 点`"
+                  >
+                    （承诺 {{ row.committed_points_snapshot }}）
+                  </span>
+                </div>
+                <div class="h-1.5 rounded-full bg-[var(--color-border)] overflow-hidden">
+                  <div
+                    class="h-full bg-[var(--color-primary)] transition-all"
+                    :style="{ width: `${Math.min(100, Math.round(row.stats.progress))}%` }"
+                  />
+                </div>
+              </div>
+            </td>
+            <td class="px-3 py-2.5">
+              <UiBadge :variant="STATUS_LABEL[row.status as IterationStatus].variant">
+                {{ STATUS_LABEL[row.status as IterationStatus].label }}
+              </UiBadge>
+            </td>
+            <td class="px-3 py-2.5 text-right space-x-3 text-[13px]">
+              <button
+                v-if="store.canManage && row.status === 'planned'"
+                type="button"
+                class="text-[var(--color-primary)] hover:underline cursor-pointer font-medium"
+                title="开始迭代（锁定承诺点数）"
+                @click="onStart(row)"
+              >
+                🚀 开始
+              </button>
+              <button
+                v-if="store.canManage && row.status === 'active'"
+                type="button"
+                class="text-[var(--color-success)] hover:underline cursor-pointer font-medium"
+                title="关闭迭代"
+                @click="onClose(row)"
+              >
+                🏁 关闭
+              </button>
+              <button
+                v-if="store.canManage"
+                type="button"
+                class="text-[var(--color-primary)] hover:underline cursor-pointer"
+                @click="openEdit(row)"
+              >
+                编辑
+              </button>
+              <button
+                v-if="store.canManage"
+                type="button"
+                class="text-[var(--color-danger)] hover:underline cursor-pointer"
+                @click="onDelete(row)"
+              >
+                删除
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <UiDialog v-model:open="dialogOpen" :title="dialogTitle" :width="500">
+      <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
+        <div>
+          <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
+            名称 <span class="text-[var(--color-danger)]">*</span>
+          </label>
+          <UiInput
+            v-model="form.name"
+            placeholder="Sprint-1 / Q1-第一轮 ..."
+            :error="!!errors.name"
           />
-        </el-form-item>
-        <el-form-item label="结束日期" prop="end_date">
-          <el-date-picker
-            v-model="form.end_date"
-            type="date"
-            value-format="YYYY-MM-DD"
-            placeholder="选择日期"
-            style="width: 100%"
-          />
-        </el-form-item>
-        <el-form-item v-if="editingId != null" label="状态">
-          <el-select v-model="form.status" style="width: 100%">
-            <el-option label="规划中" value="planned" />
-            <el-option label="进行中" value="active" />
-            <el-option label="已完结" value="closed" />
-          </el-select>
-        </el-form-item>
-      </el-form>
+          <p v-if="errors.name" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.name }}</p>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">目标（可选）</label>
+          <UiTextarea v-model="form.goal" :rows="2" maxlength="500" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
+              开始日期 <span class="text-[var(--color-danger)]">*</span>
+            </label>
+            <UiInput v-model="form.start_date" type="date" :error="!!errors.start_date" />
+            <p v-if="errors.start_date" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.start_date }}</p>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
+              结束日期 <span class="text-[var(--color-danger)]">*</span>
+            </label>
+            <UiInput v-model="form.end_date" type="date" :error="!!errors.end_date" />
+            <p v-if="errors.end_date" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.end_date }}</p>
+          </div>
+        </div>
+        <div v-if="editingId != null">
+          <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">状态</label>
+          <UiSelect v-model="form.status" :options="STATUS_OPTIONS" />
+        </div>
+      </form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="onSubmit">
+        <UiButton variant="secondary" @click="dialogOpen = false">取消</UiButton>
+        <UiButton variant="primary" :loading="submitting" @click="onSubmit">
           {{ editingId == null ? '创建' : '保存' }}
-        </el-button>
+        </UiButton>
       </template>
-    </el-dialog>
+    </UiDialog>
   </div>
 </template>
-
-<style scoped>
-.iterations {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.header h3 {
-  margin: 0;
-}
-.iter-name {
-  font-weight: 600;
-}
-.table {
-  background: var(--worksy-surface);
-  border-radius: 8px;
-}
-</style>

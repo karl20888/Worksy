@@ -4,6 +4,18 @@ export type WorkItemType = 'requirement' | 'task' | 'bug'
 export type WorkItemStatus = 'backlog' | 'doing' | 'reviewing' | 'done'
 export type WorkItemPriority = 'p0' | 'p1' | 'p2' | 'p3'
 
+/** DoD 检查清单项 */
+export interface DodChecklistItem {
+  id: string
+  text: string
+  checked: boolean
+  checked_by: number | null
+  checked_at: string | null
+}
+
+/** 故事点斐波那契取值 */
+export const STORY_POINTS = [1, 2, 3, 5, 8, 13, 21] as const
+
 export interface WorkItem {
   id: number
   project_id: number
@@ -17,6 +29,9 @@ export interface WorkItem {
   assignee_id: number | null
   reporter_id: number
   estimate_hours: number | null
+  story_point: number | null
+  acceptance_criteria: string | null
+  dod_checklist: DodChecklistItem[] | null
   start_date: string | null
   due_date: string | null
   extras: Record<string, unknown>
@@ -32,6 +47,8 @@ export interface CreateWorkItemPayload {
   assignee_id?: number | null
   iteration_id?: number | null
   estimate_hours?: number
+  story_point?: number
+  acceptance_criteria?: string
   start_date?: string
   due_date?: string
   extras?: Record<string, unknown>
@@ -45,6 +62,9 @@ export interface UpdateWorkItemPayload {
   assignee_id?: number | null
   iteration_id?: number | null
   estimate_hours?: number | null
+  story_point?: number | null
+  acceptance_criteria?: string | null
+  dod_checklist?: DodChecklistItem[]
   start_date?: string | null
   due_date?: string | null
   extras?: Record<string, unknown>
