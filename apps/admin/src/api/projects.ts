@@ -3,6 +3,12 @@ import client from './client'
 export type ProjectStatus = 'active' | 'archived'
 export type ProjectRole = 'owner' | 'pm' | 'dev' | 'qa' | 'po' | 'guest'
 
+/** 看板列 WIP 限制；缺失键代表不限制 */
+export type WipLimits = Partial<Record<'backlog' | 'doing' | 'reviewing' | 'done', number>>
+
+/** DoD 默认模板：字符串数组 */
+export type DodTemplate = string[]
+
 export interface Project {
   id: number
   key: string
@@ -10,6 +16,8 @@ export interface Project {
   description: string | null
   status: ProjectStatus
   owner_id: number
+  wip_limits: WipLimits | null
+  dod_template: DodTemplate | null
   created_at: string
   updated_at: string
   my_role: ProjectRole | null
@@ -25,6 +33,8 @@ export interface UpdateProjectPayload {
   name?: string
   description?: string
   status?: ProjectStatus
+  wip_limits?: WipLimits
+  dod_template?: DodTemplate
 }
 
 export async function listProjects() {

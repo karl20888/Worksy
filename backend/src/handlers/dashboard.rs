@@ -385,6 +385,8 @@ pub async fn gantt(
 #[derive(Debug, Deserialize)]
 pub struct BurndownQuery {
     pub iteration_id: i64,
+    /// "points"（默认）|"count"；点数维度时若所有项均无故事点，会自动回退为数量维度
+    pub unit: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -392,8 +394,9 @@ pub struct BurndownResponse {
     pub iteration_id: i64,
     pub start_date: NaiveDate,
     pub end_date: NaiveDate,
-    pub total: u64,
-    /// 每日剩余数量
+    pub total: i64,
+    /// 实际生效的单位（可能因数据自动回退）
+    pub unit: String,
     pub points: Vec<BurndownPoint>,
 }
 
@@ -420,14 +423,37 @@ pub async fn burndown(
         .filter(work_item::Column::DeletedAt.is_null())
         .all(&state.db)
         .await?;
-    let total = items.len() as u64;
 
-    // 累积完成数：以 status=done 且 updated_at 当天为完成时间（近似）
+    let total_points: i64 = items
+        .iter()
+        .map(|it| it.story_point.unwrap_or(0) as i64)
+        .sum();
+    let total_count: i64 = items.len() as i64;
+
+    // 单位决策：默认 points；明确 count 或点数全为 0 时回退到 count
+    let requested = q.unit.as_deref().unwrap_or("points");
+    let unit = if requested == "count" || total_points == 0 {
+        "count"
+    } else {
+        "points"
+    };
+    let total: i64 = if unit == "points" {
+        total_points
+    } else {
+        total_count
+    };
+
+    // 累积完成数 / 完成点数：以 status=done 且 updated_at 当天为完成时间（近似）
     let mut done_by_day: HashMap<NaiveDate, i64> = HashMap::new();
     for it in &items {
         if it.status == "done" {
             let day = it.updated_at.date_naive();
-            *done_by_day.entry(day).or_insert(0) += 1;
+            let inc: i64 = if unit == "points" {
+                it.story_point.unwrap_or(0) as i64
+            } else {
+                1
+            };
+            *done_by_day.entry(day).or_insert(0) += inc;
         }
     }
 
@@ -435,18 +461,12 @@ pub async fn burndown(
     let span_days = (iter.end_date - iter.start_date).num_days().max(1);
     let mut day = iter.start_date;
     let mut cumulative_done: i64 = 0;
-    let today = chrono::Local::now().date_naive();
 
     while day <= iter.end_date {
         cumulative_done += done_by_day.get(&day).copied().unwrap_or(0);
         let elapsed = (day - iter.start_date).num_days() as f32;
         let ideal = (total as f32) * (1.0 - elapsed / span_days as f32);
-        // 未来日期仍然给出理想线，但实际线在 today 之后保持
-        let remaining = if day > today {
-            total as i64 - cumulative_done
-        } else {
-            total as i64 - cumulative_done
-        };
+        let remaining = total - cumulative_done;
         points.push(BurndownPoint {
             date: day,
             remaining,
@@ -460,7 +480,95 @@ pub async fn burndown(
         start_date: iter.start_date,
         end_date: iter.end_date,
         total,
+        unit: unit.to_string(),
         points,
+    }))
+}
+
+// ============ Velocity ============
+
+#[derive(Debug, Deserialize)]
+pub struct VelocityQuery {
+    pub project_id: i64,
+    /// 最近 N 个已关闭迭代，默认 6，限制 1-20
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VelocityPoint {
+    pub iteration_id: i64,
+    pub name: String,
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+    pub committed_points: i64,
+    pub completed_points: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VelocityResponse {
+    pub points: Vec<VelocityPoint>,
+    /// 最近 3 个迭代的完成点数平均（用于下个 Sprint 容量预测）
+    pub average_velocity: f32,
+}
+
+pub async fn velocity(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(q): Query<VelocityQuery>,
+) -> ApiResult<Json<VelocityResponse>> {
+    ensure_member(&state.db, q.project_id, &user).await?;
+    let limit = q.limit.unwrap_or(6).clamp(1, 20);
+
+    let mut iterations = iteration::Entity::find()
+        .filter(iteration::Column::ProjectId.eq(q.project_id))
+        .filter(iteration::Column::Status.eq("closed"))
+        .order_by_desc(iteration::Column::EndDate)
+        .all(&state.db)
+        .await?;
+    iterations.truncate(limit as usize);
+    // 倒序拿到最近 N 个，再正序展示（时间从左到右）
+    iterations.reverse();
+
+    let mut points = Vec::with_capacity(iterations.len());
+    for iter in iterations {
+        let items = work_item::Entity::find()
+            .filter(work_item::Column::IterationId.eq(iter.id))
+            .filter(work_item::Column::DeletedAt.is_null())
+            .all(&state.db)
+            .await?;
+        let completed_points: i64 = items
+            .iter()
+            .filter(|it| it.status == "done")
+            .map(|it| it.story_point.unwrap_or(0) as i64)
+            .sum();
+        let committed_points = iter.committed_points_snapshot.unwrap_or_else(|| {
+            // 旧迭代无快照时，用当前总点数兜底
+            items
+                .iter()
+                .map(|it| it.story_point.unwrap_or(0) as i64)
+                .sum::<i64>() as i32
+        }) as i64;
+        points.push(VelocityPoint {
+            iteration_id: iter.id,
+            name: iter.name,
+            start_date: iter.start_date,
+            end_date: iter.end_date,
+            committed_points,
+            completed_points,
+        });
+    }
+
+    let tail = points.iter().rev().take(3).collect::<Vec<_>>();
+    let avg = if tail.is_empty() {
+        0.0
+    } else {
+        let sum: i64 = tail.iter().map(|p| p.completed_points).sum();
+        sum as f32 / tail.len() as f32
+    };
+
+    Ok(Json(VelocityResponse {
+        points,
+        average_velocity: avg,
     }))
 }
 
