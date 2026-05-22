@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""
+Worksy 演示数据种子脚本（可重入）。
+
+跑法：
+    python3 scripts/seed-demo.py [--api http://localhost:8080] [--admin boss/boss123]
+
+会做的事：
+  - 注册 6 个 demo 用户（已存在则跳过）
+  - 创建 5 个项目（key 已存在则复用）
+  - 给项目加成员
+  - 为每个项目造 3 个迭代（已结束 / 进行中 / 计划中）
+  - 灌 ~100 条工作项（需求/任务/Bug × 各状态各优先级）
+  - 直接连 Postgres 调整 done 工作项的 updated_at，让燃尽图有真实曲线
+  - 每个项目建一两个文档目录与文档
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import random
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+random.seed(42)  # 让数据可重现
+
+
+# ---------- 配置 ----------
+
+API = "http://localhost:8080/api"
+ADMIN = ("boss", "boss123")
+
+USERS = [
+    # (username, password, display_name, email)
+    ("evan",    "evanpwd",    "PM 大叔",   "evan@worksy.local"),
+    ("alice",   "alicepwd",   "设计师 Alice", "alice@worksy.local"),
+    ("bob",     "bobpwd",     "前端 Bob",   "bob@worksy.local"),
+    ("charlie", "charliepwd", "后端 Charlie", "charlie@worksy.local"),
+    ("diana",   "dianapwd",   "测试 Diana", "diana@worksy.local"),
+    ("frank",   "frankpwd",   "移动端 Frank", "frank@worksy.local"),
+]
+
+# 项目定义：(key, name, description, [(username, role), ...])
+PROJECTS = [
+    ("FE",   "前端工程组",
+     "Web 前端的所有项目协作",
+     [("evan", "pm"), ("alice", "dev"), ("bob", "dev"), ("diana", "qa")]),
+    ("BE",   "后端工程组",
+     "API、数据库、基础服务",
+     [("evan", "pm"), ("charlie", "dev"), ("diana", "qa")]),
+    ("MOB",  "移动端",
+     "iOS/Android 客户端",
+     [("evan", "pm"), ("frank", "dev"), ("alice", "dev"), ("diana", "qa")]),
+    ("DSGN", "设计中台",
+     "设计系统、组件库、设计稿评审",
+     [("evan", "pm"), ("alice", "dev")]),
+    ("OPS",  "运维平台",
+     "部署、监控、日志、CI/CD",
+     [("evan", "pm"), ("charlie", "dev"), ("diana", "qa")]),
+]
+
+# 各项目的工作项模板（type, title, priority, [可能的 extras]）
+WORK_ITEM_TEMPLATES = {
+    "FE": [
+        ("requirement", "用户中心首页改版", "p1"),
+        ("requirement", "工作台支持自定义卡片", "p2"),
+        ("requirement", "暗色主题切换", "p2"),
+        ("requirement", "国际化框架接入", "p3"),
+        ("task", "拆分 Element Plus 按需加载", "p2"),
+        ("task", "升级 Vite 到 5.x", "p3"),
+        ("task", "重构 axios 拦截器", "p2"),
+        ("task", "封装 SSE 客户端", "p1"),
+        ("task", "整理路由权限矩阵", "p2"),
+        ("task", "新增空状态插画组件", "p3"),
+        ("task", "前端单元测试搭建", "p2"),
+        ("task", "看板拖拽性能优化", "p2"),
+        ("bug", "登录页 Safari 输入框样式异常", "p1"),
+        ("bug", "甘特图日期跨年时显示错乱", "p1"),
+        ("bug", "通知铃铛角标偶尔不同步", "p2"),
+        ("bug", "暗色模式下表格分割线消失", "p2"),
+        ("bug", "Markdown 编辑器粘贴图片报错", "p0"),
+        ("bug", "iOS Safari 上 SSE 偶尔断流", "p1"),
+    ],
+    "BE": [
+        ("requirement", "审计日志接口设计", "p1"),
+        ("requirement", "组织管理 API（多租户预留）", "p2"),
+        ("requirement", "工作项导入/导出 API", "p2"),
+        ("requirement", "全文搜索接口", "p2"),
+        ("task", "SeaORM 升级到 0.13", "p3"),
+        ("task", "PostgreSQL tsvector 索引接入", "p2"),
+        ("task", "Tokio 性能 profile", "p3"),
+        ("task", "/dashboard/* 接口加缓存层", "p2"),
+        ("task", "数据库连接池调参", "p2"),
+        ("task", "邮件模板抽出到独立目录", "p3"),
+        ("task", "Bcrypt cost 适配 Apple Silicon", "p3"),
+        ("bug", "并发创建工作项时 seq 偶尔跳号", "p0"),
+        ("bug", "JWT exp 时区计算错误", "p1"),
+        ("bug", "软删项目后成员还能看到", "p1"),
+        ("bug", "PATCH 文档时偶尔丢失 extras", "p2"),
+    ],
+    "MOB": [
+        ("requirement", "App 上线流程", "p0"),
+        ("requirement", "扫码登录", "p1"),
+        ("requirement", "通知推送（APNs/FCM）", "p2"),
+        ("task", "Expo SDK 升级到 55", "p2"),
+        ("task", "首页性能优化（FPS > 55）", "p2"),
+        ("task", "封装 SSE 长连接", "p1"),
+        ("task", "暗色模式接入", "p3"),
+        ("task", "iPad 适配", "p3"),
+        ("bug", "夜间模式下登录按钮看不清", "p2"),
+        ("bug", "Android 后台心跳超时", "p1"),
+        ("bug", "iOS 拍照上传附件偶尔失败", "p1"),
+    ],
+    "DSGN": [
+        ("requirement", "Worksy V2 设计系统", "p1"),
+        ("requirement", "组件库 Figma 同步", "p2"),
+        ("requirement", "图标库扩展（200 个新图标）", "p3"),
+        ("task", "色板规范化（语义化变量）", "p2"),
+        ("task", "字体规范文档", "p3"),
+        ("task", "空状态插画 8 张", "p2"),
+        ("task", "Loading 动效设计", "p3"),
+        ("bug", "Figma 同步偶尔丢失图层", "p2"),
+    ],
+    "OPS": [
+        ("requirement", "CI 流水线接入", "p1"),
+        ("requirement", "Grafana 监控大盘", "p2"),
+        ("requirement", "蓝绿部署方案", "p2"),
+        ("task", "Docker 镜像瘦身（< 200MB）", "p2"),
+        ("task", "Nginx 反代配置 + TLS 终止", "p2"),
+        ("task", "日志按级别归档", "p3"),
+        ("task", "数据库定时备份脚本", "p1"),
+        ("bug", "K8s pod OOM 偶发", "p0"),
+        ("bug", "证书续期脚本失败时无告警", "p1"),
+    ],
+}
+
+STATUS_DISTRIBUTION = ["done"] * 40 + ["doing"] * 20 + ["reviewing"] * 15 + ["backlog"] * 25
+BUG_SEVERITIES = ["blocker", "critical", "major", "minor", "trivial"]
+
+
+# ---------- HTTP / DB helpers ----------
+
+def http(method: str, path: str, *, token: str | None = None, body: Any | None = None,
+         query: dict[str, Any] | None = None) -> tuple[int, Any]:
+    """统一 HTTP 调用，返回 (status_code, parsed_json_or_text)。"""
+    url = API + path
+    if query:
+        from urllib.parse import urlencode
+        url += "?" + urlencode(query)
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, method=method, data=data)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode()
+            return resp.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode()
+        try:
+            return e.code, json.loads(raw)
+        except json.JSONDecodeError:
+            return e.code, raw
+
+
+def psql(sql: str) -> str:
+    """通过 docker exec 跑一句 SQL，返回 stdout 字符串。"""
+    res = subprocess.run(
+        ["docker", "exec", "worksy-postgres", "psql", "-U", "worksy", "-d", "worksy",
+         "-Atq", "-c", sql],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode != 0:
+        print(f"  ⚠ SQL 错误：{res.stderr.strip()}")
+    return res.stdout
+
+
+def login(account: str, password: str) -> str:
+    code, body = http("POST", "/auth/login",
+                      body={"account": account, "password": password})
+    if code != 200:
+        raise RuntimeError(f"登录 {account} 失败: {code} {body}")
+    return body["token"]
+
+
+def register_or_skip(username: str, password: str, display_name: str, email: str) -> int:
+    """注册用户；已存在则查 DB 拿到 id。"""
+    code, body = http("POST", "/auth/register",
+                      body={"username": username, "password": password,
+                            "display_name": display_name, "email": email})
+    if code == 200:
+        return body["user"]["id"]
+    if code == 409:
+        uid = psql(f"SELECT id FROM users WHERE username='{username}'").strip()
+        return int(uid)
+    raise RuntimeError(f"注册 {username} 失败: {code} {body}")
+
+
+# ---------- 业务步骤 ----------
+
+def ensure_users(admin_token: str) -> dict[str, int]:
+    print("=== 1) 注册 6 个 demo 用户 ===")
+    user_ids: dict[str, int] = {}
+    for u, pwd, dn, em in USERS:
+        uid = register_or_skip(u, pwd, dn, em)
+        user_ids[u] = uid
+        print(f"  {u:8s} id={uid} ({dn})")
+    # boss 自己也加进来方便后面查
+    bid = psql("SELECT id FROM users WHERE username='boss'").strip()
+    user_ids["boss"] = int(bid)
+    return user_ids
+
+
+def ensure_project(token: str, key: str, name: str, description: str) -> int:
+    code, body = http("POST", "/projects", token=token,
+                      body={"key": key, "name": name, "description": description})
+    if code == 200:
+        return body["id"]
+    if code == 409:
+        pid = psql(f"SELECT id FROM projects WHERE key='{key}'").strip()
+        return int(pid)
+    raise RuntimeError(f"创建项目 {key} 失败: {code} {body}")
+
+
+def ensure_member(token: str, project_id: int, user_id: int, role: str) -> None:
+    code, _ = http("POST", f"/projects/{project_id}/members", token=token,
+                   body={"user_id": user_id, "role": role})
+    if code not in (200, 409):
+        print(f"  ⚠ 加成员 user={user_id} role={role} 到 project={project_id} 失败: {code}")
+
+
+def ensure_iterations(token: str, project_id: int, today: dt.date) -> list[tuple[int, dt.date, dt.date, str]]:
+    """返回 [(iter_id, start, end, status), ...]"""
+    spans = [
+        # (label, status, start_offset, length_days)
+        ("Sprint 1（已结束）", "closed",  -28, 14),
+        ("Sprint 2（进行中）", "active",  -7,  14),
+        ("Sprint 3（计划中）", "planned",  8,  14),
+    ]
+    out = []
+    # 列已有迭代
+    code, existing = http("GET", f"/projects/{project_id}/iterations", token=token)
+    existing_names = {it["name"]: it for it in (existing or [])}
+    for label, target_status, start_off, length in spans:
+        start = today + dt.timedelta(days=start_off)
+        end = start + dt.timedelta(days=length - 1)
+        iter_id: int
+        if label in existing_names:
+            iter_id = existing_names[label]["id"]
+        else:
+            code, body = http("POST", f"/projects/{project_id}/iterations", token=token,
+                              body={"name": label, "goal": f"演示用 {label}",
+                                    "start_date": start.isoformat(),
+                                    "end_date": end.isoformat()})
+            if code != 200:
+                print(f"  ⚠ 建迭代 {label} 失败: {code} {body}")
+                continue
+            iter_id = body["id"]
+        # 把状态调到目标值（API 默认 planned，要改 active/closed）
+        if target_status != "planned":
+            http("PATCH", f"/iterations/{iter_id}", token=token,
+                 body={"status": target_status})
+        out.append((iter_id, start, end, target_status))
+    return out
+
+
+def seed_work_items(token: str, project_key: str, project_id: int,
+                    iterations: list[tuple[int, dt.date, dt.date, str]],
+                    user_ids: dict[str, int], member_usernames: list[str],
+                    today: dt.date) -> list[int]:
+    """灌工作项，返回新建的 work_item id 列表。"""
+    # 跳过：如果项目里已有 >= 10 个工作项，认为已 seed 过
+    code, existing = http("GET", f"/projects/{project_id}/work-items", token=token)
+    if existing and len(existing) >= 10:
+        print(f"  · {project_key}: 已有 {len(existing)} 个工作项，跳过 seed")
+        return []
+
+    templates = WORK_ITEM_TEMPLATES.get(project_key, [])
+    candidate_assignees = [user_ids[u] for u in member_usernames if u in user_ids]
+    created: list[int] = []
+
+    for idx, (wi_type, title, priority) in enumerate(templates):
+        # 落到哪个迭代
+        iter_id, iter_start, iter_end, iter_status = random.choice(iterations)
+        # 落到哪个状态
+        status = random.choice(STATUS_DISTRIBUTION)
+        # 已结束的迭代里更可能是 done
+        if iter_status == "closed":
+            status = random.choices(
+                ["done", "reviewing", "doing", "backlog"],
+                weights=[80, 10, 5, 5],
+            )[0]
+        elif iter_status == "planned":
+            status = "backlog"
+        assignee = random.choice(candidate_assignees) if candidate_assignees else None
+        # 起止日：限制在迭代窗口内
+        start_off = random.randint(0, max(0, (iter_end - iter_start).days - 2))
+        length = random.randint(1, 5)
+        sd = iter_start + dt.timedelta(days=start_off)
+        dd = min(sd + dt.timedelta(days=length), iter_end)
+        # 估时
+        estimate = random.choice([2, 4, 8, 16])
+
+        extras: dict[str, Any] = {}
+        if wi_type == "bug":
+            extras["severity"] = random.choice(BUG_SEVERITIES)
+            extras["reproduce_steps"] = "1. 略\n2. 略\n3. 期望/实际: 略"
+
+        body = {
+            "type": wi_type,
+            "title": title,
+            "description": f"## 背景\n\n演示用例 {idx + 1}\n\n## 细节\n\n（略）",
+            "priority": priority,
+            "assignee_id": assignee,
+            "iteration_id": iter_id,
+            "estimate_hours": estimate,
+            "start_date": sd.isoformat(),
+            "due_date": dd.isoformat(),
+            "extras": extras,
+        }
+        code, resp = http("POST", f"/projects/{project_id}/work-items",
+                          token=token, body=body)
+        if code != 200:
+            print(f"  ⚠ 建工作项 {title} 失败: {code} {resp}")
+            continue
+        wi_id = resp["id"]
+        created.append(wi_id)
+        if status != "backlog":
+            http("PATCH", f"/work-items/{wi_id}", token=token,
+                 body={"status": status})
+
+    print(f"  · {project_key}: 新建 {len(created)} 个工作项")
+    return created
+
+
+def shift_done_updated_at(project_id: int):
+    """把 done 状态工作项的 updated_at 散到迭代周期里，让燃尽线有真实下降。"""
+    # 用 SQL 一把搞定：把 done 的 updated_at 散到 iteration_start ~ iteration_end 之间
+    sql = f"""
+    UPDATE work_items wi
+       SET updated_at = it.start_date::timestamptz + (random() * (it.end_date - it.start_date) * INTERVAL '1 day')
+      FROM iterations it
+     WHERE wi.iteration_id = it.id
+       AND wi.project_id = {project_id}
+       AND wi.status = 'done';
+    """
+    psql(sql)
+
+
+def seed_documents(token: str, project_id: int, project_key: str):
+    code, existing = http("GET", f"/projects/{project_id}/documents", token=token)
+    if existing and len(existing) >= 2:
+        return  # 已有文档，跳过
+    code, folder = http("POST", f"/projects/{project_id}/documents", token=token,
+                        body={"title": "需求文档", "kind": "folder"})
+    if code != 200:
+        return
+    f_id = folder["id"]
+    docs = [
+        ("项目介绍",
+         f"# {project_key} 项目\n\n## 目标\n\n以演示数据填满工作台，验证看板/甘特/燃尽的视觉效果。\n\n## 范围\n\n本季度交付 MVP。"),
+        ("V1 需求清单",
+         "# V1 需求清单\n\n## 必做\n\n- [ ] 登录\n- [ ] 工作台\n- [ ] 看板\n\n## 可选\n\n- [ ] 暗色模式\n- [ ] 移动端"),
+        ("评审纪要",
+         "# 评审纪要\n\n## 2026-05-15\n\n- 决定先做 MVP\n- 暗色模式 P2\n\n## 2026-05-20\n\n- MVP 验收通过"),
+    ]
+    for title, content in docs:
+        http("POST", f"/projects/{project_id}/documents", token=token,
+             body={"title": title, "kind": "doc", "parent_id": f_id, "content": content})
+
+
+# ---------- 主流程 ----------
+
+def main():
+    global API
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--api", default=API)
+    args = parser.parse_args()
+    API = args.api.rstrip("/")
+    if not API.endswith("/api"):
+        API += "/api"
+
+    # 等后端就绪
+    code, body = http("GET", "/health")
+    if code != 200:
+        print(f"后端没启起来 ({API})，跑前请确认 cargo run 在跑")
+        sys.exit(1)
+    print(f"✓ 后端就绪 @ {API}\n")
+
+    admin_token = login(*ADMIN)
+    user_ids = ensure_users(admin_token)
+
+    today = dt.date.today()
+    total_wi = 0
+
+    print("\n=== 2) 项目 + 成员 + 迭代 + 工作项 ===")
+    for key, name, desc, members in PROJECTS:
+        print(f"\n  [{key}] {name}")
+        pid = ensure_project(admin_token, key, name, desc)
+        for username, role in members:
+            ensure_member(admin_token, pid, user_ids[username], role)
+        iters = ensure_iterations(admin_token, pid, today)
+        member_names = ["boss"] + [u for u, _ in members]
+        created = seed_work_items(admin_token, key, pid, iters, user_ids,
+                                  member_names, today)
+        total_wi += len(created)
+        shift_done_updated_at(pid)
+        seed_documents(admin_token, pid, key)
+
+    print("\n=== 3) 完成 ===")
+    # 汇总
+    stats = psql("""
+        SELECT
+            (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL),
+            (SELECT COUNT(*) FROM projects WHERE deleted_at IS NULL),
+            (SELECT COUNT(*) FROM project_members),
+            (SELECT COUNT(*) FROM iterations),
+            (SELECT COUNT(*) FROM work_items WHERE deleted_at IS NULL),
+            (SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL),
+            (SELECT COUNT(*) FROM notifications),
+            (SELECT COUNT(*) FROM outbound_emails);
+    """).strip()
+    if stats:
+        u, p, m, it, wi, d, n, e = stats.split("|")
+        print(f"\n  数据库统计：")
+        print(f"    用户={u}  项目={p}  成员关系={m}  迭代={it}")
+        print(f"    工作项={wi}  文档={d}  通知={n}  待发邮件={e}")
+        print(f"\n  本次新增工作项：{total_wi}")
+    print("\n刷新浏览器看看效果吧 🎉")
+
+
+if __name__ == "__main__":
+    main()
