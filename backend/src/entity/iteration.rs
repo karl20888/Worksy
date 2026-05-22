@@ -21,6 +21,9 @@ pub struct Model {
     /// "planned" | "active" | "closed"
     pub status: String,
 
+    /// 迭代由 planned 进入 active 时回填的总承诺故事点，用于 Velocity 趋势。
+    pub committed_points_snapshot: Option<i32>,
+
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
 }

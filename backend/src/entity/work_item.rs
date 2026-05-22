@@ -37,6 +37,17 @@ pub struct Model {
     pub start_date: Option<NaiveDate>,
     pub due_date: Option<NaiveDate>,
 
+    /// 故事点（敏捷估算单位），推荐取值 1/2/3/5/8/13/21。
+    pub story_point: Option<i32>,
+
+    /// 验收标准（Markdown，Given-When-Then）。
+    #[sea_orm(column_type = "Text", nullable)]
+    pub acceptance_criteria: Option<String>,
+
+    /// DoD 检查清单，结构 `[{id,text,checked,checked_by,checked_at}]`。
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub dod_checklist: Option<JsonValue>,
+
     /// 类型特有的额外字段（Bug 的 severity / reproduce_steps 等）。
     #[sea_orm(column_type = "JsonBinary")]
     pub extras: JsonValue,
@@ -92,6 +103,9 @@ pub const ALL_STATUSES: &[&str] =
 // 优先级
 pub const ALL_PRIORITIES: &[&str] = &["p0", "p1", "p2", "p3"];
 
+// 故事点：约束在斐波那契序列，>13 提醒拆分（前端约束，后端仅做合法值校验）
+pub const ALL_STORY_POINTS: &[i32] = &[1, 2, 3, 5, 8, 13, 21];
+
 pub fn is_valid_type(t: &str) -> bool {
     ALL_TYPES.contains(&t)
 }
@@ -100,4 +114,7 @@ pub fn is_valid_status(s: &str) -> bool {
 }
 pub fn is_valid_priority(p: &str) -> bool {
     ALL_PRIORITIES.contains(&p)
+}
+pub fn is_valid_story_point(sp: i32) -> bool {
+    ALL_STORY_POINTS.contains(&sp)
 }

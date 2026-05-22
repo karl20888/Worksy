@@ -1,13 +1,13 @@
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, Schema,
+    PaginatorTrait, Schema, Statement,
 };
 use std::path::Path;
 
 use crate::{
     entity::{
-        attachment, document, document_revision, iteration, notification, organization,
-        outbound_email, project, project_member, user, work_item,
+        attachment, audit_log, comment, document, document_revision, iteration, notification,
+        organization, outbound_email, project, project_member, user, work_item, work_item_link,
     },
     utils::time,
 };
@@ -30,6 +30,9 @@ pub async fn ensure_schema(db: &DatabaseConnection) -> anyhow::Result<()> {
         schema.create_table_from_entity(attachment::Entity),
         schema.create_table_from_entity(notification::Entity),
         schema.create_table_from_entity(outbound_email::Entity),
+        schema.create_table_from_entity(comment::Entity),
+        schema.create_table_from_entity(audit_log::Entity),
+        schema.create_table_from_entity(work_item_link::Entity),
     ];
 
     for mut stmt in entities {
@@ -37,6 +40,30 @@ pub async fn ensure_schema(db: &DatabaseConnection) -> anyhow::Result<()> {
         db.execute(backend.build(&stmt)).await?;
     }
 
+    apply_migrations(db).await?;
+    Ok(())
+}
+
+/// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，
+/// 老库可平滑升级，全部幂等。
+async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
+    let backend = db.get_database_backend();
+    let migrations: &[&str] = &[
+        // 敏捷改造 P0+P1
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS story_point INTEGER",
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS acceptance_criteria TEXT",
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS dod_checklist JSONB",
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS wip_limits JSONB",
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS dod_template JSONB",
+        "ALTER TABLE iterations ADD COLUMN IF NOT EXISTS committed_points_snapshot INTEGER",
+    ];
+
+    for sql in migrations {
+        let stmt = Statement::from_string(backend, sql.to_string());
+        db.execute(stmt).await?;
+    }
+
+    tracing::info!("schema migrations applied ({} statements)", migrations.len());
     Ok(())
 }
 

@@ -38,3 +38,5 @@ impl ActiveModelBehavior for ActiveModel {}
 pub const KIND_WORK_ITEM_ASSIGNED: &str = "work_item.assigned";
 pub const KIND_WORK_ITEM_STATUS_CHANGED: &str = "work_item.status_changed";
 pub const KIND_MEMBER_INVITED: &str = "member.invited";
+pub const KIND_COMMENT_MENTIONED: &str = "comment.mentioned";
+pub const KIND_COMMENT_REPLIED: &str = "comment.replied";

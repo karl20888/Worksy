@@ -1,6 +1,7 @@
 use chrono::{DateTime, FixedOffset};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "projects")]
@@ -26,6 +27,14 @@ pub struct Model {
 
     /// 下一个工作项编号种子；写入工作项时原子 +1。
     pub next_work_item_seq: i64,
+
+    /// 看板 WIP 限制，结构 `{"doing": 5, "reviewing": 3}`，缺失键表示不限。
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub wip_limits: Option<JsonValue>,
+
+    /// DoD 默认模板，结构 `["代码已合并", "单测覆盖率≥80%", ...]`。
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub dod_template: Option<JsonValue>,
 
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
