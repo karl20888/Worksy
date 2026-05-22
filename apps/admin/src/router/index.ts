@@ -35,6 +35,11 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/project/ProjectList.vue'),
       },
       {
+        path: 'work-items/:id',
+        name: 'work-item-page',
+        component: () => import('@/views/WorkItemPage.vue'),
+      },
+      {
         path: 'dashboard',
         component: () => import('@/views/dashboard/DashboardLayout.vue'),
         children: [
@@ -53,6 +58,21 @@ const routes: RouteRecordRaw[] = [
             path: 'burndown',
             name: 'dashboard-burndown',
             component: () => import('@/views/dashboard/BurndownView.vue'),
+          },
+          {
+            path: 'velocity',
+            name: 'dashboard-velocity',
+            component: () => import('@/views/dashboard/VelocityView.vue'),
+          },
+          {
+            path: 'audit',
+            name: 'dashboard-audit',
+            component: () => import('@/views/dashboard/AuditOverview.vue'),
+          },
+          {
+            path: 'mail',
+            name: 'dashboard-mail',
+            component: () => import('@/views/dashboard/MailQueue.vue'),
           },
         ],
       },
@@ -95,6 +115,16 @@ const routes: RouteRecordRaw[] = [
             path: 'members',
             name: 'project-members',
             component: () => import('@/views/project/ProjectMembers.vue'),
+          },
+          {
+            path: 'activity',
+            name: 'project-activity',
+            component: () => import('@/views/project/ProjectActivity.vue'),
+          },
+          {
+            path: 'settings',
+            name: 'project-settings',
+            component: () => import('@/views/project/ProjectSettings.vue'),
           },
         ],
       },

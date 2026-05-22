@@ -1,5 +1,8 @@
+pub mod admin;
 pub mod attachments;
+pub mod audit;
 pub mod auth;
+pub mod comments;
 pub mod dashboard;
 pub mod documents;
 pub mod health;
@@ -7,4 +10,6 @@ pub mod iterations;
 pub mod members;
 pub mod notifications;
 pub mod projects;
+pub mod search;
+pub mod work_item_links;
 pub mod work_items;

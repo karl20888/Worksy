@@ -17,7 +17,11 @@ use axum::{
     routing::{get, patch, post},
     Router,
 };
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{
+    cors::CorsLayer,
+    services::{ServeDir, ServeFile},
+    trace::TraceLayer,
+};
 use tracing_subscriber::{fmt, EnvFilter};
 
 use crate::services::notify::NotifyDispatcher;
@@ -60,6 +64,19 @@ async fn main() -> anyhow::Result<()> {
         .route("/auth/login", post(handlers::auth::login))
         .route("/auth/me", get(handlers::auth::me))
         .route("/users", get(handlers::members::search_users))
+        // global search
+        .route("/search", get(handlers::search::search))
+        // audit logs
+        .route("/audit-logs", get(handlers::audit::list_audit_logs))
+        // admin: outbound emails
+        .route(
+            "/admin/outbound-emails",
+            get(handlers::admin::list_outbound_emails),
+        )
+        .route(
+            "/admin/outbound-emails/summary",
+            get(handlers::admin::outbound_email_summary),
+        )
         // projects
         .route(
             "/projects",
@@ -90,6 +107,14 @@ async fn main() -> anyhow::Result<()> {
                 .patch(handlers::iterations::update_iteration)
                 .delete(handlers::iterations::delete_iteration),
         )
+        .route(
+            "/iterations/:id/start",
+            post(handlers::iterations::start_iteration),
+        )
+        .route(
+            "/iterations/:id/close",
+            post(handlers::iterations::close_iteration),
+        )
         // work items
         .route(
             "/projects/:id/work-items",
@@ -100,6 +125,16 @@ async fn main() -> anyhow::Result<()> {
             get(handlers::work_items::get_work_item)
                 .patch(handlers::work_items::update_work_item)
                 .delete(handlers::work_items::delete_work_item),
+        )
+        // work item links
+        .route(
+            "/work-items/:id/links",
+            get(handlers::work_item_links::list_links)
+                .post(handlers::work_item_links::add_link),
+        )
+        .route(
+            "/work-item-links/:link_id",
+            axum::routing::delete(handlers::work_item_links::delete_link),
         )
         // documents
         .route(
@@ -120,6 +155,16 @@ async fn main() -> anyhow::Result<()> {
             "/document-revisions/:id",
             get(handlers::documents::get_revision),
         )
+        // comments
+        .route(
+            "/comments",
+            get(handlers::comments::list_comments).post(handlers::comments::create_comment),
+        )
+        .route(
+            "/comments/:id",
+            patch(handlers::comments::update_comment)
+                .delete(handlers::comments::delete_comment),
+        )
         // attachments
         .route(
             "/attachments",
@@ -139,6 +184,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/dashboard/gantt", get(handlers::dashboard::gantt))
         .route("/dashboard/burndown", get(handlers::dashboard::burndown))
         .route("/dashboard/bug-trend", get(handlers::dashboard::bug_trend))
+        .route("/dashboard/velocity", get(handlers::dashboard::velocity))
         // notifications
         .route(
             "/notifications",
@@ -159,10 +205,18 @@ async fn main() -> anyhow::Result<()> {
         .layer(DefaultBodyLimit::max(upload_limit))
         .with_state(state);
 
-    let app = Router::new()
+    let mut app = Router::new()
         .nest("/api", api)
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http());
+
+    // 生产单端口部署：若设置了 STATIC_DIR，把前端 dist 挂到 /，SPA 路由 fallback 到 index.html
+    if let Some(static_dir) = config.static_dir.as_deref() {
+        let index_path = std::path::PathBuf::from(static_dir).join("index.html");
+        let serve_dir = ServeDir::new(static_dir).fallback(ServeFile::new(index_path));
+        app = app.fallback_service(serve_dir);
+        tracing::info!("serving static frontend from {}", static_dir);
+    }
 
     let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
