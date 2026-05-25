@@ -37,6 +37,7 @@ ADMIN = ("boss", "boss123")
 USERS = [
     # (username, password, display_name, email)
     ("evan",    "evanpwd",    "PM 大叔",   "evan@worksy.local"),
+    ("grace",   "gracepwd",   "产品 Grace", "grace@worksy.local"),
     ("alice",   "alicepwd",   "设计师 Alice", "alice@worksy.local"),
     ("bob",     "bobpwd",     "前端 Bob",   "bob@worksy.local"),
     ("charlie", "charliepwd", "后端 Charlie", "charlie@worksy.local"),
@@ -48,13 +49,13 @@ USERS = [
 PROJECTS = [
     ("FE",   "前端工程组",
      "Web 前端的所有项目协作",
-     [("evan", "pm"), ("alice", "dev"), ("bob", "dev"), ("diana", "qa")]),
+     [("evan", "pm"), ("grace", "po"), ("alice", "dev"), ("bob", "dev"), ("diana", "qa")]),
     ("BE",   "后端工程组",
      "API、数据库、基础服务",
-     [("evan", "pm"), ("charlie", "dev"), ("diana", "qa")]),
+     [("evan", "pm"), ("grace", "po"), ("charlie", "dev"), ("diana", "qa")]),
     ("MOB",  "移动端",
      "iOS/Android 客户端",
-     [("evan", "pm"), ("frank", "dev"), ("alice", "dev"), ("diana", "qa")]),
+     [("evan", "pm"), ("grace", "po"), ("frank", "dev"), ("alice", "dev"), ("diana", "qa")]),
     ("DSGN", "设计中台",
      "设计系统、组件库、设计稿评审",
      [("evan", "pm"), ("alice", "dev")]),
@@ -63,13 +64,23 @@ PROJECTS = [
      [("evan", "pm"), ("charlie", "dev"), ("diana", "qa")]),
 ]
 
+# 每个项目的总 Epic：演示用，挂掉项目下所有 Story 形成层级
+EPIC_TEMPLATES: dict[str, tuple[str, str]] = {
+    # project_key: (epic_title, priority)
+    "FE":   ("Worksy V1 → V2 演进", "p1"),
+    "BE":   ("API 平台稳定性 + 多租户预留", "p1"),
+    "MOB":  ("移动端 1.0 体验", "p1"),
+    "DSGN": ("Worksy V2 设计系统建设", "p1"),
+    "OPS":  ("Worksy 平台上云上线", "p1"),
+}
+
 # 各项目的工作项模板（type, title, priority, [可能的 extras]）
 WORK_ITEM_TEMPLATES = {
     "FE": [
-        ("requirement", "用户中心首页改版", "p1"),
-        ("requirement", "工作台支持自定义卡片", "p2"),
-        ("requirement", "暗色主题切换", "p2"),
-        ("requirement", "国际化框架接入", "p3"),
+        ("story", "用户中心首页改版", "p1"),
+        ("story", "工作台支持自定义卡片", "p2"),
+        ("story", "暗色主题切换", "p2"),
+        ("story", "国际化框架接入", "p3"),
         ("task", "拆分 Element Plus 按需加载", "p2"),
         ("task", "升级 Vite 到 5.x", "p3"),
         ("task", "重构 axios 拦截器", "p2"),
@@ -86,10 +97,10 @@ WORK_ITEM_TEMPLATES = {
         ("bug", "iOS Safari 上 SSE 偶尔断流", "p1"),
     ],
     "BE": [
-        ("requirement", "审计日志接口设计", "p1"),
-        ("requirement", "组织管理 API（多租户预留）", "p2"),
-        ("requirement", "工作项导入/导出 API", "p2"),
-        ("requirement", "全文搜索接口", "p2"),
+        ("story", "审计日志接口设计", "p1"),
+        ("story", "组织管理 API（多租户预留）", "p2"),
+        ("story", "工作项导入/导出 API", "p2"),
+        ("story", "全文搜索接口", "p2"),
         ("task", "SeaORM 升级到 0.13", "p3"),
         ("task", "PostgreSQL tsvector 索引接入", "p2"),
         ("task", "Tokio 性能 profile", "p3"),
@@ -103,9 +114,9 @@ WORK_ITEM_TEMPLATES = {
         ("bug", "PATCH 文档时偶尔丢失 extras", "p2"),
     ],
     "MOB": [
-        ("requirement", "App 上线流程", "p0"),
-        ("requirement", "扫码登录", "p1"),
-        ("requirement", "通知推送（APNs/FCM）", "p2"),
+        ("story", "App 上线流程", "p0"),
+        ("story", "扫码登录", "p1"),
+        ("story", "通知推送（APNs/FCM）", "p2"),
         ("task", "Expo SDK 升级到 55", "p2"),
         ("task", "首页性能优化（FPS > 55）", "p2"),
         ("task", "封装 SSE 长连接", "p1"),
@@ -116,9 +127,9 @@ WORK_ITEM_TEMPLATES = {
         ("bug", "iOS 拍照上传附件偶尔失败", "p1"),
     ],
     "DSGN": [
-        ("requirement", "Worksy V2 设计系统", "p1"),
-        ("requirement", "组件库 Figma 同步", "p2"),
-        ("requirement", "图标库扩展（200 个新图标）", "p3"),
+        ("story", "Worksy V2 设计系统", "p1"),
+        ("story", "组件库 Figma 同步", "p2"),
+        ("story", "图标库扩展（200 个新图标）", "p3"),
         ("task", "色板规范化（语义化变量）", "p2"),
         ("task", "字体规范文档", "p3"),
         ("task", "空状态插画 8 张", "p2"),
@@ -126,9 +137,9 @@ WORK_ITEM_TEMPLATES = {
         ("bug", "Figma 同步偶尔丢失图层", "p2"),
     ],
     "OPS": [
-        ("requirement", "CI 流水线接入", "p1"),
-        ("requirement", "Grafana 监控大盘", "p2"),
-        ("requirement", "蓝绿部署方案", "p2"),
+        ("story", "CI 流水线接入", "p1"),
+        ("story", "Grafana 监控大盘", "p2"),
+        ("story", "蓝绿部署方案", "p2"),
         ("task", "Docker 镜像瘦身（< 200MB）", "p2"),
         ("task", "Nginx 反代配置 + TLS 终止", "p2"),
         ("task", "日志按级别归档", "p3"),
@@ -233,6 +244,69 @@ def ensure_member(token: str, project_id: int, user_id: int, role: str) -> None:
                    body={"user_id": user_id, "role": role})
     if code not in (200, 409):
         print(f"  ⚠ 加成员 user={user_id} role={role} 到 project={project_id} 失败: {code}")
+
+
+def ensure_epic(token: str, project_id: int, project_key: str) -> int | None:
+    """
+    确保项目里存在一个总 Epic（首个 type='epic' 的工作项）。
+    已存在则返回其 id；否则按 EPIC_TEMPLATES 创建一个。
+    """
+    existing = psql(
+        f"SELECT id FROM work_items WHERE project_id={project_id} "
+        f"AND type='epic' AND deleted_at IS NULL ORDER BY id LIMIT 1"
+    ).strip()
+    if existing:
+        return int(existing)
+    tpl = EPIC_TEMPLATES.get(project_key)
+    if not tpl:
+        return None
+    title, priority = tpl
+    code, body = http(
+        "POST", f"/projects/{project_id}/work-items", token=token,
+        body={"type": "epic", "title": title, "priority": priority},
+    )
+    if code != 200:
+        print(f"  ⚠ 创建 Epic [{project_key}] 失败: {code} {body}")
+        return None
+    print(f"  · 新建 Epic [{project_key}] id={body['id']} 「{title}」")
+    return int(body["id"])
+
+
+def attach_hierarchy(epic_id: int, project_id: int) -> tuple[int, int]:
+    """
+    把项目下所有未挂父的 story 挂到 epic；再把所有未挂父的 task/bug
+    round-robin 挂到该项目的 story 上。返回 (stories_attached, tasks_attached)。
+    """
+    # 1) story → epic
+    psql(
+        f"UPDATE work_items SET parent_id={epic_id} "
+        f"WHERE project_id={project_id} AND type='story' "
+        f"AND parent_id IS NULL AND deleted_at IS NULL"
+    )
+    stories_raw = psql(
+        f"SELECT id FROM work_items WHERE project_id={project_id} "
+        f"AND type='story' AND deleted_at IS NULL ORDER BY id"
+    ).strip()
+    story_ids = [int(s) for s in stories_raw.split("\n") if s]
+
+    items_raw = psql(
+        f"SELECT id FROM work_items WHERE project_id={project_id} "
+        f"AND type IN ('task','bug') AND parent_id IS NULL "
+        f"AND deleted_at IS NULL ORDER BY id"
+    ).strip()
+    item_ids = [int(s) for s in items_raw.split("\n") if s]
+
+    if story_ids and item_ids:
+        # 2) task/bug → 轮询挂到 story
+        for i, item_id in enumerate(item_ids):
+            sid = story_ids[i % len(story_ids)]
+            psql(f"UPDATE work_items SET parent_id={sid} WHERE id={item_id}")
+    elif item_ids:
+        # 没有 story 时，把 task/bug 直接挂到 epic
+        for item_id in item_ids:
+            psql(f"UPDATE work_items SET parent_id={epic_id} WHERE id={item_id}")
+
+    return len(story_ids), len(item_ids)
 
 
 def ensure_iterations(token: str, project_id: int, today: dt.date) -> list[tuple[int, dt.date, dt.date, str]]:
@@ -412,6 +486,11 @@ def main():
         total_wi += len(created)
         shift_done_updated_at(pid)
         seed_documents(admin_token, pid, key)
+        # P3 概念归并后：epic 已不再使用，story 直接归属 iteration（iteration_id）。
+        # seed 工作项时若指定 iteration_id 会自动落到对应迭代；这里不再 attach_hierarchy。
+        # ensure_epic / attach_hierarchy 函数保留供历史参考，但不再调用。
+        _ = ensure_epic  # silence unused warning
+        _ = attach_hierarchy  # silence unused warning
 
     print("\n=== 3) 完成 ===")
     # 汇总

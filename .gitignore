@@ -9,3 +9,5 @@ target
 .vscode
 storage
 .omc
+.claude/
+.mcp.json

@@ -51,6 +51,28 @@ pnpm lint                       # ESLint 检查
 
 Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前后端各跑各端口即可联调。
 
+## Demo 账号
+
+启动后端会自动建一个超管：
+
+| 角色 | 用户名 | 密码 |
+|---|---|---|
+| 超级管理员（system_role=super_admin） | `boss` | `boss123` |
+
+跑 `python3 scripts/seed-demo.py` 会额外注册 7 个 demo 用户（已存在会跳过）并把他们分配到 FE/BE/MOB/DSGN/OPS 5 个项目里：
+
+| 角色 | 用户名 | 密码 | 显示名 |
+|---|---|---|---|
+| PM | `evan` | `evanpwd` | PM 大叔 |
+| 产品（PO） | `grace` | `gracepwd` | 产品 Grace |
+| 设计 | `alice` | `alicepwd` | 设计师 Alice |
+| 前端 | `bob` | `bobpwd` | 前端 Bob |
+| 后端 | `charlie` | `charliepwd` | 后端 Charlie |
+| 测试 | `diana` | `dianapwd` | 测试 Diana |
+| 移动端 | `frank` | `frankpwd` | 移动端 Frank |
+
+> 仅本地/演示用，**不要**用作生产凭据。完整 seed 定义见 [scripts/seed-demo.py](scripts/seed-demo.py)。
+
 ## 架构概览
 
 ### Backend
