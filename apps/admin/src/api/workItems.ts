@@ -1,6 +1,6 @@
 import client from './client'
 
-export type WorkItemType = 'requirement' | 'task' | 'bug'
+export type WorkItemType = 'story' | 'task' | 'bug'
 export type WorkItemStatus = 'backlog' | 'doing' | 'reviewing' | 'done'
 export type WorkItemPriority = 'p0' | 'p1' | 'p2' | 'p3'
 
@@ -20,6 +20,7 @@ export interface WorkItem {
   id: number
   project_id: number
   iteration_id: number | null
+  parent_id: number | null
   key: string
   type: WorkItemType
   title: string
@@ -46,6 +47,7 @@ export interface CreateWorkItemPayload {
   priority?: WorkItemPriority
   assignee_id?: number | null
   iteration_id?: number | null
+  parent_id?: number | null
   estimate_hours?: number
   story_point?: number
   acceptance_criteria?: string
@@ -61,6 +63,7 @@ export interface UpdateWorkItemPayload {
   priority?: WorkItemPriority
   assignee_id?: number | null
   iteration_id?: number | null
+  parent_id?: number | null
   estimate_hours?: number | null
   story_point?: number | null
   acceptance_criteria?: string | null
@@ -76,6 +79,8 @@ export interface ListWorkItemsQuery {
   iteration_id?: number
   assignee?: string // "me" | "unassigned" | numeric id
   q?: string
+  parent_id?: number // 0 = 只查顶层
+  root_only?: boolean
 }
 
 export async function listWorkItems(projectId: number, query: ListWorkItemsQuery = {}) {
@@ -117,9 +122,16 @@ export const STATUS_META: Record<
 }
 
 export const TYPE_META: Record<WorkItemType, { label: string; color: string; icon: string }> = {
-  requirement: { label: '需求', color: '#67c23a', icon: 'Document' },
+  story: { label: '需求', color: '#67c23a', icon: 'Document' },
   task: { label: '任务', color: '#409eff', icon: 'Memo' },
   bug: { label: 'Bug', color: '#f56c6c', icon: 'WarnTriangleFilled' },
+}
+
+/** 哪些类型可挂到哪些父类型下（前端校验，与后端 is_valid_parent_type 对齐） */
+export const ALLOWED_PARENT_TYPES: Record<WorkItemType, WorkItemType[]> = {
+  story: [], // story 不再挂父（直接归属 iteration）
+  task: ['story'],
+  bug: ['story'],
 }
 
 export const PRIORITY_META: Record<WorkItemPriority, { label: string; color: string }> = {

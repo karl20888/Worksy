@@ -3,12 +3,14 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast, confirmDialog } from '@/ui'
 import { Loader2, Plus } from 'lucide-vue-next'
+import type { AxiosError } from 'axios'
 import {
   createProject,
   deleteProject,
   listProjects,
   type Project,
 } from '@/api/projects'
+import type { ApiErrorBody } from '@/api/client'
 import { ROLE_LABELS } from '@/api/members'
 import {
   fetchOverview,
@@ -96,6 +98,11 @@ async function onSubmit() {
     toast.success(`项目 ${proj.key} 已创建`)
     dialogOpen.value = false
     await refresh()
+  } catch (e) {
+    const ax = e as AxiosError<ApiErrorBody>
+    if (ax?.response?.status === 409) {
+      errors.key = ax.response.data?.message ?? '项目 key 已存在'
+    }
   } finally {
     submitting.value = false
   }
@@ -280,17 +287,20 @@ const archivedProjects = computed(() => projects.value.filter((p) => p.status ==
       <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
         <div>
           <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
-            项目 Key（工作项编号前缀，如 WEB → WEB-1）
+            项目 Key
             <span class="text-[var(--color-danger)]">*</span>
           </label>
           <UiInput
             v-model="form.key"
-            placeholder="2-6 位大写字母"
+            placeholder="2-6 位大写字母，如 WEB"
             maxlength="6"
             :error="!!errors.key"
-            @update:model-value="(v: string) => (form.key = v.toUpperCase())"
+            @update:model-value="(v: string) => (form.key = v.toUpperCase().replace(/[^A-Z]/g, ''))"
           />
           <p v-if="errors.key" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.key }}</p>
+          <p v-else class="text-xs text-[var(--color-text-faint)] mt-1">
+            工作项编号会自动拼接，如 WEB-1、WEB-2…
+          </p>
         </div>
 
         <div>

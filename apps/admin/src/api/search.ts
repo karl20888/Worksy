@@ -13,7 +13,7 @@ export interface WorkItemHit {
   project_key: string
   key: string
   title: string
-  type: 'requirement' | 'task' | 'bug'
+  type: 'story' | 'task' | 'bug'
   status: 'backlog' | 'doing' | 'reviewing' | 'done'
   priority: 'p0' | 'p1' | 'p2' | 'p3'
 }
@@ -62,7 +62,7 @@ export interface HitRow {
 }
 
 const TYPE_EMOJI: Record<WorkItemHit['type'], string> = {
-  requirement: '📌',
+  story: '📌',
   task: '✅',
   bug: '🐛',
 }

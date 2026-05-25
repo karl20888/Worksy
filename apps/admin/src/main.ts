@@ -26,4 +26,15 @@ const app = createApp(App)
 app.use(createPinia())
 app.use(router)
 
+app.config.errorHandler = (err, _instance, info) => {
+  if ((err as { isAxiosError?: boolean })?.isAxiosError) return
+  console.error('[Vue]', info, err)
+}
+
+window.addEventListener('unhandledrejection', (e) => {
+  if ((e.reason as { isAxiosError?: boolean })?.isAxiosError) {
+    e.preventDefault()
+  }
+})
+
 app.mount('#app')

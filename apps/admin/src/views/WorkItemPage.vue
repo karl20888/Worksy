@@ -43,6 +43,7 @@ import {
   UiBadge,
   UiButton,
   UiCard,
+  UiDateRange,
   UiInput,
   UiSelect,
   UiTextarea,
@@ -267,7 +268,7 @@ const SEVERITY_OPTIONS: SelectOption[] = [
 </script>
 
 <template>
-  <div class="h-[calc(100vh-60px)] flex flex-col bg-[var(--color-bg)] overflow-hidden">
+  <div class="h-full flex flex-col bg-[var(--color-bg)] overflow-hidden rounded-lg border border-[var(--color-border)]">
     <!-- 错误态 -->
     <div v-if="errorMsg" class="flex-1 flex items-center justify-center">
       <UiCard padding="lg" class="text-center max-w-md">
@@ -292,9 +293,9 @@ const SEVERITY_OPTIONS: SelectOption[] = [
           返回
         </UiButton>
         <nav class="flex items-center gap-1.5 text-sm text-[var(--color-text-muted)]">
-          <button class="hover:text-[var(--color-primary)] transition-colors" @click="router.push('/projects')">项目</button>
+          <button class="cursor-pointer hover:text-[var(--color-primary)] transition-colors" @click="router.push('/projects')">项目</button>
           <ChevronRight :size="14" class="text-[var(--color-text-faint)]" />
-          <button class="hover:text-[var(--color-primary)] transition-colors" @click="goProject">
+          <button class="cursor-pointer hover:text-[var(--color-primary)] transition-colors" @click="goProject">
             {{ projectKey }} · {{ projectName }}
           </button>
           <ChevronRight :size="14" class="text-[var(--color-text-faint)]" />
@@ -303,7 +304,7 @@ const SEVERITY_OPTIONS: SelectOption[] = [
         <span class="flex-1"></span>
         <button
           type="button"
-          class="inline-flex items-center gap-1 text-xs text-[var(--color-text-faint)] hover:text-[var(--color-primary)] transition-colors"
+          class="inline-flex items-center gap-1 cursor-pointer text-xs text-[var(--color-text-faint)] hover:text-[var(--color-primary)] transition-colors"
           @click="copyLink"
         >
           <Link2 :size="12" />
@@ -448,17 +449,11 @@ const SEVERITY_OPTIONS: SelectOption[] = [
             <div class="text-[10px] font-bold tracking-widest text-[var(--color-text-faint)] uppercase flex items-center gap-1">
               <CalendarDays :size="12" /> 起止日期
             </div>
-            <UiInput
-              v-model="form.start_date"
-              type="date"
-              size="md"
-              @update:model-value="markDirty"
-            />
-            <UiInput
-              v-model="form.due_date"
-              type="date"
-              size="md"
-              @update:model-value="markDirty"
+            <UiDateRange
+              v-model:start="form.start_date"
+              v-model:end="form.due_date"
+              @update:start="markDirty"
+              @update:end="markDirty"
             />
           </div>
 

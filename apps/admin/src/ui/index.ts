@@ -1,5 +1,6 @@
 export { default as UiButton } from './Button.vue'
 export { default as UiInput } from './Input.vue'
+export { default as UiDateRange } from './DateRange.vue'
 export { default as UiTextarea } from './Textarea.vue'
 export { default as UiSelect } from './Select.vue'
 export type { SelectOption } from './Select.vue'

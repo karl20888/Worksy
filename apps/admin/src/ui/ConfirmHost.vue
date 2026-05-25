@@ -27,6 +27,7 @@ function onUpdateOpen(v: boolean) {
     :open="state.open"
     :title="state.title ?? '提示'"
     :width="420"
+    top-level
     @update:open="onUpdateOpen"
   >
     <div class="flex items-start gap-3">

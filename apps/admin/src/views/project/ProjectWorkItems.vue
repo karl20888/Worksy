@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast, confirmDialog } from '@/ui'
-import { Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
 import { useProjectStore } from '@/stores/project'
 import {
   deleteWorkItem,
@@ -22,6 +22,23 @@ import { UiBadge, UiButton, UiSelect, type SelectOption } from '@/ui'
 const store = useProjectStore()
 const loading = ref(false)
 const items = ref<WorkItem[]>([])
+/** 折叠状态：true=展开，false=折叠，undefined=默认（按类型决定） */
+const expanded = reactive<Record<number, boolean>>({})
+
+/** 当前用户在该项目里的角色，用于"新建"按钮文案/默认类型 */
+const myRole = computed(() => store.current?.my_role ?? null)
+const newButtonDefaultType = computed<WorkItemType>(() => {
+  if (myRole.value === 'qa') return 'bug'
+  if (myRole.value === 'dev') return 'task'
+  return 'story'
+})
+const newButtonLabel = computed(() => {
+  switch (newButtonDefaultType.value) {
+    case 'story': return '新建需求'
+    case 'task':  return '新建任务'
+    case 'bug':   return '新建 Bug'
+  }
+})
 
 const filter = reactive({
   type: '' as WorkItemType | '',
@@ -33,6 +50,9 @@ const filter = reactive({
 
 const dialogOpen = ref(false)
 const editingId = ref<number | null>(null)
+const parentIdForNew = ref<number | null>(null)
+const defaultTypeForNew = ref<WorkItemType | null>(null)
+const defaultIterationIdForNew = ref<number | null>(null)
 
 async function refresh() {
   if (!store.current) return
@@ -45,39 +65,83 @@ async function refresh() {
     if (filter.assignee) query.assignee = filter.assignee
     if (filter.q) query.q = filter.q
     items.value = await listWorkItems(store.current.id, query)
+    // 首次出现的 story 默认展开（已记忆过的不动）
+    for (const it of items.value) {
+      if (it.type === 'story' && expanded[it.id] === undefined) {
+        expanded[it.id] = true
+      }
+    }
   } finally {
     loading.value = false
   }
 }
 
-onMounted(refresh)
-watch(() => store.current?.id, refresh)
-
 const route = useRoute()
+
+/** 把 URL query（来自概览钻入）映射到 filter 上 */
+function applyQueryToFilter() {
+  const q = route.query
+  const t = typeof q.type === 'string' ? q.type : ''
+  const s = typeof q.status === 'string' ? q.status : ''
+  const iter = typeof q.iteration_id === 'string' ? Number(q.iteration_id) : null
+  const as = typeof q.assignee === 'string' ? q.assignee : ''
+  const kw = typeof q.q === 'string' ? q.q : ''
+  filter.type = (t === 'story' || t === 'task' || t === 'bug' ? t : '') as WorkItemType | ''
+  filter.status = (['backlog', 'doing', 'reviewing', 'done'].includes(s) ? s : '') as WorkItemStatus | ''
+  filter.iteration_id = iter != null && Number.isFinite(iter) ? iter : null
+  filter.assignee = (as === 'me' || as === 'unassigned' ? as : '') as '' | 'me' | 'unassigned'
+  filter.q = kw
+}
+
+onMounted(async () => {
+  applyQueryToFilter()
+  await refresh()
+})
+watch(() => store.current?.id, refresh)
+watch(
+  () => [route.query.type, route.query.status, route.query.iteration_id, route.query.assignee, route.query.q],
+  () => {
+    applyQueryToFilter()
+    refresh()
+  },
+)
+
 function openFromQuery(v: unknown) {
   const wiParam = Array.isArray(v) ? v[0] : v
   if (wiParam == null || wiParam === '') return
   const id = Number(wiParam)
   if (Number.isFinite(id) && id > 0) {
     editingId.value = id
+    parentIdForNew.value = null
+    defaultTypeForNew.value = null
     dialogOpen.value = true
   }
 }
 onMounted(() => openFromQuery(route.query.wi))
 watch(() => route.query.wi, openFromQuery)
 
-function openCreate() {
+function openCreate(parentId: number | null = null, defaultType: WorkItemType | null = null) {
   editingId.value = null
+  parentIdForNew.value = parentId
+  defaultTypeForNew.value = defaultType
+  defaultIterationIdForNew.value = null
   dialogOpen.value = true
 }
 function openEdit(it: WorkItem) {
   editingId.value = it.id
+  parentIdForNew.value = null
+  defaultTypeForNew.value = null
+  defaultIterationIdForNew.value = null
   dialogOpen.value = true
 }
 
 async function onDelete(it: WorkItem, ev: Event) {
   ev.stopPropagation()
-  if (!(await confirmDialog({ message: `确认删除「${it.title}」？`, type: 'danger' }))) return
+  const tip =
+    it.type === 'story'
+      ? `确认删除「${it.title}」？其子项会变成「游离」，不会被一起删。`
+      : `确认删除「${it.title}」？`
+  if (!(await confirmDialog({ message: tip, type: 'danger' }))) return
   await deleteWorkItem(it.id)
   toast.success('已删除')
   await refresh()
@@ -94,7 +158,7 @@ const iterationName = (id: number | null) => {
 }
 
 const TYPE_OPTIONS: SelectOption[] = [
-  { value: 'requirement', label: '需求' },
+  { value: 'story', label: '需求' },
   { value: 'task', label: '任务' },
   { value: 'bug', label: 'Bug' },
 ]
@@ -118,13 +182,63 @@ function onSearchInput(e: Event) {
 function onSearchEnter() {
   refresh()
 }
+
+const hasFilter = computed(
+  () =>
+    !!filter.type ||
+    !!filter.status ||
+    filter.iteration_id != null ||
+    !!filter.assignee ||
+    !!filter.q,
+)
+
+// 类型排序权重：story > task > bug
+const TYPE_ORDER: Record<WorkItemType, number> = { story: 0, task: 1, bug: 2 }
+const sortItems = (a: WorkItem, b: WorkItem) =>
+  TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.id - b.id
+
+interface TreeRow {
+  item: WorkItem
+  depth: number
+  hasChildren: boolean
+  canHostChild: boolean
+}
+
+const tree = computed<TreeRow[]>(() => {
+  const byParent = new Map<number | null, WorkItem[]>()
+  for (const it of items.value) {
+    const k = it.parent_id ?? null
+    if (!byParent.has(k)) byParent.set(k, [])
+    byParent.get(k)!.push(it)
+  }
+  for (const list of byParent.values()) list.sort(sortItems)
+
+  const out: TreeRow[] = []
+  const visit = (item: WorkItem, depth: number) => {
+    const children = byParent.get(item.id) ?? []
+    out.push({
+      item,
+      depth,
+      hasChildren: children.length > 0,
+      canHostChild: item.type === 'story',
+    })
+    if (children.length > 0 && expanded[item.id] !== false) {
+      for (const c of children) visit(c, depth + 1)
+    }
+  }
+  for (const r of byParent.get(null) ?? []) visit(r, 0)
+  return out
+})
+
+function toggle(id: number) {
+  expanded[id] = expanded[id] === false ? true : false
+}
 </script>
 
 <template>
   <div class="flex flex-col gap-3">
     <!-- Toolbar -->
     <div class="flex gap-2 flex-wrap items-center">
-      <!-- 自带前缀图标的搜索框 -->
       <div class="relative w-[220px]">
         <Search :size="14" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-text-faint)]" />
         <input
@@ -159,9 +273,9 @@ function onSearchEnter() {
       </UiButton>
 
       <div class="flex-1" />
-      <UiButton variant="primary" @click="openCreate">
+      <UiButton variant="primary" @click="openCreate(null, newButtonDefaultType)">
         <Plus :size="14" />
-        新建工作项
+        {{ newButtonLabel }}
       </UiButton>
     </div>
 
@@ -170,18 +284,100 @@ function onSearchEnter() {
       <table class="w-full text-sm border-collapse">
         <thead class="bg-[var(--color-surface-soft)]">
           <tr class="text-left text-[12px] font-semibold text-[var(--color-text-muted)]">
-            <th class="px-3 py-2.5 w-[100px]">编号</th>
-            <th class="px-3 py-2.5 w-[80px]">类型</th>
+            <th class="px-3 py-2.5 w-[140px]">编号</th>
+            <th class="px-3 py-2.5 w-[70px]">类型</th>
             <th class="px-3 py-2.5">标题</th>
-            <th class="px-3 py-2.5 w-[100px]">状态</th>
-            <th class="px-3 py-2.5 w-[90px]">优先级</th>
-            <th class="px-3 py-2.5 w-[120px]">经办人</th>
+            <th class="px-3 py-2.5 w-[90px]">状态</th>
+            <th class="px-3 py-2.5 w-[70px]">优先级</th>
+            <th class="px-3 py-2.5 w-[110px]">经办人</th>
             <th class="px-3 py-2.5 w-[140px]">迭代</th>
-            <th class="px-3 py-2.5 w-[120px]">截止</th>
-            <th class="px-3 py-2.5 w-[80px] text-right">操作</th>
+            <th class="px-3 py-2.5 w-[110px]">截止</th>
+            <th class="px-3 py-2.5 w-[150px] text-right">操作</th>
           </tr>
         </thead>
-        <tbody>
+
+        <!-- 树形：无筛选时 -->
+        <tbody v-if="!hasFilter">
+          <tr v-if="loading && items.length === 0">
+            <td colspan="9" class="px-3 py-10 text-center text-[var(--color-text-muted)]">
+              <Loader2 :size="14" class="inline animate-spin mr-1" />
+              加载中…
+            </td>
+          </tr>
+          <tr v-else-if="tree.length === 0">
+            <td colspan="9" class="px-3 py-10 text-center text-[var(--color-text-faint)]">
+              还没有工作项，去概览页建一个迭代开始拆吧
+            </td>
+          </tr>
+          <tr
+            v-for="row in tree"
+            :key="row.item.id"
+            class="border-t border-[var(--color-border)] cursor-pointer transition-colors hover:bg-[var(--color-surface-soft)]"
+            :class="row.item.type === 'story' && row.depth === 0 ? 'bg-[var(--color-primary-soft)]/30 font-medium' : ''"
+            @click="openEdit(row.item)"
+          >
+            <td class="px-3 py-2.5 font-mono text-[12px] text-[var(--color-text-soft)]">
+              <span class="inline-flex items-center gap-1.5" :style="{ paddingLeft: `${row.depth * 18}px` }">
+                <button
+                  v-if="row.hasChildren"
+                  type="button"
+                  class="w-6 h-6 flex items-center justify-center rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)] active:scale-95 transition-all cursor-pointer"
+                  :title="expanded[row.item.id] !== false ? '折叠' : '展开'"
+                  @click.stop="toggle(row.item.id)"
+                >
+                  <ChevronDown v-if="expanded[row.item.id] !== false" :size="16" />
+                  <ChevronRight v-else :size="16" />
+                </button>
+                <span v-else class="w-6 h-6 inline-block" />
+                {{ row.item.key }}
+              </span>
+            </td>
+            <td class="px-3 py-2.5">
+              <UiBadge :color="TYPE_META[row.item.type].color">{{ TYPE_META[row.item.type].label }}</UiBadge>
+            </td>
+            <td class="px-3 py-2.5 truncate max-w-0 text-[var(--color-text)]" :title="row.item.title">{{ row.item.title }}</td>
+            <td class="px-3 py-2.5">
+              <UiBadge :color="STATUS_META[row.item.status].color">{{ STATUS_META[row.item.status].label }}</UiBadge>
+            </td>
+            <td class="px-3 py-2.5">
+              <span
+                class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold text-white"
+                :style="{ background: PRIORITY_META[row.item.priority].color }"
+              >
+                {{ PRIORITY_META[row.item.priority].label }}
+              </span>
+            </td>
+            <td class="px-3 py-2.5 text-[var(--color-text)]">{{ assigneeLabel(row.item.assignee_id) }}</td>
+            <td class="px-3 py-2.5 text-[var(--color-text-muted)]">{{ iterationName(row.item.iteration_id) }}</td>
+            <td class="px-3 py-2.5 text-[var(--color-text-muted)]">{{ row.item.due_date ?? '—' }}</td>
+            <td class="px-3 py-2.5 text-right">
+              <div class="inline-flex items-center gap-2 justify-end">
+                <button
+                  v-if="row.canHostChild && store.canManage"
+                  type="button"
+                  class="inline-flex items-center gap-0.5 text-[var(--color-primary)] hover:underline cursor-pointer"
+                  title="在此需求下加任务 / Bug"
+                  @click.stop="openCreate(row.item.id)"
+                >
+                  <Plus :size="12" />
+                  子项
+                </button>
+                <button
+                  v-if="store.canManage"
+                  type="button"
+                  class="inline-flex items-center gap-1 text-[var(--color-danger)] hover:underline cursor-pointer"
+                  @click="onDelete(row.item, $event)"
+                >
+                  <Trash2 :size="13" />
+                  删除
+                </button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+
+        <!-- 扁平：有筛选时 -->
+        <tbody v-else>
           <tr v-if="loading && items.length === 0">
             <td colspan="9" class="px-3 py-10 text-center text-[var(--color-text-muted)]">
               <Loader2 :size="14" class="inline animate-spin mr-1" />
@@ -234,6 +430,15 @@ function onSearchEnter() {
       </table>
     </div>
 
-    <WorkItemDialog v-model="dialogOpen" :editing-id="editingId" @saved="refresh" />
+    <WorkItemDialog
+      v-model="dialogOpen"
+      :editing-id="editingId"
+      :parent-id="parentIdForNew"
+      :default-type="defaultTypeForNew ?? undefined"
+      :default-iteration-id="defaultIterationIdForNew ?? undefined"
+      @saved="refresh"
+      @navigate="(id: number) => { editingId = id; parentIdForNew = null; defaultTypeForNew = null; defaultIterationIdForNew = null }"
+      @create-child="(parentId: number, type?: WorkItemType) => openCreate(parentId, type ?? null)"
+    />
   </div>
 </template>

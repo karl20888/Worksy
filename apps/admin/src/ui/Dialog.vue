@@ -24,8 +24,10 @@ const props = withDefaults(
     hideClose?: boolean
     /** 点击遮罩 / Esc 是否允许关闭 */
     dismissible?: boolean
+    /** 叠在已有 Drawer / Dialog 之上时设为 true（PromptHost / ConfirmHost 默认就用） */
+    topLevel?: boolean
   }>(),
-  { width: 480, hideClose: false, dismissible: true },
+  { width: 480, hideClose: false, dismissible: true, topLevel: false },
 )
 
 const emit = defineEmits<{
@@ -55,14 +57,20 @@ function onEscape(e: KeyboardEvent) {
   <DialogRoot :open="open" @update:open="onUpdateOpen">
     <DialogPortal>
       <DialogOverlay
-        class="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]
-               data-[state=open]:animate-[fade-in_0.18s_ease-out]
-               data-[state=closed]:animate-[fade-out_0.15s_ease-in]"
+        :class="
+          cn(
+            'fixed inset-0 bg-black/40 backdrop-blur-[2px]',
+            topLevel ? 'z-[60]' : 'z-40',
+            'data-[state=open]:animate-[fade-in_0.18s_ease-out]',
+            'data-[state=closed]:animate-[fade-out_0.15s_ease-in]',
+          )
+        "
       />
       <DialogContent
         :class="
           cn(
-            'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50',
+            'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2',
+            topLevel ? 'z-[70]' : 'z-50',
             'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[var(--shadow-lg)]',
             'flex flex-col max-h-[calc(100vh-48px)]',
             'data-[state=open]:animate-[dialog-in_0.18s_ease-out]',
@@ -133,11 +141,11 @@ function onEscape(e: KeyboardEvent) {
   to   { opacity: 0; }
 }
 @keyframes dialog-in {
-  from { opacity: 0; transform: translate(-50%, -50%) scale(0.96); }
-  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  from { opacity: 0; scale: 0.96; }
+  to   { opacity: 1; scale: 1; }
 }
 @keyframes dialog-out {
-  from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  to   { opacity: 0; transform: translate(-50%, -50%) scale(0.96); }
+  from { opacity: 1; scale: 1; }
+  to   { opacity: 0; scale: 0.96; }
 }
 </style>

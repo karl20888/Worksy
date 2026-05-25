@@ -11,8 +11,8 @@ import {
   X,
 } from 'lucide-vue-next'
 
-const MdEditor = defineAsyncComponent(() => import('@/components/md/AsyncMdEditor.vue'))
-const MdPreview = defineAsyncComponent(() => import('@/components/md/AsyncMdPreview.vue'))
+const RichEditor = defineAsyncComponent(() => import('@/components/rich/RichEditor.vue'))
+const RichViewer = defineAsyncComponent(() => import('@/components/rich/RichViewer.vue'))
 
 import { useProjectStore } from '@/stores/project'
 import CommentSection from '@/components/CommentSection.vue'
@@ -315,13 +315,14 @@ function toggleExpand(id: number) {
               退出预览
             </button>
           </div>
-          <MdPreview :model-value="viewingRevisionContent ?? ''" />
+          <RichViewer :model-value="viewingRevisionContent ?? ''" />
         </div>
-        <MdEditor
+        <RichEditor
           v-else
           v-model="editorContent"
-          language="zh-CN"
-          :preview="false"
+          placeholder="在这里编写文档…"
+          min-height="320px"
+          class="flex-1 min-h-0"
         />
 
         <CommentSection

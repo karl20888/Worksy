@@ -74,7 +74,10 @@ const currentLabel = computed(() => {
 <template>
   <SelectRoot v-model="internalValue" :disabled="disabled">
     <SelectTrigger :class="triggerClass" :aria-label="placeholder">
-      <SelectValue :placeholder="placeholder ?? '请选择'">
+      <SelectValue
+        :placeholder="placeholder ?? '请选择'"
+        class="flex-1 min-w-0 truncate text-left"
+      >
         {{ currentLabel || placeholder || '请选择' }}
       </SelectValue>
       <SelectIcon>

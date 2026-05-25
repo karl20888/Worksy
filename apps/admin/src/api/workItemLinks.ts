@@ -16,7 +16,7 @@ export interface LinkPeer {
   id: number
   key: string
   title: string
-  type: 'requirement' | 'task' | 'bug'
+  type: 'story' | 'task' | 'bug'
   status: 'backlog' | 'doing' | 'reviewing' | 'done'
   priority: 'p0' | 'p1' | 'p2' | 'p3'
 }

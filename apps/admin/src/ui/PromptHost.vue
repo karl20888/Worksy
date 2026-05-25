@@ -38,6 +38,7 @@ function onEnterKey(e: KeyboardEvent) {
     :open="state.open"
     :width="420"
     :title="state.title || '请输入'"
+    top-level
     @update:open="(v) => !v && _promptResolve(null)"
   >
     <div class="flex flex-col gap-2.5">

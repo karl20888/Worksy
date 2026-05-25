@@ -47,9 +47,9 @@ const emit = defineEmits<{
 }>()
 
 const BAR_PALETTE: Record<string, string> = {
-  requirement: '#4e7e6b',
-  task:        '#4a6db5',
-  bug:         '#a55a5a',
+  story: '#4e7e6b',
+  task:  '#4a6db5',
+  bug:   '#a55a5a',
 }
 const BAR_PALETTE_DONE = '#9aa1ad'
 

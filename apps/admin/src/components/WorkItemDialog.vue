@@ -1,21 +1,26 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { toast, confirmDialog } from '@/ui'
 import {
   Download,
   ExternalLink,
+  Link2,
   Loader2,
   Maximize2,
   Minimize2,
+  Plus,
   Trash2,
   UploadCloud,
   X,
 } from 'lucide-vue-next'
+
+const RichEditor = defineAsyncComponent(() => import('@/components/rich/RichEditor.vue'))
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 import {
   createWorkItem,
   getWorkItem,
+  listWorkItems,
   updateWorkItem,
   PRIORITY_META,
   STATUS_META,
@@ -37,7 +42,7 @@ import {
 } from '@/api/attachments'
 import CommentSection from '@/components/CommentSection.vue'
 import WorkItemLinksSection from '@/components/WorkItemLinksSection.vue'
-import { UiButton, UiDrawer, UiInput, UiSelect, UiTextarea, type SelectOption } from '@/ui'
+import { UiButton, UiDateRange, UiDrawer, UiInput, UiSelect, UiTextarea, type SelectOption } from '@/ui'
 
 const props = defineProps<{
   modelValue: boolean
@@ -45,11 +50,17 @@ const props = defineProps<{
   defaultIterationId?: number | null
   defaultStatus?: WorkItemStatus
   editingId?: number | null
+  /** 新建时挂到这个父工作项下 */
+  parentId?: number | null
   embedded?: boolean
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'saved', item: WorkItem): void
+  /** Drawer 内层级穿透：请求父组件把 editingId 切换到目标 id */
+  (e: 'navigate', id: number): void
+  /** 请求父组件以 parentId 在 Drawer 内切换到"新建子项"模式 */
+  (e: 'createChild', parentId: number, defaultType?: WorkItemType): void
 }>()
 
 const store = useProjectStore()
@@ -69,6 +80,7 @@ const form = reactive({
   priority: 'p2' as WorkItemPriority,
   assignee_id: null as number | null,
   iteration_id: null as number | null,
+  parent_id: null as number | null,
   estimate_hours: undefined as number | undefined,
   story_point: null as number | null,
   acceptance_criteria: '' as string,
@@ -79,6 +91,13 @@ const form = reactive({
   severity: '' as string,
   reproduce_steps: '' as string,
 })
+
+/** 当前选中父项的快照（仅展示用，新建时根据 props.parentId 读取） */
+const parentSnapshot = ref<WorkItem | null>(null)
+
+/** Story 编辑模式下：直接子任务 / 子 Bug 列表 */
+const storyChildren = ref<WorkItem[]>([])
+const storyChildrenLoading = ref(false)
 
 const USER_STORY_TEMPLATE = `## 用户故事
 作为 [角色]，
@@ -93,13 +112,13 @@ const AC_TEMPLATE = `- Given [前置条件]
   Then [预期结果]
 `
 
-function reset() {
-  form.type = props.defaultType ?? 'task'
+async function reset() {
   form.title = ''
   form.description = ''
   form.priority = 'p2'
   form.assignee_id = null
   form.iteration_id = props.defaultIterationId ?? store.selectedIterationId
+  form.parent_id = props.parentId ?? null
   form.estimate_hours = undefined
   form.story_point = null
   form.acceptance_criteria = ''
@@ -110,8 +129,23 @@ function reset() {
   form.severity = ''
   form.reproduce_steps = ''
   attachments.value = []
+  parentSnapshot.value = null
+
+  // 根据父类型推断默认创建类型：story → task；否则跟随 defaultType / 'task'
+  let defaultType: WorkItemType = props.defaultType ?? 'task'
+  if (props.parentId) {
+    try {
+      const parent = await getWorkItem(props.parentId)
+      parentSnapshot.value = parent
+      if (parent.type === 'story') defaultType = 'task'
+    } catch {
+      /* 拉父失败就走 fallback */
+    }
+  }
+  form.type = defaultType
+
   // 新建需求时预填用户故事模板
-  if (form.type === 'requirement') {
+  if (form.type === 'story') {
     form.description = USER_STORY_TEMPLATE
     form.acceptance_criteria = AC_TEMPLATE
   }
@@ -132,8 +166,12 @@ const currentKey = ref<string>('')
 
 async function loadEdit(id: number) {
   loading.value = true
+  parentSnapshot.value = null
+  storyChildren.value = []
+  let loadedWi: WorkItem | null = null
   try {
     const wi = await getWorkItem(id)
+    loadedWi = wi
     currentKey.value = wi.key
     form.type = wi.type
     form.title = wi.title
@@ -141,6 +179,7 @@ async function loadEdit(id: number) {
     form.priority = wi.priority
     form.assignee_id = wi.assignee_id
     form.iteration_id = wi.iteration_id
+    form.parent_id = wi.parent_id
     form.estimate_hours = wi.estimate_hours ?? undefined
     form.story_point = wi.story_point ?? null
     form.acceptance_criteria = wi.acceptance_criteria ?? ''
@@ -150,10 +189,48 @@ async function loadEdit(id: number) {
     form.status = wi.status
     form.severity = (wi.extras as { severity?: string })?.severity ?? ''
     form.reproduce_steps = (wi.extras as { reproduce_steps?: string })?.reproduce_steps ?? ''
+    if (wi.parent_id) {
+      try {
+        parentSnapshot.value = await getWorkItem(wi.parent_id)
+      } catch {
+        /* 父不可见或被删，忽略 */
+      }
+    }
   } finally {
     loading.value = false
   }
   await refreshAttachments(id)
+  if (loadedWi && loadedWi.type === 'story') {
+    await loadStoryChildren(loadedWi.id, loadedWi.project_id)
+  }
+}
+
+/** 拉某 Story 的直接子 task / bug */
+async function loadStoryChildren(storyId: number, projectId: number) {
+  storyChildrenLoading.value = true
+  try {
+    storyChildren.value = await listWorkItems(projectId, { parent_id: storyId })
+    storyChildren.value.sort((a, b) => {
+      // task 在前 bug 在后；同类按 key 升序
+      const ord = { task: 0, bug: 1 } as Record<string, number>
+      return (ord[a.type] ?? 9) - (ord[b.type] ?? 9) || a.id - b.id
+    })
+  } finally {
+    storyChildrenLoading.value = false
+  }
+}
+
+/** Story 子任务/Bug 行点击 → 切到该任务/Bug 详情 */
+function navigateToStory(storyId: number) {
+  emit('navigate', storyId)
+}
+
+/** Story 内部点击"新建任务" / "新建 Bug" */
+function createChildTask() {
+  if (props.editingId != null) emit('createChild', props.editingId, 'task')
+}
+function createChildBug() {
+  if (props.editingId != null) emit('createChild', props.editingId, 'bug')
 }
 
 async function refreshAttachments(workItemId: number) {
@@ -195,11 +272,15 @@ function canDeleteAttachment(a: Attachment) {
 }
 
 watch(
-  () => props.modelValue,
-  (v) => {
-    if (v) {
-      if (props.editingId != null) loadEdit(props.editingId)
-      else reset()
+  [() => props.modelValue, () => props.editingId, () => props.parentId],
+  ([open, id, pid], [oldOpen, oldId, oldPid]) => {
+    if (!open) return
+    if (id != null) {
+      // 进入编辑模式：id 变化或刚打开时 load
+      if (id !== oldId || !oldOpen) loadEdit(id)
+    } else {
+      // 新建模式：刚打开、parentId 变化、或者从编辑切回新建时 reset
+      if (!oldOpen || pid !== oldPid || oldId != null) reset()
     }
   },
 )
@@ -258,6 +339,7 @@ async function onSubmit() {
         priority: form.priority,
         assignee_id: form.assignee_id,
         iteration_id: form.iteration_id,
+        parent_id: form.parent_id,
         estimate_hours: form.estimate_hours,
         story_point: form.story_point ?? undefined,
         acceptance_criteria: form.acceptance_criteria || undefined,
@@ -279,6 +361,12 @@ const STORY_POINT_OPTIONS: SelectOption[] = [
   ...STORY_POINTS.map((p) => ({ value: p, label: String(p) })),
 ]
 
+/** 抽屉标题按类型动态化："新建迭代" / "编辑需求" / "编辑任务" / "编辑 Bug" */
+const drawerTitle = computed(() => {
+  const label = TYPE_META[form.type]?.label ?? '工作项'
+  return `${isEdit.value ? '编辑' : '新建'}${label}`
+})
+
 function toggleDodItem(item: DodChecklistItem) {
   item.checked = !item.checked
   item.checked_at = item.checked ? new Date().toISOString() : null
@@ -286,9 +374,9 @@ function toggleDodItem(item: DodChecklistItem) {
 }
 
 const TYPE_OPTIONS: SelectOption[] = [
-  { value: 'requirement', label: TYPE_META.requirement.label },
-  { value: 'task',        label: TYPE_META.task.label },
-  { value: 'bug',         label: TYPE_META.bug.label },
+  { value: 'story', label: TYPE_META.story.label },
+  { value: 'task',  label: TYPE_META.task.label },
+  { value: 'bug',   label: TYPE_META.bug.label },
 ]
 const PRIORITY_OPTIONS: SelectOption[] = (['p0', 'p1', 'p2', 'p3'] as WorkItemPriority[]).map(
   (p) => ({ value: p, label: PRIORITY_META[p].label }),
@@ -312,6 +400,28 @@ const ITERATION_OPTIONS = computed<SelectOption[]>(() =>
 function openInNewTab() {
   if (!props.editingId) return
   window.open(`/work-items/${props.editingId}`, '_blank')
+}
+
+async function copyLink() {
+  if (!props.editingId) return
+  const url = `${window.location.origin}/work-items/${props.editingId}`
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = url
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    }
+    toast.success('链接已复制')
+  } catch {
+    toast.error('复制失败，请手动复制地址栏链接')
+  }
 }
 
 const isFullscreen = ref(false)
@@ -343,7 +453,7 @@ const openProxy = computed({
   <UiDrawer
     v-model:open="openProxy"
     :size="drawerSize"
-    :title="isEdit ? '编辑工作项' : '新建工作项'"
+    :title="drawerTitle"
   >
     <!-- ============ 头部 ============ -->
     <div
@@ -359,7 +469,7 @@ const openProxy = computed({
             {{ currentKey || `#${editingId}` }}
           </span>
           <span class="text-[13px] text-[var(--color-text-muted)] font-medium">
-            {{ isEdit ? '编辑工作项' : '新建工作项' }}
+            {{ drawerTitle }}
           </span>
         </div>
         <div class="flex items-center gap-0.5">
@@ -371,6 +481,15 @@ const openProxy = computed({
             @click="toggleFullscreen"
           >
             <component :is="isFullscreen ? Minimize2 : Maximize2" :size="14" />
+          </button>
+          <button
+            v-if="isEdit && editingId"
+            type="button"
+            class="w-8 h-8 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer text-[var(--color-text-muted)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-text)]"
+            title="复制链接"
+            @click="copyLink"
+          >
+            <Link2 :size="14" />
           </button>
           <button
             v-if="isEdit && editingId && !embedded"
@@ -414,6 +533,7 @@ const openProxy = computed({
           }"
         >{{ STATUS_META[form.status].label }}</span>
         <span
+         
           class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-[3px] rounded-full border bg-transparent"
           :style="{
             color: PRIORITY_META[form.priority].color,
@@ -436,7 +556,28 @@ const openProxy = computed({
         :class="isFullscreen ? 'mx-auto max-w-[880px] w-full' : ''"
       >
         <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
-          <div class="grid grid-cols-3 gap-3">
+          <!-- 父项展示（编辑：显示当前父；新建带 parent_id：显示要挂的目标） -->
+          <div
+            v-if="parentSnapshot"
+            class="flex items-center gap-2 px-3 py-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-soft)] text-sm"
+          >
+            <span class="text-xs text-[var(--color-text-muted)] shrink-0">挂到</span>
+            <span
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold"
+              :style="{
+                background: TYPE_META[parentSnapshot.type].color + '22',
+                color: TYPE_META[parentSnapshot.type].color,
+              }"
+            >
+              {{ TYPE_META[parentSnapshot.type].label }}
+            </span>
+            <span class="font-mono text-xs text-[var(--color-text-soft)]">{{ parentSnapshot.key }}</span>
+            <span class="truncate flex-1 text-[var(--color-text)]" :title="parentSnapshot.title">
+              {{ parentSnapshot.title }}
+            </span>
+          </div>
+
+          <div class="grid gap-3 grid-cols-3">
             <div>
               <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">类型</label>
               <UiSelect v-model="form.type" :options="TYPE_OPTIONS" :disabled="isEdit" />
@@ -461,10 +602,10 @@ const openProxy = computed({
           <div>
             <div class="flex items-center justify-between mb-1.5">
               <label class="block text-xs font-semibold text-[var(--color-text-soft)]">
-                描述（Markdown）
+                描述
               </label>
               <button
-                v-if="form.type === 'requirement'"
+                v-if="form.type === 'story'"
                 type="button"
                 class="text-[11px] text-[var(--color-primary)] hover:underline"
                 @click="insertUserStoryTemplate"
@@ -472,18 +613,23 @@ const openProxy = computed({
                 插入用户故事模板
               </button>
             </div>
-            <UiTextarea v-model="form.description" :rows="4" maxlength="5000" />
+            <RichEditor
+              :model-value="form.description"
+              placeholder="一句话之外，还可以加列表、表格、代码块…"
+              min-height="240px"
+              @update:model-value="(v: string) => (form.description = v)"
+            />
           </div>
 
-          <div v-if="form.type !== 'bug'">
+          <div v-if="form.type === 'story' || form.type === 'task'">
             <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
-              验收标准（Given-When-Then，Markdown）
+              验收标准
             </label>
-            <UiTextarea
-              v-model="form.acceptance_criteria"
-              :rows="3"
-              placeholder="- Given 用户未登录\n  When 访问首页\n  Then 重定向到 /login"
-              maxlength="2000"
+            <RichEditor
+              :model-value="form.acceptance_criteria"
+              placeholder="什么样的结果可以算完成？"
+              min-height="200px"
+              @update:model-value="(v: string) => (form.acceptance_criteria = v)"
             />
           </div>
 
@@ -498,8 +644,8 @@ const openProxy = computed({
             </div>
           </div>
 
-          <div class="grid grid-cols-4 gap-3">
-            <div v-if="form.type !== 'bug'">
+          <div class="grid grid-cols-2 gap-3">
+            <div v-if="form.type === 'story' || form.type === 'task'">
               <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
                 故事点
                 <span class="text-[var(--color-text-faint)] font-normal">（斐波那契）</span>
@@ -511,7 +657,7 @@ const openProxy = computed({
                 @update:model-value="(v: string | number | null) => (form.story_point = v == null || v === '' ? null : Number(v))"
               />
             </div>
-            <div>
+            <div :class="form.type === 'bug' ? 'col-span-2' : ''">
               <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">预估工时（h）</label>
               <UiInput
                 :model-value="form.estimate_hours == null ? '' : String(form.estimate_hours)"
@@ -519,14 +665,10 @@ const openProxy = computed({
                 @update:model-value="(v: string) => (form.estimate_hours = v === '' ? undefined : Number(v))"
               />
             </div>
-            <div>
-              <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">开始日期</label>
-              <UiInput v-model="form.start_date" type="date" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">截止日期</label>
-              <UiInput v-model="form.due_date" type="date" />
-            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">日期范围</label>
+            <UiDateRange v-model:start="form.start_date" v-model:end="form.due_date" />
           </div>
 
           <template v-if="form.type === 'bug'">
@@ -542,6 +684,116 @@ const openProxy = computed({
             <div>
               <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">复现步骤</label>
               <UiTextarea v-model="form.reproduce_steps" :rows="3" placeholder="1. ... 2. ... 期望: ... 实际: ..." />
+            </div>
+          </template>
+
+
+          <!-- Story 专属：子任务 / Bug 清单 -->
+          <template v-if="isEdit && form.type === 'story'">
+            <div class="flex items-center gap-3 mt-1">
+              <div class="h-px flex-1 bg-[var(--color-border)]" />
+              <span class="text-xs font-semibold text-[var(--color-text-muted)]">
+                任务 / Bug
+                <span class="ml-1 text-[var(--color-text-faint)] font-normal">
+                  ({{ storyChildren.length }})
+                </span>
+              </span>
+              <div class="h-px flex-1 bg-[var(--color-border)]" />
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs text-[var(--color-text-faint)] m-0">
+                点击行进入对应任务 / Bug 详情
+              </p>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold
+                         text-white cursor-pointer hover:opacity-90"
+                  :style="{ background: TYPE_META.task.color }"
+                  @click="createChildTask"
+                >
+                  <Plus :size="12" />
+                  任务
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold
+                         text-white cursor-pointer hover:opacity-90"
+                  :style="{ background: TYPE_META.bug.color }"
+                  @click="createChildBug"
+                >
+                  <Plus :size="12" />
+                  Bug
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-if="storyChildrenLoading"
+              class="inline-flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]"
+            >
+              <Loader2 :size="12" class="animate-spin" />加载子项…
+            </div>
+
+            <div
+              v-else-if="storyChildren.length === 0"
+              class="flex items-center justify-center gap-2 px-3 py-6 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface-soft)] text-sm text-[var(--color-text-faint)]"
+            >
+              这个需求下还没有任务或 Bug，点上面的 + 任务 / + Bug 开始拆吧
+            </div>
+
+            <div v-else class="rounded-lg border border-[var(--color-border)] overflow-hidden">
+              <table class="w-full text-sm border-collapse">
+                <thead class="bg-[var(--color-surface-soft)]">
+                  <tr class="text-left text-[11px] font-semibold text-[var(--color-text-muted)]">
+                    <th class="px-3 py-2 w-[80px]">编号</th>
+                    <th class="px-3 py-2 w-[60px]">类型</th>
+                    <th class="px-3 py-2">标题</th>
+                    <th class="px-3 py-2 w-[70px]">状态</th>
+                    <th class="px-3 py-2 w-[60px]">P</th>
+                    <th class="px-3 py-2 w-[110px]">经办人</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="c in storyChildren"
+                    :key="c.id"
+                    class="border-t border-[var(--color-border)] cursor-pointer hover:bg-[var(--color-surface-soft)]"
+                    @click="navigateToStory(c.id)"
+                  >
+                    <td class="px-3 py-2 font-mono text-[11px] text-[var(--color-text-soft)]">{{ c.key }}</td>
+                    <td class="px-3 py-2">
+                      <span
+                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                        :style="{
+                          background: TYPE_META[c.type].color + '22',
+                          color: TYPE_META[c.type].color,
+                        }"
+                      >{{ TYPE_META[c.type].label }}</span>
+                    </td>
+                    <td class="px-3 py-2 truncate max-w-0 text-[var(--color-text)]" :title="c.title">{{ c.title }}</td>
+                    <td class="px-3 py-2">
+                      <span
+                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                        :style="{
+                          background: STATUS_META[c.status].color + '22',
+                          color: STATUS_META[c.status].color,
+                        }"
+                      >{{ STATUS_META[c.status].label }}</span>
+                    </td>
+                    <td class="px-3 py-2">
+                      <span
+                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold text-white"
+                        :style="{ background: PRIORITY_META[c.priority].color }"
+                      >{{ PRIORITY_META[c.priority].label }}</span>
+                    </td>
+                    <td class="px-3 py-2 text-[var(--color-text-muted)] truncate">
+                      {{ c.assignee_id != null ? (store.memberOf(c.assignee_id)?.display_name ?? '#' + c.assignee_id) : '未分配' }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </template>
 

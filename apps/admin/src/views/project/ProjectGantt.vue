@@ -19,7 +19,7 @@ const loading = ref(false)
 const data = ref<GanttResponse | null>(null)
 
 const BAR_PALETTE: Record<string, string> = {
-  requirement: '#4e7e6b',
+  story: '#4e7e6b',
   task:        '#4a6db5',
   bug:         '#a55a5a',
 }
@@ -133,7 +133,7 @@ const iterationOptions = computed<SelectOption[]>(() =>
           加载中…
         </span>
         <span class="inline-flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-sm inline-block" :style="{ background: BAR_PALETTE.requirement }" />需求
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" :style="{ background: BAR_PALETTE.story }" />需求
         </span>
         <span class="inline-flex items-center gap-1.5">
           <span class="w-2.5 h-2.5 rounded-sm inline-block" :style="{ background: BAR_PALETTE.task }" />任务
