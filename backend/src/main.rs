@@ -179,6 +179,15 @@ async fn main() -> anyhow::Result<()> {
             "/attachments/:id/download",
             get(handlers::attachments::download_attachment),
         )
+        // inline image uploads (Markdown 编辑器 / 文档)
+        .route(
+            "/uploads/image",
+            post(handlers::uploads::upload_inline_image),
+        )
+        .route(
+            "/uploads/inline/*path",
+            get(handlers::uploads::serve_inline_image),
+        )
         // dashboard
         .route("/dashboard/overview", get(handlers::dashboard::overview))
         .route("/dashboard/gantt", get(handlers::dashboard::gantt))

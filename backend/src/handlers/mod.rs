@@ -11,5 +11,6 @@ pub mod members;
 pub mod notifications;
 pub mod projects;
 pub mod search;
+pub mod uploads;
 pub mod work_item_links;
 pub mod work_items;

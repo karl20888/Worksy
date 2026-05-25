@@ -56,6 +56,31 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "ALTER TABLE projects ADD COLUMN IF NOT EXISTS wip_limits JSONB",
         "ALTER TABLE projects ADD COLUMN IF NOT EXISTS dod_template JSONB",
         "ALTER TABLE iterations ADD COLUMN IF NOT EXISTS committed_points_snapshot INTEGER",
+        // P2 层级化：parent_id 自引用 + 把老 type='requirement' 迁为 'story'
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS parent_id BIGINT",
+        "CREATE INDEX IF NOT EXISTS work_items_parent_id_idx ON work_items(parent_id)",
+        "UPDATE work_items SET type='story' WHERE type='requirement'",
+        // P3 概念归并：把 work_items 里的 type='epic' 迁移到 iterations 表。
+        // legacy_epic_id 是一次性桥列，用来对齐"老 epic id ↔ 新 iteration id"。
+        "ALTER TABLE iterations ADD COLUMN IF NOT EXISTS legacy_epic_id BIGINT",
+        // 1) 每个未迁移的 epic 转成一行 iteration（status=active，默认 14 天时间窗）
+        r#"INSERT INTO iterations (project_id, name, goal, status, start_date, end_date, legacy_epic_id, created_at, updated_at)
+           SELECT project_id, title, description, 'active',
+                  CURRENT_DATE, CURRENT_DATE + INTERVAL '14 days',
+                  id, created_at, updated_at
+           FROM work_items
+           WHERE type='epic' AND deleted_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM iterations WHERE legacy_epic_id = work_items.id)"#,
+        // 2) 把所有原本挂在 epic 下的 story 改挂到对应的新 iteration
+        r#"UPDATE work_items SET iteration_id = iter.id
+           FROM iterations iter
+           WHERE work_items.parent_id = iter.legacy_epic_id
+             AND work_items.type = 'story'
+             AND iter.legacy_epic_id IS NOT NULL"#,
+        // 3) 清空 story 的 parent_id（story 不再挂任何父，直接归属 iteration）
+        "UPDATE work_items SET parent_id = NULL WHERE type = 'story' AND parent_id IS NOT NULL",
+        // 4) 老 epic 工作项软删（数据保留可追溯，但不再出现在业务查询中）
+        "UPDATE work_items SET deleted_at = NOW(), updated_at = NOW() WHERE type='epic' AND deleted_at IS NULL",
     ];
 
     for sql in migrations {

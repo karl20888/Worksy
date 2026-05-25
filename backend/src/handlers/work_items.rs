@@ -19,8 +19,8 @@ use crate::{
         iteration, notification, project,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
         work_item::{
-            self, is_valid_priority, is_valid_status, is_valid_type, TYPE_BUG, TYPE_REQUIREMENT,
-            TYPE_TASK,
+            self, is_valid_parent_type, is_valid_priority, is_valid_status, is_valid_type,
+            TYPE_BUG, TYPE_STORY, TYPE_TASK,
         },
     },
     error::{ApiError, ApiResult},
@@ -42,6 +42,7 @@ pub struct CreateWorkItemPayload {
     pub priority: Option<String>,
     pub assignee_id: Option<i64>,
     pub iteration_id: Option<i64>,
+    pub parent_id: Option<i64>,
     pub estimate_hours: Option<f32>,
     pub story_point: Option<i32>,
     pub acceptance_criteria: Option<String>,
@@ -58,6 +59,7 @@ pub struct UpdateWorkItemPayload {
     pub priority: Option<String>,
     pub assignee_id: Option<Option<i64>>,
     pub iteration_id: Option<Option<i64>>,
+    pub parent_id: Option<Option<i64>>,
     pub estimate_hours: Option<Option<f32>>,
     pub story_point: Option<Option<i32>>,
     pub acceptance_criteria: Option<Option<String>>,
@@ -74,6 +76,10 @@ pub struct ListWorkItemsQuery {
     pub iteration_id: Option<i64>,
     pub assignee: Option<String>, // "me" 或 user_id
     pub q: Option<String>,
+    /// 父节点过滤：传 0 或 "null" 表示只取顶层；传具体 id 表示该父下的直接子。
+    pub parent_id: Option<i64>,
+    /// 只取无父节点的项（顶层 epic / 游离 story / 游离 task / bug）。
+    pub root_only: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -81,6 +87,7 @@ pub struct WorkItemView {
     pub id: i64,
     pub project_id: i64,
     pub iteration_id: Option<i64>,
+    pub parent_id: Option<i64>,
     pub key: String,
     pub r#type: String,
     pub title: String,
@@ -106,6 +113,7 @@ impl From<work_item::Model> for WorkItemView {
             id: m.id,
             project_id: m.project_id,
             iteration_id: m.iteration_id,
+            parent_id: m.parent_id,
             key: m.key,
             r#type: m.r#type,
             title: m.title,
@@ -160,6 +168,15 @@ pub async fn list_work_items(
     if let Some(iter_id) = query.iteration_id {
         find = find.filter(work_item::Column::IterationId.eq(iter_id));
     }
+    if query.root_only.unwrap_or(false) {
+        find = find.filter(work_item::Column::ParentId.is_null());
+    } else if let Some(pid) = query.parent_id {
+        if pid == 0 {
+            find = find.filter(work_item::Column::ParentId.is_null());
+        } else {
+            find = find.filter(work_item::Column::ParentId.eq(pid));
+        }
+    }
     if let Some(assignee) = query.assignee {
         let user_id = if assignee == "me" {
             Some(user.id)
@@ -207,12 +224,35 @@ pub async fn create_work_item(
         return Err(ApiError::BadRequest("非法的工作项类型".into()));
     }
     let allowed_roles: &[&str] = match payload.r#type.as_str() {
-        TYPE_REQUIREMENT => &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+        TYPE_STORY => &[ROLE_OWNER, ROLE_PM, ROLE_PO],
         TYPE_TASK => &[ROLE_OWNER, ROLE_PM, ROLE_DEV],
         TYPE_BUG => &[ROLE_OWNER, ROLE_PM, ROLE_DEV, ROLE_QA],
         _ => unreachable!(),
     };
     ensure_role_in(&state.db, project_id, &user, allowed_roles).await?;
+
+    // 父子层级校验：epic 不可有父；story 父可为 epic；task/bug 父可为 epic 或 story。
+    if let Some(pid) = payload.parent_id {
+        let parent = work_item::Entity::find_by_id(pid)
+            .filter(work_item::Column::DeletedAt.is_null())
+            .one(&state.db)
+            .await?
+            .ok_or(ApiError::NotFound("父工作项"))?;
+        if parent.project_id != project_id {
+            return Err(ApiError::BadRequest("父工作项不属于本项目".into()));
+        }
+        if !is_valid_parent_type(&payload.r#type, Some(parent.r#type.as_str())) {
+            return Err(ApiError::BadRequest(format!(
+                "{} 不能挂到 {} 下",
+                payload.r#type, parent.r#type
+            )));
+        }
+    } else if !is_valid_parent_type(&payload.r#type, None) {
+        return Err(ApiError::BadRequest(format!(
+            "{} 必须挂在合法的父工作项下",
+            payload.r#type
+        )));
+    }
 
     if payload.title.trim().is_empty() {
         return Err(ApiError::BadRequest("标题不能为空".into()));
@@ -261,6 +301,7 @@ pub async fn create_work_item(
     let am = work_item::ActiveModel {
         project_id: Set(proj_id),
         iteration_id: Set(payload.iteration_id),
+        parent_id: Set(payload.parent_id),
         key: Set(key),
         r#type: Set(payload.r#type),
         title: Set(payload.title),
@@ -427,6 +468,33 @@ pub async fn update_work_item(
     if let Some(i) = payload.iteration_id {
         am.iteration_id = Set(i);
     }
+    if let Some(p) = payload.parent_id {
+        let parent_type_str: Option<String> = match p {
+            Some(pid) => {
+                if pid == snap.id {
+                    return Err(ApiError::BadRequest("不能把自己设为父节点".into()));
+                }
+                let parent = work_item::Entity::find_by_id(pid)
+                    .filter(work_item::Column::DeletedAt.is_null())
+                    .one(&state.db)
+                    .await?
+                    .ok_or(ApiError::NotFound("父工作项"))?;
+                if parent.project_id != snap.project_id {
+                    return Err(ApiError::BadRequest("父工作项不属于本项目".into()));
+                }
+                Some(parent.r#type)
+            }
+            None => None,
+        };
+        if !is_valid_parent_type(snap.r#type.as_str(), parent_type_str.as_deref()) {
+            return Err(ApiError::BadRequest(format!(
+                "{} 不能挂到 {} 下",
+                snap.r#type,
+                parent_type_str.as_deref().unwrap_or("顶层"),
+            )));
+        }
+        am.parent_id = Set(p);
+    }
     if let Some(e) = payload.estimate_hours {
         am.estimate_hours = Set(e);
     }
@@ -571,6 +639,7 @@ pub async fn update_work_item(
     diff!("priority",             "优先级",      snap.priority,             updated.priority);
     diff!("assignee_id",          "经办人",      snap.assignee_id,          updated.assignee_id);
     diff!("iteration_id",         "所属迭代",    snap.iteration_id,         updated.iteration_id);
+    diff!("parent_id",            "父节点",      snap.parent_id,            updated.parent_id);
     diff!("estimate_hours",       "估时",        snap.estimate_hours,       updated.estimate_hours);
     diff!("story_point",          "故事点",      snap.story_point,          updated.story_point);
     diff!("acceptance_criteria",  "验收标准",    snap.acceptance_criteria,  updated.acceptance_criteria);

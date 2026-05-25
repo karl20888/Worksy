@@ -12,11 +12,14 @@ pub struct Model {
     pub project_id: i64,
     pub iteration_id: Option<i64>,
 
+    /// 父工作项 id（自引用）。层级：Epic（根）→ Story → Task/Bug。
+    pub parent_id: Option<i64>,
+
     /// 全局唯一 key，例如 "WEB-12"
     #[sea_orm(unique, indexed)]
     pub key: String,
 
-    /// "requirement" | "task" | "bug"
+    /// "story" | "task" | "bug"（旧 "requirement"/"epic" 已被迁移）
     pub r#type: String,
 
     pub title: String,
@@ -87,10 +90,23 @@ impl Related<super::iteration::Entity> for Entity {
 impl ActiveModelBehavior for ActiveModel {}
 
 // 类型
-pub const TYPE_REQUIREMENT: &str = "requirement";
+pub const TYPE_STORY: &str = "story";
 pub const TYPE_TASK: &str = "task";
 pub const TYPE_BUG: &str = "bug";
-pub const ALL_TYPES: &[&str] = &[TYPE_REQUIREMENT, TYPE_TASK, TYPE_BUG];
+pub const ALL_TYPES: &[&str] = &[TYPE_STORY, TYPE_TASK, TYPE_BUG];
+
+/// 父子层级是否合法：
+/// - story：必须顶层（不挂父，由 iteration_id 归属）
+/// - task / bug：父可空，或父类型为 story
+pub fn is_valid_parent_type(child: &str, parent: Option<&str>) -> bool {
+    match (child, parent) {
+        (TYPE_STORY, None) => true,
+        (TYPE_STORY, Some(_)) => false,
+        (TYPE_TASK | TYPE_BUG, None) => true,
+        (TYPE_TASK | TYPE_BUG, Some(TYPE_STORY)) => true,
+        _ => false,
+    }
+}
 
 // 状态
 pub const STATUS_BACKLOG: &str = "backlog";
