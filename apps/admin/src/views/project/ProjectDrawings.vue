@@ -1,3 +1,145 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Plus, RefreshCw, Image as ImageIcon, Loader2 } from 'lucide-vue-next'
+import { toast, confirmDialog, UiButton, UiInput } from '@/ui'
+import { DrawingDialog } from '@/components/drawing'
+import { deleteDrawing, listDrawings, type DrawingListItem } from '@/api/drawings'
+
+const route = useRoute()
+const router = useRouter()
+const projectId = computed(() => Number(route.params.id))
+
+const list = ref<DrawingListItem[]>([])
+const loading = ref(false)
+const keyword = ref('')
+const showDialog = ref(false)
+const editingId = ref<number | null>(null)
+
+async function refresh() {
+  loading.value = true
+  try {
+    const q = keyword.value.trim() ? { q: keyword.value.trim() } : {}
+    list.value = await listDrawings(projectId.value, q)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(refresh)
+
+function openCreate() {
+  editingId.value = null
+  showDialog.value = true
+}
+
+function openDetail(d: DrawingListItem) {
+  router.push({
+    name: 'project-drawing-detail',
+    params: { id: projectId.value, drwId: d.id },
+  })
+}
+
+function openRename(d: DrawingListItem, ev: MouseEvent) {
+  ev.stopPropagation()
+  editingId.value = d.id
+  showDialog.value = true
+}
+
+async function onDelete(d: DrawingListItem, ev: MouseEvent) {
+  ev.stopPropagation()
+  const ok = await confirmDialog({
+    title: '删除画板',
+    message: `确认删除 ${d.key} ${d.title}?`,
+    type: 'warning',
+  })
+  if (!ok) return
+  await deleteDrawing(d.id)
+  toast.success('已删除')
+  refresh()
+}
+</script>
+
 <template>
-  <div class="p-6 text-[var(--color-text-muted)]">画板列表 — 待 Task 11 实现</div>
+  <div class="p-6 space-y-4">
+    <div class="flex items-center gap-2">
+      <UiInput
+        v-model="keyword"
+        placeholder="搜索画板标题..."
+        class="max-w-[280px]"
+        @keydown.enter="refresh"
+      />
+      <div class="flex-1" />
+      <UiButton variant="secondary" size="sm" :loading="loading" @click="refresh">
+        <RefreshCw :size="14" /> 刷新
+      </UiButton>
+      <UiButton variant="primary" size="sm" @click="openCreate">
+        <Plus :size="14" /> 新建画板
+      </UiButton>
+    </div>
+
+    <div
+      v-if="loading && list.length === 0"
+      class="p-12 text-center text-[var(--color-text-faint)]"
+    >
+      <Loader2 class="inline-block animate-spin mr-1" :size="16" /> 加载中…
+    </div>
+    <div
+      v-else-if="list.length === 0"
+      class="p-12 text-center text-[var(--color-text-faint)] border border-dashed border-[var(--color-border)] rounded-lg bg-[var(--color-surface-soft)]"
+    >
+      暂无画板,点击右上角新建
+    </div>
+    <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+      <div
+        v-for="d in list"
+        :key="d.id"
+        class="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] overflow-hidden hover:border-[var(--color-primary)] hover:shadow-[var(--shadow-sm)] cursor-pointer transition-all"
+        @click="openDetail(d)"
+      >
+        <div class="aspect-video bg-[var(--color-surface-soft)] flex items-center justify-center">
+          <img
+            v-if="d.thumbnail_url"
+            :src="d.thumbnail_url"
+            class="w-full h-full object-contain"
+            :alt="d.title"
+          />
+          <ImageIcon v-else :size="40" class="text-[var(--color-text-faint)]" />
+        </div>
+        <div class="p-3">
+          <div class="font-mono text-xs text-[var(--color-text-muted)] truncate">{{ d.key }}</div>
+          <div class="text-sm font-semibold text-[var(--color-text)] truncate mt-0.5" :title="d.title">
+            {{ d.title }}
+          </div>
+          <div class="text-xs text-[var(--color-text-faint)] mt-1">
+            {{ new Date(d.updated_at).toLocaleString('zh-CN') }}
+          </div>
+          <div class="flex gap-1.5 mt-2">
+            <button
+              type="button"
+              class="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-primary)] cursor-pointer"
+              @click="openRename(d, $event)"
+            >
+              重命名
+            </button>
+            <span class="text-xs text-[var(--color-text-faint)]">·</span>
+            <button
+              type="button"
+              class="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-danger)] cursor-pointer"
+              @click="onDelete(d, $event)"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <DrawingDialog
+      v-model="showDialog"
+      :project-id="projectId"
+      :editing-id="editingId"
+      @saved="refresh"
+    />
+  </div>
 </template>
