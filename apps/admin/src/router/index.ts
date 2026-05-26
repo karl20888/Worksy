@@ -97,6 +97,17 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/views/project/ProjectWorkItems.vue'),
           },
           {
+            path: 'requirements',
+            name: 'project-requirements',
+            component: () => import('@/views/project/ProjectRequirements.vue'),
+          },
+          {
+            path: 'requirements/:reqId',
+            name: 'project-requirement-detail',
+            component: () => import('@/views/project/RequirementDetail.vue'),
+            props: true,
+          },
+          {
             path: 'iterations',
             name: 'project-iterations',
             component: () => import('@/views/project/ProjectIterations.vue'),
@@ -105,6 +116,17 @@ const routes: RouteRecordRaw[] = [
             path: 'docs',
             name: 'project-docs',
             component: () => import('@/views/project/ProjectDocs.vue'),
+          },
+          {
+            path: 'wiki',
+            name: 'project-wiki',
+            redirect: (to) => ({ name: 'project-wiki-page', params: { ...to.params, slug: 'vision' } }),
+          },
+          {
+            path: 'wiki/:slug',
+            name: 'project-wiki-page',
+            component: () => import('@/views/project/ProjectWiki.vue'),
+            props: true,
           },
           {
             path: 'gantt',

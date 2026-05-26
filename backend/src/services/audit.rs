@@ -56,6 +56,15 @@ pub const ACTION_WORK_ITEM_UPDATE: &str = "work_item.update";
 pub const ACTION_WORK_ITEM_STATUS_CHANGE: &str = "work_item.status_change";
 pub const ACTION_WORK_ITEM_DELETE: &str = "work_item.delete";
 
+pub const ACTION_REQUIREMENT_CREATE: &str = "requirement.create";
+pub const ACTION_REQUIREMENT_UPDATE: &str = "requirement.update";
+pub const ACTION_REQUIREMENT_DELETE: &str = "requirement.delete";
+pub const ACTION_REQUIREMENT_TRANSITION: &str = "requirement.transition";
+pub const ACTION_REQUIREMENT_LINK: &str = "requirement.link";
+pub const ACTION_REQUIREMENT_UNLINK: &str = "requirement.unlink";
+
+pub const ACTION_WIKI_UPDATE: &str = "wiki.update";
+
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
 pub const ACTION_DOCUMENT_UPDATE: &str = "document.update";
 pub const ACTION_DOCUMENT_DELETE: &str = "document.delete";
@@ -71,6 +80,8 @@ pub const TARGET_PROJECT: &str = "project";
 pub const TARGET_MEMBER: &str = "member";
 pub const TARGET_ITERATION: &str = "iteration";
 pub const TARGET_WORK_ITEM: &str = "work_item";
+pub const TARGET_REQUIREMENT: &str = "requirement";
 pub const TARGET_DOCUMENT: &str = "document";
 pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
+pub const TARGET_WIKI_PAGE: &str = "wiki_page";
