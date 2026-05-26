@@ -185,6 +185,26 @@ async fn main() -> anyhow::Result<()> {
             "/work-items/:id/requirements",
             get(handlers::requirements::list_work_item_requirements),
         )
+        // test cases
+        .route(
+            "/projects/:id/test-cases",
+            get(handlers::test_cases::list_test_cases)
+                .post(handlers::test_cases::create_test_case),
+        )
+        .route(
+            "/test-cases/:id",
+            get(handlers::test_cases::get_test_case)
+                .patch(handlers::test_cases::update_test_case)
+                .delete(handlers::test_cases::delete_test_case),
+        )
+        .route(
+            "/test-cases/:id/archive",
+            post(handlers::test_cases::archive_test_case),
+        )
+        .route(
+            "/test-cases/:id/reactivate",
+            post(handlers::test_cases::reactivate_test_case),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",
