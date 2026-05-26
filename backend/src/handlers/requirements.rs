@@ -401,7 +401,7 @@ async fn transition_status(
 
     // 3. 状态机合法性
     if !can_transition(&row.status, target_status) {
-        return Err(ApiError::Conflict("invalid_transition"));
+        return Err(ApiError::Conflict("当前状态不允许此操作"));
     }
 
     let old_status = row.status.clone();
@@ -554,7 +554,7 @@ pub async fn reject_requirement(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .ok_or_else(|| ApiError::BadRequest("reason required when rejecting".into()))?;
+        .ok_or_else(|| ApiError::BadRequest("驳回时必须填写理由".into()))?;
 
     let view = transition_status(
         &state,
