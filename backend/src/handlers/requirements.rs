@@ -8,6 +8,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use std::collections::HashMap;
 
 use crate::{
     auth::{
@@ -673,24 +674,34 @@ pub async fn list_requirement_links(
         .all(&state.db)
         .await?;
 
-    let mut views: Vec<LinkedStoryView> = Vec::with_capacity(links.len());
-    for link in links {
-        let wi = work_item::Entity::find_by_id(link.work_item_id)
+    // 批量拉 work_items，避免 N+1
+    let wi_ids: Vec<i64> = links.iter().map(|l| l.work_item_id).collect();
+    let wis: Vec<work_item::Model> = if wi_ids.is_empty() {
+        Vec::new()
+    } else {
+        work_item::Entity::find()
+            .filter(work_item::Column::Id.is_in(wi_ids))
             .filter(work_item::Column::DeletedAt.is_null())
-            .one(&state.db)
-            .await?;
-        if let Some(wi) = wi {
-            views.push(LinkedStoryView {
+            .all(&state.db)
+            .await?
+    };
+    let wi_map: HashMap<i64, work_item::Model> =
+        wis.into_iter().map(|w| (w.id, w)).collect();
+
+    let views: Vec<LinkedStoryView> = links
+        .into_iter()
+        .filter_map(|link| {
+            wi_map.get(&link.work_item_id).map(|wi| LinkedStoryView {
                 work_item_id: wi.id,
-                key: wi.key,
-                title: wi.title,
-                status: wi.status,
+                key: wi.key.clone(),
+                title: wi.title.clone(),
+                status: wi.status.clone(),
                 assignee_id: wi.assignee_id,
                 linked_by: link.linked_by,
                 linked_at: link.created_at.to_rfc3339(),
-            });
-        }
-    }
+            })
+        })
+        .collect();
 
     Ok(Json(views))
 }
@@ -733,14 +744,8 @@ pub async fn add_requirement_link(
         ));
     }
 
-    // 幂等：已存在则直接 200
-    let existing = requirement_story_link::Entity::find_by_id((req.id, wi.id))
-        .one(&state.db)
-        .await?;
-    if existing.is_some() {
-        return Ok(Json(serde_json::json!({ "ok": true })));
-    }
-
+    // 直接 insert，依赖复合主键的 UNIQUE 约束抵御并发
+    // 命中重复时再查一次：若已存在则视为并发对手已写入，幂等返回 200
     let now = time::now();
     let am = requirement_story_link::ActiveModel {
         requirement_id: Set(req.id),
@@ -749,26 +754,41 @@ pub async fn add_requirement_link(
         linked_by: Set(user.id),
         created_at: Set(now),
     };
-    am.insert(&state.db).await?;
 
-    audit::log(
-        &state.db,
-        AuditEntry {
-            org_id: user.org_id,
-            actor_id: user.id,
-            action: audit::ACTION_REQUIREMENT_LINK,
-            target_type: audit::TARGET_REQUIREMENT,
-            target_id: req.id,
-            project_id: Some(req.project_id),
-            summary: format!("关联了 Story {} 到需求 {}", wi.key, req.key),
-            before: None,
-            after: Some(serde_json::json!({
-                "work_item_id": wi.id,
-                "work_item_key": wi.key,
-            })),
-        },
-    )
-    .await;
+    match am.insert(&state.db).await {
+        Ok(_) => {
+            // 真正首次插入，才记录审计
+            audit::log(
+                &state.db,
+                AuditEntry {
+                    org_id: user.org_id,
+                    actor_id: user.id,
+                    action: audit::ACTION_REQUIREMENT_LINK,
+                    target_type: audit::TARGET_REQUIREMENT,
+                    target_id: req.id,
+                    project_id: Some(req.project_id),
+                    summary: format!("关联了 Story {} 到需求 {}", wi.key, req.key),
+                    before: None,
+                    after: Some(serde_json::json!({
+                        "work_item_id": wi.id,
+                        "work_item_key": wi.key,
+                    })),
+                },
+            )
+            .await;
+        }
+        Err(err) => {
+            // 重查复合主键，若已存在 → 并发胜出者已写入，幂等吞下
+            let exists = requirement_story_link::Entity::find_by_id((req.id, wi.id))
+                .one(&state.db)
+                .await?;
+            if exists.is_none() {
+                // 真正的插入错误，向上传递
+                return Err(ApiError::Internal(anyhow::anyhow!(err)));
+            }
+            // 已存在：不再 audit，避免并发重试制造重复审计
+        }
+    }
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -836,21 +856,31 @@ pub async fn list_work_item_requirements(
         .all(&state.db)
         .await?;
 
-    let mut views: Vec<LinkedRequirementView> = Vec::with_capacity(links.len());
-    for link in links {
-        let req = requirement::Entity::find_by_id(link.requirement_id)
+    // 批量拉 requirements，避免 N+1
+    let req_ids: Vec<i64> = links.iter().map(|l| l.requirement_id).collect();
+    let reqs: Vec<requirement::Model> = if req_ids.is_empty() {
+        Vec::new()
+    } else {
+        requirement::Entity::find()
+            .filter(requirement::Column::Id.is_in(req_ids))
             .filter(requirement::Column::DeletedAt.is_null())
-            .one(&state.db)
-            .await?;
-        if let Some(req) = req {
-            views.push(LinkedRequirementView {
-                requirement_id: req.id,
-                key: req.key,
-                title: req.title,
-                status: req.status,
-            });
-        }
-    }
+            .all(&state.db)
+            .await?
+    };
+    let req_map: HashMap<i64, requirement::Model> =
+        reqs.into_iter().map(|r| (r.id, r)).collect();
+
+    let views: Vec<LinkedRequirementView> = links
+        .into_iter()
+        .filter_map(|link| {
+            req_map.get(&link.requirement_id).map(|r| LinkedRequirementView {
+                requirement_id: r.id,
+                key: r.key.clone(),
+                title: r.title.clone(),
+                status: r.status.clone(),
+            })
+        })
+        .collect();
 
     Ok(Json(views))
 }
