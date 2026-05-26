@@ -149,6 +149,12 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
             updated_at   TIMESTAMPTZ  NOT NULL
         )"#,
         "CREATE UNIQUE INDEX IF NOT EXISTS wiki_pages_project_slug_uq ON wiki_pages(project_id, slug)",
+        // P5 兜底：补 org_id / deleted_at 以对齐 CLAUDE.md「所有业务表」约定
+        "ALTER TABLE wiki_pages ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+        "ALTER TABLE wiki_pages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
+        "ALTER TABLE requirement_reviews ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+        "ALTER TABLE requirement_revisions ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+        "ALTER TABLE requirement_story_links ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
     ];
 
     for sql in migrations {
