@@ -27,12 +27,19 @@ import {
   STATUS_META,
   STORY_POINTS,
   TYPE_META,
+  BUG_STATUS_META,
+  getBugExtras,
+  type BugAction,
+  type BugExtras,
+  type BugStatus,
   type DodChecklistItem,
   type WorkItem,
   type WorkItemPriority,
   type WorkItemStatus,
   type WorkItemType,
 } from '@/api/workItems'
+import { listWorkItemTestCases, type LinkedTestCase } from '@/api/testCases'
+import { BugTransitionDialog } from '@/components/test'
 import {
   deleteAttachment,
   downloadAttachment,
@@ -82,6 +89,11 @@ const uploading = ref(false)
 
 const linkedRequirements = ref<LinkedRequirement[]>([])
 
+const bugExtras = ref<BugExtras | null>(null)
+const linkedTestCases = ref<LinkedTestCase[]>([])
+const showBugTransition = ref(false)
+const bugTransitionAction = ref<BugAction | null>(null)
+
 const form = reactive({
   type: 'task' as WorkItemType,
   title: '',
@@ -99,6 +111,14 @@ const form = reactive({
   status: 'backlog' as WorkItemStatus,
   severity: '' as string,
   reproduce_steps: '' as string,
+  // Bug 结构化字段
+  environment: '' as string,
+  affected_version: '' as string,
+  fixed_version: '' as string,
+  reproduction_rate: '' as string,
+  device: '' as string,
+  os: '' as string,
+  browser: '' as string,
 })
 
 async function loadLinkedRequirements() {
@@ -111,6 +131,53 @@ async function loadLinkedRequirements() {
   } else {
     linkedRequirements.value = []
   }
+}
+
+async function loadBugInfo() {
+  if (!props.editingId || form.type !== 'bug') {
+    bugExtras.value = null
+    linkedTestCases.value = []
+    return
+  }
+  try {
+    const [extras, tcs] = await Promise.all([
+      getBugExtras(props.editingId),
+      listWorkItemTestCases(props.editingId),
+    ])
+    bugExtras.value = extras
+    linkedTestCases.value = tcs
+  } catch {
+    bugExtras.value = null
+    linkedTestCases.value = []
+  }
+}
+
+const bugActions = computed<BugAction[]>(() => {
+  const s = bugExtras.value?.bug_status as BugStatus | null | undefined
+  if (!s || s === 'open') return ['assign']
+  if (s === 'in_progress') return ['fix']
+  if (s === 'fixed') return ['verify', 'reopen']
+  if (s === 'verified') return ['close', 'reopen']
+  if (s === 'closed') return ['reopen']
+  return []
+})
+
+const ACTION_LABELS: Record<BugAction, string> = {
+  assign: '指派',
+  fix: '标记修复',
+  verify: '验证',
+  close: '关闭',
+  reopen: '重启',
+}
+
+function openBugTransition(action: BugAction) {
+  bugTransitionAction.value = action
+  showBugTransition.value = true
+}
+
+function onBugTransitioned() {
+  toast.success('Bug 状态已更新')
+  loadBugInfo()
 }
 
 /** 当前选中父项的快照（仅展示用，新建时根据 props.parentId 读取） */
@@ -149,8 +216,17 @@ async function reset() {
   form.status = props.defaultStatus ?? 'backlog'
   form.severity = ''
   form.reproduce_steps = ''
+  form.environment = ''
+  form.affected_version = ''
+  form.fixed_version = ''
+  form.reproduction_rate = ''
+  form.device = ''
+  form.os = ''
+  form.browser = ''
   attachments.value = []
   linkedRequirements.value = []
+  bugExtras.value = null
+  linkedTestCases.value = []
   parentSnapshot.value = null
 
   // 根据父类型推断默认创建类型：story → task；否则跟随 defaultType / 'task'
@@ -211,6 +287,14 @@ async function loadEdit(id: number) {
     form.status = wi.status
     form.severity = (wi.extras as { severity?: string })?.severity ?? ''
     form.reproduce_steps = (wi.extras as { reproduce_steps?: string })?.reproduce_steps ?? ''
+    const ex = (wi.extras ?? {}) as Record<string, unknown>
+    form.environment = (ex.environment as string) ?? ''
+    form.affected_version = (ex.affected_version as string) ?? ''
+    form.fixed_version = (ex.fixed_version as string) ?? ''
+    form.reproduction_rate = (ex.reproduction_rate as string) ?? ''
+    form.device = (ex.device as string) ?? ''
+    form.os = (ex.os as string) ?? ''
+    form.browser = (ex.browser as string) ?? ''
     if (wi.parent_id) {
       try {
         parentSnapshot.value = await getWorkItem(wi.parent_id)
@@ -226,6 +310,7 @@ async function loadEdit(id: number) {
     await loadStoryChildren(loadedWi.id, loadedWi.project_id)
   }
   await loadLinkedRequirements()
+  await loadBugInfo()
 }
 
 /** 拉某 Story 的直接子 task / bug */
@@ -335,6 +420,13 @@ async function onSubmit() {
     if (form.type === 'bug') {
       if (form.severity) extras.severity = form.severity
       if (form.reproduce_steps) extras.reproduce_steps = form.reproduce_steps
+      if (form.environment) extras.environment = form.environment
+      if (form.affected_version) extras.affected_version = form.affected_version
+      if (form.fixed_version) extras.fixed_version = form.fixed_version
+      if (form.reproduction_rate) extras.reproduction_rate = form.reproduction_rate
+      if (form.device) extras.device = form.device
+      if (form.os) extras.os = form.os
+      if (form.browser) extras.browser = form.browser
     }
     if (isEdit.value) {
       const updated = await updateWorkItem(props.editingId!, {
@@ -413,6 +505,19 @@ const STATUS_OPTIONS: SelectOption[] = [
 const SEVERITY_OPTIONS: SelectOption[] = ['blocker', 'critical', 'major', 'minor', 'trivial'].map(
   (s) => ({ value: s, label: s }),
 )
+const ENVIRONMENT_OPTIONS: SelectOption[] = [
+  { value: '', label: '(未指定)' },
+  { value: 'prod', label: '生产' },
+  { value: 'staging', label: '预发' },
+  { value: 'dev', label: '开发' },
+]
+const REPRO_RATE_OPTIONS: SelectOption[] = [
+  { value: '', label: '(未指定)' },
+  { value: 'always', label: '总是' },
+  { value: 'often', label: '经常' },
+  { value: 'sometimes', label: '偶尔' },
+  { value: 'rare', label: '罕见' },
+]
 const ASSIGNEE_OPTIONS = computed<SelectOption[]>(() =>
   store.members.map((m) => ({ value: m.user_id, label: `${m.display_name} @${m.username}` })),
 )
@@ -955,6 +1060,121 @@ const openProxy = computed({
           </ul>
         </section>
 
+        <!-- ============ Bug 状态机操作 ============ -->
+        <section
+          v-if="form.type === 'bug' && isEdit && bugExtras"
+          class="border-t border-[var(--color-border)] pt-4 mt-5"
+        >
+          <div class="flex items-center gap-2 mb-3">
+            <h4 class="text-sm font-medium m-0">Bug 状态</h4>
+            <span
+              class="px-2 py-0.5 rounded text-xs"
+              :class="bugExtras.bug_status ? BUG_STATUS_META[bugExtras.bug_status].color : 'bg-zinc-200 text-zinc-700'"
+            >
+              {{ bugExtras.bug_status ? BUG_STATUS_META[bugExtras.bug_status].label : '(未初始化)' }}
+            </span>
+          </div>
+          <div class="flex gap-2 flex-wrap">
+            <UiButton
+              v-for="act in bugActions"
+              :key="act"
+              :variant="act === 'reopen' ? 'secondary' : 'primary'"
+              size="sm"
+              @click="openBugTransition(act)"
+            >
+              {{ ACTION_LABELS[act] }}
+            </UiButton>
+          </div>
+        </section>
+
+        <!-- ============ Bug 结构化字段 ============ -->
+        <section
+          v-if="form.type === 'bug' && isEdit"
+          class="border-t border-[var(--color-border)] pt-4 mt-5 space-y-3"
+        >
+          <h4 class="text-sm font-medium m-0">Bug 字段</h4>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">环境</label>
+              <UiSelect v-model="form.environment" :options="ENVIRONMENT_OPTIONS" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">复现概率</label>
+              <UiSelect v-model="form.reproduction_rate" :options="REPRO_RATE_OPTIONS" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">受影响版本</label>
+              <UiInput v-model="form.affected_version" placeholder="e.g. 1.2.3" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">修复版本</label>
+              <UiInput v-model="form.fixed_version" placeholder="e.g. 1.2.4" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">设备</label>
+              <UiInput v-model="form.device" placeholder="e.g. iPhone 15" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">操作系统</label>
+              <UiInput v-model="form.os" placeholder="e.g. iOS 17" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">浏览器</label>
+              <UiInput v-model="form.browser" placeholder="e.g. Safari 17" />
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 被这些用例覆盖 ============ -->
+        <section
+          v-if="form.type === 'bug' && isEdit && linkedTestCases.length > 0"
+          class="border-t border-[var(--color-border)] pt-4 mt-5"
+        >
+          <h4 class="text-sm text-[var(--color-text-muted)] mb-2">
+            被这些用例覆盖 ({{ linkedTestCases.length }}):
+          </h4>
+          <ul class="space-y-1 list-none p-0 m-0">
+            <li v-for="tc in linkedTestCases" :key="tc.test_case_id" class="flex items-center gap-2 text-sm">
+              <span class="font-mono text-xs text-[var(--color-text-muted)]">{{ tc.key }}</span>
+              <RouterLink
+                :to="{
+                  name: 'project-test-case-detail',
+                  params: { id: String(route.params.id), tcId: tc.test_case_id },
+                }"
+                class="text-[var(--color-primary)] hover:underline flex-1"
+              >
+                {{ tc.title }}
+              </RouterLink>
+            </li>
+          </ul>
+        </section>
+
+        <!-- ============ 关联的 test_runs(只读) ============ -->
+        <section
+          v-if="form.type === 'bug' && isEdit && bugExtras && bugExtras.related_runs.length > 0"
+          class="border-t border-[var(--color-border)] pt-4 mt-5"
+        >
+          <h4 class="text-sm text-[var(--color-text-muted)] mb-2">
+            关联 test_runs ({{ bugExtras.related_runs.length }}):
+          </h4>
+          <ul class="space-y-1 list-none p-0 m-0 text-sm">
+            <li v-for="r in bugExtras.related_runs" :key="r.run_id" class="flex items-center gap-2">
+              <span
+                class="px-1.5 py-0.5 rounded text-xs"
+                :class="r.result === 'pass' ? 'bg-emerald-200 text-emerald-800' :
+                       r.result === 'fail' ? 'bg-rose-200 text-rose-800' :
+                       'bg-zinc-200 text-zinc-700'"
+              >
+                {{ r.result }}
+              </span>
+              <span class="text-xs text-[var(--color-text-muted)]">
+                {{ new Date(r.executed_at).toLocaleString('zh-CN') }}
+              </span>
+              <span class="text-xs">→ 用例 #{{ r.test_case_id }}</span>
+            </li>
+          </ul>
+        </section>
+
         <WorkItemLinksSection v-if="isEdit && editingId" :work-item-id="editingId" class="mt-5" />
         <CommentSection v-if="isEdit && editingId" target-type="work_item" :target-id="editingId" class="mt-5" />
       </div>
@@ -971,6 +1191,13 @@ const openProxy = computed({
       </UiButton>
     </div>
   </UiDrawer>
+
+  <BugTransitionDialog
+    v-model="showBugTransition"
+    :bug-id="props.editingId ?? null"
+    :action="bugTransitionAction"
+    @transitioned="onBugTransitioned"
+  />
 </template>
 
 <style scoped>
