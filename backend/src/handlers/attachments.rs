@@ -45,7 +45,7 @@ const BLOCKED_MIME: &[&str] = &[
 
 /// 危险扩展名黑名单（小写比较）
 const BLOCKED_EXT: &[&str] = &[
-    ".exe", ".sh", ".bat", ".ps1", ".dll", ".so", ".cmd",
+    ".bat", ".cmd", ".dll", ".exe", ".js", ".ps1", ".sh", ".so",
 ];
 
 fn is_blocked(mime: &str, filename: &str) -> bool {
@@ -206,20 +206,33 @@ pub async fn upload_attachment(
         .map_err(|e| ApiError::BadRequest(format!("multipart 解析失败: {e}")))?
     {
         if field.name() == Some("file") {
-            filename = field.file_name().map(|s| s.to_string());
-            if let Some(ct) = field.content_type() {
-                mime = ct.to_string();
+            let fname = field.file_name().map(|s| s.to_string()).unwrap_or_default();
+            let ctype = field
+                .content_type()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+
+            // 黑名单前置:在读取 bytes 之前先拒绝,避免攻击者用超大恶意文件耗尽内存
+            if is_blocked(&ctype, &fname) {
+                return Err(ApiError::BadRequest(format!(
+                    "不允许上传此类型文件: {} ({})",
+                    fname, ctype
+                )));
             }
+
             let bytes = field
                 .bytes()
                 .await
                 .map_err(|e| ApiError::BadRequest(format!("读取文件失败: {e}")))?;
             if bytes.len() > max_bytes {
                 return Err(ApiError::BadRequest(format!(
-                    "文件超过限额 {} 字节",
+                    "文件 {} 字节,超过限额 {} 字节",
+                    bytes.len(),
                     max_bytes
                 )));
             }
+            filename = Some(fname);
+            mime = ctype;
             payload = bytes.to_vec();
         }
     }
@@ -230,9 +243,6 @@ pub async fn upload_attachment(
     }
     if payload.is_empty() {
         return Err(ApiError::BadRequest("不允许空文件".into()));
-    }
-    if is_blocked(&mime, &original_name) {
-        return Err(ApiError::BadRequest("不允许上传此类型文件".into()));
     }
 
     let now = time::now();
