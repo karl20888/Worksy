@@ -246,6 +246,11 @@ async fn main() -> anyhow::Result<()> {
             "/uploads/inline/*path",
             get(handlers::uploads::serve_inline_image),
         )
+        // 附件流式预览(供 <img>/<embed>/<video>/<audio> 内联渲染)
+        .route(
+            "/uploads/preview/:attachment_id",
+            get(handlers::uploads::preview_attachment),
+        )
         // dashboard
         .route("/dashboard/overview", get(handlers::dashboard::overview))
         .route("/dashboard/gantt", get(handlers::dashboard::gantt))

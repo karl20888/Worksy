@@ -20,14 +20,42 @@ use crate::{
         project_role::{ensure_member, ensure_role_in, load_role},
     },
     entity::{
-        attachment::{self, is_valid_target_type, TARGET_DOCUMENT, TARGET_WORK_ITEM},
-        document, work_item,
+        attachment::{
+            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_REQUIREMENT, TARGET_WIKI_PAGE,
+            TARGET_WORK_ITEM,
+        },
+        document,
+        project_member::{ROLE_OWNER, ROLE_PM, ROLE_PO},
+        requirement, wiki_page, work_item,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
     state::AppState,
     utils::time,
 };
+
+/// 危险 MIME 黑名单（前缀匹配,大小写不敏感）
+const BLOCKED_MIME: &[&str] = &[
+    "application/x-msdownload",
+    "application/x-sh",
+    "application/x-executable",
+    "text/javascript",
+    "application/javascript",
+];
+
+/// 危险扩展名黑名单（小写比较）
+const BLOCKED_EXT: &[&str] = &[
+    ".exe", ".sh", ".bat", ".ps1", ".dll", ".so", ".cmd",
+];
+
+fn is_blocked(mime: &str, filename: &str) -> bool {
+    let m = mime.to_ascii_lowercase();
+    if BLOCKED_MIME.iter().any(|x| m.starts_with(x)) {
+        return true;
+    }
+    let n = filename.to_ascii_lowercase();
+    BLOCKED_EXT.iter().any(|ext| n.ends_with(ext))
+}
 
 #[derive(Debug, Deserialize)]
 pub struct AttachmentTargetQuery {
@@ -86,8 +114,38 @@ async fn resolve_project_id(
                 .ok_or(ApiError::NotFound("文档"))?;
             Ok(doc.project_id)
         }
+        TARGET_REQUIREMENT => {
+            let req = requirement::Entity::find_by_id(target_id)
+                .filter(requirement::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("需求"))?;
+            Ok(req.project_id)
+        }
+        TARGET_WIKI_PAGE => {
+            let wp = wiki_page::Entity::find_by_id(target_id)
+                .filter(wiki_page::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("Wiki 页面"))?;
+            Ok(wp.project_id)
+        }
         _ => Err(ApiError::BadRequest("非法的 target_type".into())),
     }
+}
+
+/// 鉴权:判断当前用户是否能读取该附件。
+/// 附件行已经把 project_id 持久化了,所以直接走项目成员判断即可。
+pub async fn ensure_can_read(
+    state: &AppState,
+    user: &CurrentUser,
+    att: &attachment::Model,
+) -> ApiResult<()> {
+    if !is_valid_target_type(&att.target_type) {
+        return Err(ApiError::BadRequest("非法的 target_type".into()));
+    }
+    ensure_member(&state.db, att.project_id, user).await?;
+    Ok(())
 }
 
 pub async fn list_attachments(
@@ -121,6 +179,20 @@ pub async fn upload_attachment(
     }
     let project_id = resolve_project_id(&state, &q.target_type, q.target_id).await?;
     ensure_member(&state.db, project_id, &user).await?;
+
+    // 对受保护类目(需求 / Wiki)额外做角色门槛
+    match q.target_type.as_str() {
+        TARGET_REQUIREMENT | TARGET_WIKI_PAGE => {
+            ensure_role_in(
+                &state.db,
+                project_id,
+                &user,
+                &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+            )
+            .await?;
+        }
+        _ => {}
+    }
 
     let max_bytes = state.config.max_upload_bytes;
 
@@ -158,6 +230,9 @@ pub async fn upload_attachment(
     }
     if payload.is_empty() {
         return Err(ApiError::BadRequest("不允许空文件".into()));
+    }
+    if is_blocked(&mime, &original_name) {
+        return Err(ApiError::BadRequest("不允许上传此类型文件".into()));
     }
 
     let now = time::now();
@@ -231,7 +306,7 @@ pub async fn download_attachment(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("附件"))?;
-    ensure_member(&state.db, row.project_id, &user).await?;
+    ensure_can_read(&state, &user, &row).await?;
 
     let abs_path = PathBuf::from(&state.config.upload_dir).join(&row.storage_path);
     let file = tokio::fs::File::open(&abs_path).await.map_err(|e| {

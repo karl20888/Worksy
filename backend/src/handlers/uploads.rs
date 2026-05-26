@@ -6,6 +6,7 @@ use axum::{
     Json,
 };
 use chrono::Datelike;
+use sea_orm::EntityTrait;
 use serde::Serialize;
 use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
@@ -161,6 +162,52 @@ pub async fn serve_inline_image(
         header::CONTENT_LENGTH,
         HeaderValue::from_str(&metadata.len().to_string()).unwrap(),
     );
+
+    Ok((StatusCode::OK, headers, body).into_response())
+}
+
+/// 流式预览附件供 `<img>` / `<embed>` / `<video>` / `<audio>` 内联展示。
+/// 不下发 `Content-Disposition: attachment`,让浏览器原地渲染。
+pub async fn preview_attachment(
+    State(state): State<AppState>,
+    Path(att_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<axum::response::Response> {
+    let row = crate::entity::attachment::Entity::find_by_id(att_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("附件"))?;
+
+    crate::handlers::attachments::ensure_can_read(&state, &user, &row).await?;
+
+    let abs_path = PathBuf::from(&state.config.upload_dir).join(&row.storage_path);
+    let file = tokio::fs::File::open(&abs_path)
+        .await
+        .map_err(|_| ApiError::NotFound("文件"))?;
+    let metadata = file
+        .metadata()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("读取文件属性失败: {e}")))?;
+
+    let stream = ReaderStream::new(file);
+    let body = Body::from_stream(stream);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&row.mime)
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    headers.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&metadata.len().to_string()).unwrap(),
+    );
+    headers.insert("X-Frame-Options", HeaderValue::from_static("SAMEORIGIN"));
+    // 不设 Content-Disposition: attachment —— 让浏览器内联渲染
 
     Ok((StatusCode::OK, headers, body).into_response())
 }

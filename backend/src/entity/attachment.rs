@@ -34,7 +34,12 @@ impl ActiveModelBehavior for ActiveModel {}
 
 pub const TARGET_WORK_ITEM: &str = "work_item";
 pub const TARGET_DOCUMENT: &str = "document";
+pub const TARGET_REQUIREMENT: &str = "requirement";
+pub const TARGET_WIKI_PAGE: &str = "wiki_page";
 
 pub fn is_valid_target_type(t: &str) -> bool {
-    t == TARGET_WORK_ITEM || t == TARGET_DOCUMENT
+    t == TARGET_WORK_ITEM
+        || t == TARGET_DOCUMENT
+        || t == TARGET_REQUIREMENT
+        || t == TARGET_WIKI_PAGE
 }
