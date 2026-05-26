@@ -71,6 +71,9 @@ pub const ACTION_TEST_CASE_REACTIVATE: &str = "test_case.reactivate";
 pub const ACTION_TEST_CASE_LINK: &str = "test_case.link";
 pub const ACTION_TEST_CASE_UNLINK: &str = "test_case.unlink";
 
+pub const ACTION_TEST_RUN_CREATE: &str = "test_run.create";
+pub const ACTION_TEST_RUN_UPDATE: &str = "test_run.update";
+
 pub const ACTION_WIKI_UPDATE: &str = "wiki.update";
 
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
@@ -94,3 +97,4 @@ pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
 pub const TARGET_WIKI_PAGE: &str = "wiki_page";
 pub const TARGET_TEST_CASE: &str = "test_case";
+pub const TARGET_TEST_RUN: &str = "test_run";

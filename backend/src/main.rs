@@ -218,6 +218,20 @@ async fn main() -> anyhow::Result<()> {
             "/work-items/:id/test-cases",
             get(handlers::test_cases::list_work_item_test_cases),
         )
+        // test runs
+        .route(
+            "/test-cases/:id/runs",
+            get(handlers::test_runs::list_test_case_runs)
+                .post(handlers::test_runs::create_test_run),
+        )
+        .route(
+            "/projects/:id/test-runs",
+            get(handlers::test_runs::list_project_test_runs),
+        )
+        .route(
+            "/test-runs/:id",
+            patch(handlers::test_runs::update_test_run),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",
