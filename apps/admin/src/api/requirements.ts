@@ -57,7 +57,7 @@ export interface UpdateRequirementPayload {
 }
 
 export interface ListRequirementsQuery {
-  status?: RequirementStatus | string
+  status?: RequirementStatus
   q?: string
   priority?: Priority
 }
@@ -179,7 +179,7 @@ export const REQUIREMENT_STATUS_ORDER: RequirementStatus[] = [
   'archived',
 ]
 
-export const PRIORITY_META: Record<Priority, { label: string; color: string }> = {
+export const REQUIREMENT_PRIORITY_META: Record<Priority, { label: string; color: string }> = {
   p0: { label: 'P0', color: '#f56c6c' },
   p1: { label: 'P1', color: '#e6a23c' },
   p2: { label: 'P2', color: '#409eff' },
