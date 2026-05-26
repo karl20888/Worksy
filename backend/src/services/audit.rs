@@ -59,6 +59,7 @@ pub const ACTION_WORK_ITEM_DELETE: &str = "work_item.delete";
 pub const ACTION_REQUIREMENT_CREATE: &str = "requirement.create";
 pub const ACTION_REQUIREMENT_UPDATE: &str = "requirement.update";
 pub const ACTION_REQUIREMENT_DELETE: &str = "requirement.delete";
+pub const ACTION_REQUIREMENT_TRANSITION: &str = "requirement.transition";
 
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
 pub const ACTION_DOCUMENT_UPDATE: &str = "document.update";

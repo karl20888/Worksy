@@ -148,6 +148,30 @@ async fn main() -> anyhow::Result<()> {
                 .patch(handlers::requirements::update_requirement)
                 .delete(handlers::requirements::delete_requirement),
         )
+        .route(
+            "/requirements/:id/submit",
+            post(handlers::requirements::submit_requirement),
+        )
+        .route(
+            "/requirements/:id/approve",
+            post(handlers::requirements::approve_requirement),
+        )
+        .route(
+            "/requirements/:id/reject",
+            post(handlers::requirements::reject_requirement),
+        )
+        .route(
+            "/requirements/:id/archive",
+            post(handlers::requirements::archive_requirement),
+        )
+        .route(
+            "/requirements/:id/reopen",
+            post(handlers::requirements::reopen_requirement),
+        )
+        .route(
+            "/requirements/:id/reviews",
+            get(handlers::requirements::list_reviews),
+        )
         // documents
         .route(
             "/projects/:id/documents",

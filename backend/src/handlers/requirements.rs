@@ -15,12 +15,21 @@ use crate::{
         project_role::{ensure_member, ensure_role_in},
     },
     entity::{
-        project,
+        notification, project,
         project_member::{ROLE_OWNER, ROLE_PM, ROLE_PO},
-        requirement::{self, is_valid_priority, is_valid_status, STATUS_DRAFT},
+        requirement::{
+            self, can_transition, is_valid_priority, is_valid_status, STATUS_APPROVED,
+            STATUS_ARCHIVED, STATUS_DRAFT, STATUS_REJECTED, STATUS_REVIEWING,
+        },
+        requirement_review::{
+            self, ACTION_APPROVE, ACTION_ARCHIVE, ACTION_REJECT, ACTION_REOPEN, ACTION_SUBMIT,
+        },
     },
     error::{ApiError, ApiResult},
-    services::audit::{self, AuditEntry},
+    services::{
+        audit::{self, AuditEntry},
+        notify::lookup_email,
+    },
     state::AppState,
     utils::time,
 };
@@ -340,4 +349,280 @@ pub async fn delete_requirement(
     .await;
 
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ============ 状态机 + 评审时间线 ============
+
+#[derive(Debug, Deserialize, Default)]
+pub struct StatusActionPayload {
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReviewView {
+    pub id: i64,
+    pub actor_id: i64,
+    pub action: String,
+    pub reason: Option<String>,
+    pub created_at: String,
+}
+
+impl From<requirement_review::Model> for ReviewView {
+    fn from(m: requirement_review::Model) -> Self {
+        Self {
+            id: m.id,
+            actor_id: m.actor_id,
+            action: m.action,
+            reason: m.reason,
+            created_at: m.created_at.to_rfc3339(),
+        }
+    }
+}
+
+/// 通用的状态迁移工具：找 → 鉴权 → 校验 can_transition → 事务（更新需求 + 插入 review）→ audit + 通知。
+async fn transition_status(
+    state: &AppState,
+    user: &CurrentUser,
+    id: i64,
+    target_status: &str,
+    action: &str,
+    reason: Option<String>,
+    allowed_roles: &[&str],
+) -> ApiResult<RequirementView> {
+    // 1. 找需求
+    let row = requirement::Entity::find_by_id(id)
+        .filter(requirement::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("需求"))?;
+
+    // 2. 鉴权
+    ensure_role_in(&state.db, row.project_id, user, allowed_roles).await?;
+
+    // 3. 状态机合法性
+    if !can_transition(&row.status, target_status) {
+        return Err(ApiError::Conflict("invalid_transition"));
+    }
+
+    let old_status = row.status.clone();
+    let req_key = row.key.clone();
+    let req_title = row.title.clone();
+    let project_id_snap = row.project_id;
+    let req_id = row.id;
+    let org_id = row.org_id;
+    let author_id = row.author_id;
+
+    // 4. 事务：状态 + 时间线
+    let now = time::now();
+    let txn = state.db.begin().await?;
+
+    let mut am: requirement::ActiveModel = row.into();
+    am.status = Set(target_status.to_string());
+    am.updated_at = Set(now);
+    let updated = am.update(&txn).await?;
+
+    let review_am = requirement_review::ActiveModel {
+        org_id: Set(org_id),
+        requirement_id: Set(req_id),
+        actor_id: Set(user.id),
+        action: Set(action.to_string()),
+        reason: Set(reason.clone()),
+        created_at: Set(now),
+        ..Default::default()
+    };
+    review_am.insert(&txn).await?;
+
+    txn.commit().await?;
+
+    // 5. 取项目 key（用于通知 payload）
+    let proj_key = project::Entity::find_by_id(project_id_snap)
+        .one(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .map(|p| p.key)
+        .unwrap_or_default();
+
+    // 6. 通知作者（动手的不是作者本人时）
+    if author_id != user.id {
+        let email = lookup_email(&state.db, author_id).await;
+        let payload_json = serde_json::json!({
+            "project_id": project_id_snap,
+            "project_key": proj_key,
+            "requirement_id": req_id,
+            "key": req_key,
+            "actor_id": user.id,
+            "actor_name": user.username,
+            "old_status": old_status,
+            "new_status": target_status,
+            "action": action,
+            "reason": reason,
+        });
+        let title_msg = format!(
+            "{} 把需求 {} 从「{}」推到「{}」",
+            user.username, req_key, old_status, target_status
+        );
+        let _ = state
+            .notifier
+            .emit(
+                &state.db,
+                author_id,
+                notification::KIND_REQUIREMENT_TRANSITION,
+                &title_msg,
+                Some(&req_title),
+                payload_json,
+                email.as_deref(),
+            )
+            .await;
+    }
+
+    // 7. 审计
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_REQUIREMENT_TRANSITION,
+            target_type: audit::TARGET_REQUIREMENT,
+            target_id: req_id,
+            project_id: Some(project_id_snap),
+            summary: format!(
+                "把需求 {} 从「{}」推到「{}」",
+                req_key, old_status, target_status
+            ),
+            before: Some(serde_json::json!({ "status": old_status })),
+            after: Some(serde_json::json!({
+                "status": target_status,
+                "action": action,
+                "reason": reason,
+            })),
+        },
+    )
+    .await;
+
+    Ok(RequirementView::from(updated))
+}
+
+pub async fn submit_requirement(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(payload): Json<StatusActionPayload>,
+) -> ApiResult<Json<RequirementView>> {
+    let view = transition_status(
+        &state,
+        &user,
+        id,
+        STATUS_REVIEWING,
+        ACTION_SUBMIT,
+        payload.reason,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+    )
+    .await?;
+    Ok(Json(view))
+}
+
+pub async fn approve_requirement(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(payload): Json<StatusActionPayload>,
+) -> ApiResult<Json<RequirementView>> {
+    let view = transition_status(
+        &state,
+        &user,
+        id,
+        STATUS_APPROVED,
+        ACTION_APPROVE,
+        payload.reason,
+        &[ROLE_OWNER, ROLE_PM],
+    )
+    .await?;
+    Ok(Json(view))
+}
+
+pub async fn reject_requirement(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(payload): Json<StatusActionPayload>,
+) -> ApiResult<Json<RequirementView>> {
+    // reject 必须给出理由
+    let reason = payload
+        .reason
+        .as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .ok_or_else(|| ApiError::BadRequest("reason required when rejecting".into()))?;
+
+    let view = transition_status(
+        &state,
+        &user,
+        id,
+        STATUS_REJECTED,
+        ACTION_REJECT,
+        Some(reason),
+        &[ROLE_OWNER, ROLE_PM],
+    )
+    .await?;
+    Ok(Json(view))
+}
+
+pub async fn archive_requirement(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(payload): Json<StatusActionPayload>,
+) -> ApiResult<Json<RequirementView>> {
+    let view = transition_status(
+        &state,
+        &user,
+        id,
+        STATUS_ARCHIVED,
+        ACTION_ARCHIVE,
+        payload.reason,
+        &[ROLE_OWNER, ROLE_PM],
+    )
+    .await?;
+    Ok(Json(view))
+}
+
+pub async fn reopen_requirement(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(payload): Json<StatusActionPayload>,
+) -> ApiResult<Json<RequirementView>> {
+    let view = transition_status(
+        &state,
+        &user,
+        id,
+        STATUS_DRAFT,
+        ACTION_REOPEN,
+        payload.reason,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+    )
+    .await?;
+    Ok(Json(view))
+}
+
+pub async fn list_reviews(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<ReviewView>>> {
+    let row = requirement::Entity::find_by_id(id)
+        .filter(requirement::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("需求"))?;
+    ensure_member(&state.db, row.project_id, &user).await?;
+
+    let rows = requirement_review::Entity::find()
+        .filter(requirement_review::Column::RequirementId.eq(id))
+        .order_by_asc(requirement_review::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(ReviewView::from).collect()))
 }
