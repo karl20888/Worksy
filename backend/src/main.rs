@@ -390,6 +390,13 @@ async fn main() -> anyhow::Result<()> {
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http());
 
+    // iter/3：若设置了 EXCALIDRAW_STATIC_DIR，把 Excalidraw 子项目 dist 挂到 /excalidraw 子路径
+    // 必须放在主 admin fallback 之前，否则被通配 fallback 抢走
+    if let Ok(exc_dir) = std::env::var("EXCALIDRAW_STATIC_DIR") {
+        app = app.nest_service("/excalidraw", ServeDir::new(&exc_dir));
+        tracing::info!("serving excalidraw from {}", exc_dir);
+    }
+
     // 生产单端口部署：若设置了 STATIC_DIR，把前端 dist 挂到 /，SPA 路由 fallback 到 index.html
     if let Some(static_dir) = config.static_dir.as_deref() {
         let index_path = std::path::PathBuf::from(static_dir).join("index.html");
