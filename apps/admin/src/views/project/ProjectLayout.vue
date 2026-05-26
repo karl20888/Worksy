@@ -26,6 +26,7 @@ const TAB_ALIAS: Record<string, string> = {
   'project-requirement-detail': 'project-requirements',
   'project-wiki-page': 'project-wiki',
   'project-test-case-detail': 'project-test-cases',
+  'project-drawing-detail': 'project-drawings',
 }
 
 const activeTab = computed(() => {
@@ -44,6 +45,7 @@ const TAB_ITEMS = computed(() => {
     { value: 'project-gantt',        label: '甘特' },
     { value: 'project-docs',         label: '文档' },
     { value: 'project-wiki',         label: '产品 Wiki' },
+    { value: 'project-drawings',     label: '画板' },
     { value: 'project-members',      label: '成员' },
     { value: 'project-activity',     label: '动态' },
   ]

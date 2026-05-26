@@ -145,6 +145,17 @@ const routes: RouteRecordRaw[] = [
             props: true,
           },
           {
+            path: 'drawings',
+            name: 'project-drawings',
+            component: () => import('@/views/project/ProjectDrawings.vue'),
+          },
+          {
+            path: 'drawings/:drwId',
+            name: 'project-drawing-detail',
+            component: () => import('@/views/project/DrawingDetail.vue'),
+            props: true,
+          },
+          {
             path: 'gantt',
             name: 'project-gantt',
             component: () => import('@/views/project/ProjectGantt.vue'),
