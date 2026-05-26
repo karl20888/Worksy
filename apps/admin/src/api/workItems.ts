@@ -36,6 +36,7 @@ export interface WorkItem {
   start_date: string | null
   due_date: string | null
   extras: Record<string, unknown>
+  bug_status: BugStatus | null
   created_at: string
   updated_at: string
 }
@@ -142,3 +143,38 @@ export const PRIORITY_META: Record<WorkItemPriority, { label: string; color: str
 }
 
 export const STATUS_ORDER: WorkItemStatus[] = ['backlog', 'doing', 'reviewing', 'done']
+
+// ============ Bug 专属状态机（iter/2） ============
+
+export type BugStatus = 'open' | 'in_progress' | 'fixed' | 'verified' | 'closed'
+export type BugAction = 'assign' | 'fix' | 'verify' | 'close' | 'reopen'
+
+export const BUG_STATUS_META: Record<BugStatus, { label: string; color: string }> = {
+  open: { label: '待处理', color: 'bg-rose-200 text-rose-800' },
+  in_progress: { label: '处理中', color: 'bg-amber-200 text-amber-800' },
+  fixed: { label: '已修复', color: 'bg-sky-200 text-sky-800' },
+  verified: { label: '已验证', color: 'bg-emerald-200 text-emerald-800' },
+  closed: { label: '已关闭', color: 'bg-zinc-300 text-zinc-700' },
+}
+
+export interface BugExtras {
+  id: number
+  key: string
+  title: string
+  bug_status: BugStatus | null
+  extras: Record<string, unknown>
+  related_runs: Array<{ run_id: number; test_case_id: number; result: string; executed_at: string }>
+}
+
+export async function bugTransition(
+  wiId: number,
+  payload: { action: BugAction; reason?: string; test_run_id?: number },
+): Promise<{ bug_status: BugStatus; key: string }> {
+  const { data } = await client.post(`/work-items/${wiId}/bug/transition`, payload)
+  return data
+}
+
+export async function getBugExtras(wiId: number): Promise<BugExtras> {
+  const { data } = await client.get<BugExtras>(`/work-items/${wiId}/bug-extras`)
+  return data
+}
