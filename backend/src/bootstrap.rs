@@ -81,6 +81,74 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "UPDATE work_items SET parent_id = NULL WHERE type = 'story' AND parent_id IS NOT NULL",
         // 4) 老 epic 工作项软删（数据保留可追溯，但不再出现在业务查询中）
         "UPDATE work_items SET deleted_at = NOW(), updated_at = NOW() WHERE type='epic' AND deleted_at IS NULL",
+        // ============ iter/1 产品文档 ============
+        // projects 增加 next_requirement_seq（对齐 next_work_item_seq 模式）
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_requirement_seq BIGINT NOT NULL DEFAULT 1",
+
+        // requirements 主表
+        r#"CREATE TABLE IF NOT EXISTS requirements (
+            id           BIGSERIAL PRIMARY KEY,
+            org_id       BIGINT      NOT NULL DEFAULT 1,
+            project_id   BIGINT      NOT NULL REFERENCES projects(id),
+            key          VARCHAR(64) NOT NULL UNIQUE,
+            title        VARCHAR(255) NOT NULL,
+            content      TEXT,
+            status       VARCHAR(32) NOT NULL DEFAULT 'draft',
+            priority     VARCHAR(8)  NOT NULL DEFAULT 'p2',
+            author_id    BIGINT      NOT NULL REFERENCES users(id),
+            extras       JSONB       NOT NULL DEFAULT '{}'::jsonb,
+            created_at   TIMESTAMPTZ NOT NULL,
+            updated_at   TIMESTAMPTZ NOT NULL,
+            deleted_at   TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS requirements_project_status_idx ON requirements(project_id, status) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS requirements_author_idx ON requirements(author_id)",
+
+        // requirement_reviews 评审动作时间线
+        r#"CREATE TABLE IF NOT EXISTS requirement_reviews (
+            id              BIGSERIAL PRIMARY KEY,
+            requirement_id  BIGINT      NOT NULL REFERENCES requirements(id),
+            actor_id        BIGINT      NOT NULL REFERENCES users(id),
+            action          VARCHAR(32) NOT NULL,
+            reason          TEXT,
+            created_at      TIMESTAMPTZ NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS req_reviews_req_time_idx ON requirement_reviews(requirement_id, created_at DESC)",
+
+        // requirement_revisions 版本快照（本期建表占位，不强用）
+        r#"CREATE TABLE IF NOT EXISTS requirement_revisions (
+            id              BIGSERIAL PRIMARY KEY,
+            requirement_id  BIGINT      NOT NULL REFERENCES requirements(id),
+            title           VARCHAR(255) NOT NULL,
+            content         TEXT,
+            snapshotted_by  BIGINT      NOT NULL REFERENCES users(id),
+            note            TEXT,
+            created_at      TIMESTAMPTZ NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS req_revisions_req_time_idx ON requirement_revisions(requirement_id, created_at DESC)",
+
+        // requirement_story_links 多对多 ↔ Story
+        r#"CREATE TABLE IF NOT EXISTS requirement_story_links (
+            requirement_id  BIGINT      NOT NULL REFERENCES requirements(id),
+            work_item_id    BIGINT      NOT NULL REFERENCES work_items(id),
+            linked_by       BIGINT      NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (requirement_id, work_item_id)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS req_story_links_wi_idx ON requirement_story_links(work_item_id)",
+
+        // wiki_pages 项目级 Wiki 固定 5 页
+        r#"CREATE TABLE IF NOT EXISTS wiki_pages (
+            id           BIGSERIAL PRIMARY KEY,
+            project_id   BIGINT       NOT NULL REFERENCES projects(id),
+            slug         VARCHAR(64)  NOT NULL,
+            title        VARCHAR(255) NOT NULL,
+            content      TEXT,
+            updated_by   BIGINT       REFERENCES users(id),
+            created_at   TIMESTAMPTZ  NOT NULL,
+            updated_at   TIMESTAMPTZ  NOT NULL
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS wiki_pages_project_slug_uq ON wiki_pages(project_id, slug)",
     ];
 
     for sql in migrations {
