@@ -183,6 +183,44 @@ DEMO_WIKI_VISION: dict[str, str] = {
     "OPS":  "## 产品定位\nWorksy 平台运营，负责上线、监控与告警",
 }
 
+# 每个项目的 demo 测试用例：(title, priority, module, preconditions, [(action, expected), ...], postconditions)
+DEMO_TEST_CASES: dict[str, list[tuple[str, str, str, str, list[tuple[str, str]], str]]] = {
+    "FE": [
+        ("用户中心改版-登录入口", "p1", "auth",
+         "已注册账号 testuser",
+         [
+             ("访问 /login", "看到 Worksy logo + 登录表单"),
+             ("输入正确账号密码", "进入工作台首页"),
+         ],
+         "退出登录"),
+        ("暗色主题切换", "p2", "theme",
+         "已登录",
+         [
+             ("点击右上角主题切换", "界面切换到暗色"),
+             ("刷新页面", "主题持久化保持暗色"),
+         ],
+         "切回浅色主题"),
+    ],
+    "BE": [
+        ("审计日志接口", "p1", "audit",
+         "用户已登录,服务正常运行",
+         [
+             ("调用 GET /audit-logs?actor=1", "返回 actor=1 的所有审计记录"),
+             ("传入分页参数", "返回分页数据"),
+         ],
+         "无"),
+    ],
+    "MOB": [
+        ("扫码登录", "p1", "auth",
+         "Web 端展示二维码,移动端已登录",
+         [
+             ("移动端扫描二维码", "看到确认对话框"),
+             ("点击确认", "Web 端进入登录态"),
+         ],
+         "无"),
+    ],
+}
+
 
 # ---------- HTTP / DB helpers ----------
 
@@ -501,6 +539,77 @@ def ensure_wiki_vision(token: str, project_id: int, content: str) -> None:
         print(f"  ⚠ wiki vision 写入失败: {code} {body}")
 
 
+def ensure_test_case(token: str, project_id: int, project_key: str,
+                     title: str, priority: str, module: str,
+                     preconditions: str, steps: list[tuple[str, str]],
+                     postconditions: str) -> dict | None:
+    """创建一条测试用例；同名已存在则跳过并返回 None。"""
+    code, existing = http("GET", f"/projects/{project_id}/test-cases", token=token)
+    if code == 200 and isinstance(existing, list):
+        if any(tc.get("title") == title for tc in existing):
+            print(f"  ⏩ test_case '{title}' 已存在,跳过")
+            return None
+
+    steps_payload = [{"action": a, "expected": e} for (a, e) in steps]
+    code, resp = http("POST", f"/projects/{project_id}/test-cases", token=token, body={
+        "title": title,
+        "priority": priority,
+        "module": module,
+        "preconditions": preconditions,
+        "steps": steps_payload,
+        "postconditions": postconditions if postconditions != "无" else None,
+    })
+    if code != 200:
+        print(f"  ⚠ test_case '{title}' 创建失败: {code} {resp}")
+        return None
+    print(f"  ✓ test_case {resp['key']} 已创建")
+    return resp
+
+
+def ensure_test_runs_and_bug(token: str, project_id: int, project_key: str,
+                             tc: dict | None) -> None:
+    """对一条用例：跑 1 次 pass + 1 次 fail，从 fail 创建 Bug，并把 Bug 推到 fixed。"""
+    if tc is None:
+        return
+
+    # 1) pass run
+    code, _ = http("POST", f"/test-cases/{tc['id']}/runs", token=token, body={
+        "result": "pass", "note": "首次冒烟通过", "duration_ms": 1200,
+    })
+    if code != 200:
+        print(f"  ⚠ pass run for {tc['key']} 失败: {code}")
+        return
+
+    # 2) fail run
+    code, fail_run = http("POST", f"/test-cases/{tc['id']}/runs", token=token, body={
+        "result": "fail", "note": "step 2 未通过", "duration_ms": 2400,
+    })
+    if code != 200:
+        print(f"  ⚠ fail run for {tc['key']} 失败: {code} {fail_run}")
+        return
+    print(f"  ✓ run pass + fail 已建 (case {tc['key']})")
+
+    # 3) Bug from fail run
+    code, bug = http("POST", f"/test-runs/{fail_run['id']}/create-bug", token=token, body={
+        "severity": "major", "environment": "staging",
+    })
+    if code != 200:
+        print(f"  ⚠ Bug from run {fail_run['id']} 失败: {code} {bug}")
+        return
+    bug_id = bug["bug_id"]
+    bug_key = bug["bug_key"]
+    print(f"  ✓ Bug {bug_key} (id={bug_id}) 已从 run #{fail_run['id']} 创建,bug_status=open")
+
+    # 4) walk: assign → fix
+    for action in ("assign", "fix"):
+        code, resp = http("POST", f"/work-items/{bug_id}/bug/transition",
+                          token=token, body={"action": action})
+        if code != 200:
+            print(f"  ⚠ Bug {bug_key} {action} 失败: {code} {resp}")
+            return
+    print(f"  ✓ Bug {bug_key} 状态机已推到 fixed (assign → fix)")
+
+
 def seed_documents(token: str, project_id: int, project_key: str):
     code, existing = http("GET", f"/projects/{project_id}/documents", token=token)
     if existing and len(existing) >= 2:
@@ -568,6 +677,11 @@ def main():
         # iter/1 demo: Wiki vision
         if key in DEMO_WIKI_VISION:
             ensure_wiki_vision(admin_token, pid, DEMO_WIKI_VISION[key])
+
+        # iter/2 demo: 测试用例 + run + Bug 状态机演示
+        for tc_tuple in DEMO_TEST_CASES.get(key, []):
+            tc = ensure_test_case(admin_token, pid, key, *tc_tuple)
+            ensure_test_runs_and_bug(admin_token, pid, key, tc)
         # P3 概念归并后：epic 已不再使用，story 直接归属 iteration（iteration_id）。
         # seed 工作项时若指定 iteration_id 会自动落到对应迭代；这里不再 attach_hierarchy。
         # ensure_epic / attach_hierarchy 函数保留供历史参考，但不再调用。

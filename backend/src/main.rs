@@ -126,6 +126,15 @@ async fn main() -> anyhow::Result<()> {
                 .patch(handlers::work_items::update_work_item)
                 .delete(handlers::work_items::delete_work_item),
         )
+        // bug state machine
+        .route(
+            "/work-items/:id/bug/transition",
+            post(handlers::bugs::bug_transition),
+        )
+        .route(
+            "/work-items/:id/bug-extras",
+            get(handlers::bugs::get_bug_extras),
+        )
         // work item links
         .route(
             "/work-items/:id/links",
@@ -184,6 +193,57 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/work-items/:id/requirements",
             get(handlers::requirements::list_work_item_requirements),
+        )
+        // test cases
+        .route(
+            "/projects/:id/test-cases",
+            get(handlers::test_cases::list_test_cases)
+                .post(handlers::test_cases::create_test_case),
+        )
+        .route(
+            "/test-cases/:id",
+            get(handlers::test_cases::get_test_case)
+                .patch(handlers::test_cases::update_test_case)
+                .delete(handlers::test_cases::delete_test_case),
+        )
+        .route(
+            "/test-cases/:id/archive",
+            post(handlers::test_cases::archive_test_case),
+        )
+        .route(
+            "/test-cases/:id/reactivate",
+            post(handlers::test_cases::reactivate_test_case),
+        )
+        .route(
+            "/test-cases/:id/links",
+            get(handlers::test_cases::list_test_case_links)
+                .post(handlers::test_cases::add_test_case_link),
+        )
+        .route(
+            "/test-cases/:tc_id/links/:wi_id",
+            axum::routing::delete(handlers::test_cases::remove_test_case_link),
+        )
+        .route(
+            "/work-items/:id/test-cases",
+            get(handlers::test_cases::list_work_item_test_cases),
+        )
+        // test runs
+        .route(
+            "/test-cases/:id/runs",
+            get(handlers::test_runs::list_test_case_runs)
+                .post(handlers::test_runs::create_test_run),
+        )
+        .route(
+            "/projects/:id/test-runs",
+            get(handlers::test_runs::list_project_test_runs),
+        )
+        .route(
+            "/test-runs/:id",
+            patch(handlers::test_runs::update_test_run),
+        )
+        .route(
+            "/test-runs/:id/create-bug",
+            post(handlers::test_runs::create_bug_from_run),
         )
         // project wiki
         .route(
