@@ -21,12 +21,12 @@ use crate::{
     },
     entity::{
         attachment::{
-            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_REQUIREMENT, TARGET_WIKI_PAGE,
-            TARGET_WORK_ITEM,
+            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_REQUIREMENT, TARGET_TEST_CASE,
+            TARGET_TEST_RUN, TARGET_WIKI_PAGE, TARGET_WORK_ITEM,
         },
         document,
-        project_member::{ROLE_OWNER, ROLE_PM, ROLE_PO},
-        requirement, wiki_page, work_item,
+        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
+        requirement, test_case, test_run, wiki_page, work_item,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -130,6 +130,21 @@ async fn resolve_project_id(
                 .ok_or(ApiError::NotFound("Wiki 页面"))?;
             Ok(wp.project_id)
         }
+        TARGET_TEST_CASE => {
+            let tc = test_case::Entity::find_by_id(target_id)
+                .filter(test_case::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("测试用例"))?;
+            Ok(tc.project_id)
+        }
+        TARGET_TEST_RUN => {
+            let run = test_run::Entity::find_by_id(target_id)
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("测试执行记录"))?;
+            Ok(run.project_id)
+        }
         _ => Err(ApiError::BadRequest("非法的 target_type".into())),
     }
 }
@@ -188,6 +203,15 @@ pub async fn upload_attachment(
                 project_id,
                 &user,
                 &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+            )
+            .await?;
+        }
+        TARGET_TEST_CASE | TARGET_TEST_RUN => {
+            ensure_role_in(
+                &state.db,
+                project_id,
+                &user,
+                &[ROLE_OWNER, ROLE_PM, ROLE_QA, ROLE_DEV],
             )
             .await?;
         }
