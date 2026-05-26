@@ -232,6 +232,10 @@ async fn main() -> anyhow::Result<()> {
             "/test-runs/:id",
             patch(handlers::test_runs::update_test_run),
         )
+        .route(
+            "/test-runs/:id/create-bug",
+            post(handlers::test_runs::create_bug_from_run),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",
