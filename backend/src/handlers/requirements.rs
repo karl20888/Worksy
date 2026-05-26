@@ -20,6 +20,7 @@ use crate::{
         requirement::{self, is_valid_priority, is_valid_status, STATUS_DRAFT},
     },
     error::{ApiError, ApiResult},
+    services::audit::{self, AuditEntry},
     state::AppState,
     utils::time,
 };
@@ -37,7 +38,7 @@ pub struct CreateRequirementPayload {
 #[derive(Debug, Deserialize)]
 pub struct UpdateRequirementPayload {
     pub title: Option<String>,
-    pub content: Option<String>,
+    pub content: Option<Option<String>>,
     pub priority: Option<String>,
     pub extras: Option<JsonValue>,
 }
@@ -187,6 +188,26 @@ pub async fn create_requirement(
     let inserted = am.insert(&txn).await?;
     txn.commit().await?;
 
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_REQUIREMENT_CREATE,
+            target_type: audit::TARGET_REQUIREMENT,
+            target_id: inserted.id,
+            project_id: Some(inserted.project_id),
+            summary: format!("创建了 {}：{}", inserted.key, inserted.title),
+            before: None,
+            after: Some(serde_json::json!({
+                "title": inserted.title,
+                "priority": inserted.priority,
+                "status": inserted.status,
+            })),
+        },
+    )
+    .await;
+
     Ok(Json(RequirementView::from(inserted)))
 }
 
@@ -218,10 +239,10 @@ pub async fn update_requirement(
 
     // 根据当前状态决定允许的角色
     let allowed_roles: &[&str] = match row.status.as_str() {
-        // draft: PO 可继续打磨
-        requirement::STATUS_DRAFT => &[ROLE_OWNER, ROLE_PM, ROLE_PO],
-        // rejected: PO 可修改后再提交
-        requirement::STATUS_REJECTED => &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+        // draft / rejected: PO 可继续打磨或修改后再提交
+        requirement::STATUS_DRAFT | requirement::STATUS_REJECTED => {
+            &[ROLE_OWNER, ROLE_PM, ROLE_PO]
+        }
         // reviewing / approved / archived: PO 不再可改，仅 owner/pm
         _ => &[ROLE_OWNER, ROLE_PM],
     };
@@ -238,12 +259,15 @@ pub async fn update_requirement(
         }
     }
 
+    let req_key = row.key.clone();
+    let project_id_snap = row.project_id;
+
     let mut am: requirement::ActiveModel = row.into();
     if let Some(title) = payload.title {
         am.title = Set(title);
     }
     if let Some(content) = payload.content {
-        am.content = Set(Some(content));
+        am.content = Set(content);
     }
     if let Some(priority) = payload.priority {
         am.priority = Set(priority);
@@ -253,6 +277,26 @@ pub async fn update_requirement(
     }
     am.updated_at = Set(time::now());
     let updated = am.update(&state.db).await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_REQUIREMENT_UPDATE,
+            target_type: audit::TARGET_REQUIREMENT,
+            target_id: updated.id,
+            project_id: Some(project_id_snap),
+            summary: format!("更新了 {}：{}", req_key, updated.title),
+            before: None,
+            after: Some(serde_json::json!({
+                "title": updated.title,
+                "priority": updated.priority,
+                "status": updated.status,
+            })),
+        },
+    )
+    .await;
 
     Ok(Json(RequirementView::from(updated)))
 }
@@ -269,11 +313,31 @@ pub async fn delete_requirement(
         .ok_or(ApiError::NotFound("需求"))?;
     ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
 
+    let req_key = row.key.clone();
+    let req_title = row.title.clone();
+    let req_project_id = row.project_id;
+
     let mut am: requirement::ActiveModel = row.into();
     let now = time::now();
     am.deleted_at = Set(Some(now));
     am.updated_at = Set(now);
     am.update(&state.db).await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_REQUIREMENT_DELETE,
+            target_type: audit::TARGET_REQUIREMENT,
+            target_id: id,
+            project_id: Some(req_project_id),
+            summary: format!("删除了 {}：{}", req_key, req_title),
+            before: Some(serde_json::json!({ "key": req_key, "title": req_title })),
+            after: None,
+        },
+    )
+    .await;
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }
