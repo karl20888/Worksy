@@ -25,7 +25,7 @@ const open = computed({
 type PreviewKind = 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'unsupported'
 
 const kind = computed<PreviewKind>(() => {
-  const m = (props.mime || '').toLowerCase()
+  const m = (props.mime || '').toLowerCase().split(';')[0].trim()
   if (m.startsWith('image/')) return 'image'
   if (m === 'application/pdf') return 'pdf'
   if (m.startsWith('video/')) return 'video'
@@ -45,6 +45,8 @@ const textBody = ref<string>('')
 const loading = ref(false)
 const errorMessage = ref<string | null>(null)
 
+let requestSeq = 0
+
 function revokeIfAny() {
   if (blobUrl.value) {
     URL.revokeObjectURL(blobUrl.value)
@@ -60,23 +62,38 @@ async function loadPreview() {
   if (props.attachmentId == null || !props.modelValue) return
   if (kind.value === 'unsupported') return
 
+  const myId = ++requestSeq
   loading.value = true
   try {
     if (kind.value === 'text') {
       const resp = await client.get(`/uploads/preview/${props.attachmentId}`, {
         responseType: 'text',
       })
+      if (myId !== requestSeq) return
       textBody.value = typeof resp.data === 'string' ? resp.data : String(resp.data)
     } else {
       const resp = await client.get(`/uploads/preview/${props.attachmentId}`, {
         responseType: 'blob',
       })
+      if (myId !== requestSeq) return
       blobUrl.value = URL.createObjectURL(resp.data)
     }
-  } catch {
-    errorMessage.value = '预览加载失败'
+  } catch (err: unknown) {
+    if (myId !== requestSeq) return
+    const status =
+      typeof err === 'object' && err !== null && 'response' in err
+        ? (err as { response?: { status?: number } }).response?.status
+        : undefined
+    errorMessage.value =
+      status === 404
+        ? '附件不存在或已删除'
+        : status === 403
+          ? '没有预览此附件的权限'
+          : '预览加载失败,请下载查看'
   } finally {
-    loading.value = false
+    if (myId === requestSeq) {
+      loading.value = false
+    }
   }
 }
 
