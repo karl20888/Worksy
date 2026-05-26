@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import { toast, confirmDialog } from '@/ui'
 import {
   Download,
@@ -42,6 +43,11 @@ import {
 } from '@/api/attachments'
 import CommentSection from '@/components/CommentSection.vue'
 import WorkItemLinksSection from '@/components/WorkItemLinksSection.vue'
+import {
+  listWorkItemRequirements,
+  REQUIREMENT_STATUS_META,
+  type LinkedRequirement,
+} from '@/api/requirements'
 import { UiButton, UiDateRange, UiDrawer, UiInput, UiSelect, UiTextarea, type SelectOption } from '@/ui'
 
 const props = defineProps<{
@@ -65,6 +71,7 @@ const emit = defineEmits<{
 
 const store = useProjectStore()
 const auth = useAuthStore()
+const route = useRoute()
 const loading = ref(false)
 const submitting = ref(false)
 const isEdit = computed(() => props.editingId != null)
@@ -72,6 +79,8 @@ const isEdit = computed(() => props.editingId != null)
 const attachments = ref<Attachment[]>([])
 const attachmentsLoading = ref(false)
 const uploading = ref(false)
+
+const linkedRequirements = ref<LinkedRequirement[]>([])
 
 const form = reactive({
   type: 'task' as WorkItemType,
@@ -91,6 +100,18 @@ const form = reactive({
   severity: '' as string,
   reproduce_steps: '' as string,
 })
+
+async function loadLinkedRequirements() {
+  if (props.editingId && form.type === 'story') {
+    try {
+      linkedRequirements.value = await listWorkItemRequirements(props.editingId)
+    } catch {
+      linkedRequirements.value = []
+    }
+  } else {
+    linkedRequirements.value = []
+  }
+}
 
 /** 当前选中父项的快照（仅展示用，新建时根据 props.parentId 读取） */
 const parentSnapshot = ref<WorkItem | null>(null)
@@ -129,6 +150,7 @@ async function reset() {
   form.severity = ''
   form.reproduce_steps = ''
   attachments.value = []
+  linkedRequirements.value = []
   parentSnapshot.value = null
 
   // 根据父类型推断默认创建类型：story → task；否则跟随 defaultType / 'task'
@@ -203,6 +225,7 @@ async function loadEdit(id: number) {
   if (loadedWi && loadedWi.type === 'story') {
     await loadStoryChildren(loadedWi.id, loadedWi.project_id)
   }
+  await loadLinkedRequirements()
 }
 
 /** 拉某 Story 的直接子 task / bug */
@@ -898,6 +921,39 @@ const openProxy = computed({
             </div>
           </template>
         </form>
+
+        <section
+          v-if="isEdit && form.type === 'story' && linkedRequirements.length > 0"
+          class="border-t border-[var(--color-border)] pt-4 mt-5"
+        >
+          <h4 class="text-sm text-[var(--color-text-muted)] mb-2">
+            被这些需求关联 ({{ linkedRequirements.length }}):
+          </h4>
+          <ul class="space-y-1 list-none p-0 m-0">
+            <li
+              v-for="r in linkedRequirements"
+              :key="r.requirement_id"
+              class="flex items-center gap-2 text-sm"
+            >
+              <span class="font-mono text-xs text-[var(--color-text-muted)]">{{ r.key }}</span>
+              <RouterLink
+                :to="{
+                  name: 'project-requirement-detail',
+                  params: { id: String(route.params.id), reqId: r.requirement_id },
+                }"
+                class="text-[var(--color-primary)] hover:underline flex-1"
+              >
+                {{ r.title }}
+              </RouterLink>
+              <span
+                class="px-2 py-0.5 rounded text-xs"
+                :class="REQUIREMENT_STATUS_META[r.status].color"
+              >
+                {{ REQUIREMENT_STATUS_META[r.status].label }}
+              </span>
+            </li>
+          </ul>
+        </section>
 
         <WorkItemLinksSection v-if="isEdit && editingId" :work-item-id="editingId" class="mt-5" />
         <CommentSection v-if="isEdit && editingId" target-type="work_item" :target-id="editingId" class="mt-5" />
