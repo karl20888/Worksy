@@ -63,6 +63,8 @@ pub const ACTION_REQUIREMENT_TRANSITION: &str = "requirement.transition";
 pub const ACTION_REQUIREMENT_LINK: &str = "requirement.link";
 pub const ACTION_REQUIREMENT_UNLINK: &str = "requirement.unlink";
 
+pub const ACTION_WIKI_UPDATE: &str = "wiki.update";
+
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
 pub const ACTION_DOCUMENT_UPDATE: &str = "document.update";
 pub const ACTION_DOCUMENT_DELETE: &str = "document.delete";
@@ -82,3 +84,4 @@ pub const TARGET_REQUIREMENT: &str = "requirement";
 pub const TARGET_DOCUMENT: &str = "document";
 pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
+pub const TARGET_WIKI_PAGE: &str = "wiki_page";

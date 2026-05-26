@@ -13,5 +13,6 @@ pub mod projects;
 pub mod requirements;
 pub mod search;
 pub mod uploads;
+pub mod wiki;
 pub mod work_item_links;
 pub mod work_items;

@@ -185,6 +185,15 @@ async fn main() -> anyhow::Result<()> {
             "/work-items/:id/requirements",
             get(handlers::requirements::list_work_item_requirements),
         )
+        // project wiki
+        .route(
+            "/projects/:id/wiki/pages",
+            get(handlers::wiki::list_wiki_pages),
+        )
+        .route(
+            "/projects/:id/wiki/pages/:slug",
+            patch(handlers::wiki::update_wiki_page),
+        )
         // documents
         .route(
             "/projects/:id/documents",
