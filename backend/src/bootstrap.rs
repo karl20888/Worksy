@@ -155,6 +155,78 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "ALTER TABLE requirement_reviews ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
         "ALTER TABLE requirement_revisions ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
         "ALTER TABLE requirement_story_links ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+
+        // ============ iter/2 测试端 ============
+        // projects 加 next_test_case_seq
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_test_case_seq BIGINT NOT NULL DEFAULT 1",
+
+        // work_items 加 bug_status（Bug 专属 5 态；nullable，仅 type='bug' 使用）
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS bug_status VARCHAR(32)",
+        "CREATE INDEX IF NOT EXISTS work_items_bug_status_idx ON work_items(bug_status) WHERE bug_status IS NOT NULL",
+
+        // test_cases 主表
+        r#"CREATE TABLE IF NOT EXISTS test_cases (
+            id              BIGSERIAL PRIMARY KEY,
+            org_id          BIGINT       NOT NULL DEFAULT 1,
+            project_id      BIGINT       NOT NULL REFERENCES projects(id),
+            key             VARCHAR(64)  NOT NULL UNIQUE,
+            title           VARCHAR(255) NOT NULL,
+            priority        VARCHAR(8)   NOT NULL DEFAULT 'p2',
+            module          VARCHAR(64),
+            preconditions   TEXT,
+            steps           JSONB        NOT NULL DEFAULT '[]'::jsonb,
+            postconditions  TEXT,
+            status          VARCHAR(16)  NOT NULL DEFAULT 'active',
+            author_id       BIGINT       NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ  NOT NULL,
+            updated_at      TIMESTAMPTZ  NOT NULL,
+            deleted_at      TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS test_cases_project_status_idx ON test_cases(project_id, status) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS test_cases_project_module_idx ON test_cases(project_id, module)",
+
+        // test_case_story_links 多对多
+        r#"CREATE TABLE IF NOT EXISTS test_case_story_links (
+            test_case_id BIGINT      NOT NULL REFERENCES test_cases(id),
+            work_item_id BIGINT      NOT NULL REFERENCES work_items(id),
+            org_id       BIGINT      NOT NULL DEFAULT 1,
+            linked_by    BIGINT      NOT NULL REFERENCES users(id),
+            created_at   TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (test_case_id, work_item_id)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS tc_story_links_wi_idx ON test_case_story_links(work_item_id)",
+
+        // test_runs 执行记录
+        r#"CREATE TABLE IF NOT EXISTS test_runs (
+            id            BIGSERIAL PRIMARY KEY,
+            org_id        BIGINT      NOT NULL DEFAULT 1,
+            project_id    BIGINT      NOT NULL REFERENCES projects(id),
+            test_case_id  BIGINT      NOT NULL REFERENCES test_cases(id),
+            iteration_id  BIGINT      REFERENCES iterations(id),
+            result        VARCHAR(16) NOT NULL,
+            runner_id     BIGINT      NOT NULL REFERENCES users(id),
+            executed_at   TIMESTAMPTZ NOT NULL,
+            duration_ms   INTEGER,
+            note          TEXT,
+            bug_id        BIGINT      REFERENCES work_items(id),
+            created_at    TIMESTAMPTZ NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS test_runs_case_time_idx ON test_runs(test_case_id, executed_at DESC)",
+        "CREATE INDEX IF NOT EXISTS test_runs_iteration_idx ON test_runs(iteration_id) WHERE iteration_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS test_runs_project_result_idx ON test_runs(project_id, result)",
+        "CREATE INDEX IF NOT EXISTS test_runs_runner_idx ON test_runs(runner_id)",
+        "CREATE INDEX IF NOT EXISTS test_runs_bug_idx ON test_runs(bug_id) WHERE bug_id IS NOT NULL",
+
+        // P6 兜底：把老 type='bug' 工作项的 status 映射到 bug_status
+        r#"UPDATE work_items SET bug_status =
+              CASE status
+                WHEN 'backlog'   THEN 'open'
+                WHEN 'doing'     THEN 'in_progress'
+                WHEN 'reviewing' THEN 'fixed'
+                WHEN 'done'      THEN 'closed'
+                ELSE 'open'
+              END
+           WHERE type = 'bug' AND bug_status IS NULL"#,
     ];
 
     for sql in migrations {
