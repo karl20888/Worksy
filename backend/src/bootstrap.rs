@@ -176,7 +176,7 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
             preconditions   TEXT,
             steps           JSONB        NOT NULL DEFAULT '[]'::jsonb,
             postconditions  TEXT,
-            status          VARCHAR(16)  NOT NULL DEFAULT 'active',
+            status          VARCHAR(32)  NOT NULL DEFAULT 'active',
             author_id       BIGINT       NOT NULL REFERENCES users(id),
             created_at      TIMESTAMPTZ  NOT NULL,
             updated_at      TIMESTAMPTZ  NOT NULL,
@@ -203,7 +203,7 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
             project_id    BIGINT      NOT NULL REFERENCES projects(id),
             test_case_id  BIGINT      NOT NULL REFERENCES test_cases(id),
             iteration_id  BIGINT      REFERENCES iterations(id),
-            result        VARCHAR(16) NOT NULL,
+            result        VARCHAR(32) NOT NULL,
             runner_id     BIGINT      NOT NULL REFERENCES users(id),
             executed_at   TIMESTAMPTZ NOT NULL,
             duration_ms   INTEGER,
@@ -216,6 +216,10 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "CREATE INDEX IF NOT EXISTS test_runs_project_result_idx ON test_runs(project_id, result)",
         "CREATE INDEX IF NOT EXISTS test_runs_runner_idx ON test_runs(runner_id)",
         "CREATE INDEX IF NOT EXISTS test_runs_bug_idx ON test_runs(bug_id) WHERE bug_id IS NOT NULL",
+
+        // 收紧/统一 VARCHAR 宽度(对齐其它表 status 列)
+        "ALTER TABLE test_cases ALTER COLUMN status TYPE VARCHAR(32)",
+        "ALTER TABLE test_runs ALTER COLUMN result TYPE VARCHAR(32)",
 
         // P6 兜底：把老 type='bug' 工作项的 status 映射到 bug_status
         r#"UPDATE work_items SET bug_status =
