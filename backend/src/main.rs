@@ -172,6 +172,19 @@ async fn main() -> anyhow::Result<()> {
             "/requirements/:id/reviews",
             get(handlers::requirements::list_reviews),
         )
+        .route(
+            "/requirements/:id/links",
+            get(handlers::requirements::list_requirement_links)
+                .post(handlers::requirements::add_requirement_link),
+        )
+        .route(
+            "/requirements/:req_id/links/:wi_id",
+            axum::routing::delete(handlers::requirements::remove_requirement_link),
+        )
+        .route(
+            "/work-items/:id/requirements",
+            get(handlers::requirements::list_work_item_requirements),
+        )
         // documents
         .route(
             "/projects/:id/documents",

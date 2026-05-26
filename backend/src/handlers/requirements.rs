@@ -24,6 +24,7 @@ use crate::{
         requirement_review::{
             self, ACTION_APPROVE, ACTION_ARCHIVE, ACTION_REJECT, ACTION_REOPEN, ACTION_SUBMIT,
         },
+        requirement_story_link, work_item,
     },
     error::{ApiError, ApiResult},
     services::{
@@ -625,4 +626,231 @@ pub async fn list_reviews(
         .all(&state.db)
         .await?;
     Ok(Json(rows.into_iter().map(ReviewView::from).collect()))
+}
+
+// ============ requirements ↔ Story 多对多关联 ============
+
+#[derive(Debug, Deserialize)]
+pub struct AddLinkPayload {
+    pub work_item_id: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LinkedStoryView {
+    pub work_item_id: i64,
+    pub key: String,
+    pub title: String,
+    pub status: String,
+    pub assignee_id: Option<i64>,
+    pub linked_by: i64,
+    pub linked_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LinkedRequirementView {
+    pub requirement_id: i64,
+    pub key: String,
+    pub title: String,
+    pub status: String,
+}
+
+/// GET /api/requirements/:id/links
+pub async fn list_requirement_links(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<LinkedStoryView>>> {
+    let row = requirement::Entity::find_by_id(id)
+        .filter(requirement::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("需求"))?;
+    ensure_member(&state.db, row.project_id, &user).await?;
+
+    let links = requirement_story_link::Entity::find()
+        .filter(requirement_story_link::Column::RequirementId.eq(id))
+        .order_by_asc(requirement_story_link::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+
+    let mut views: Vec<LinkedStoryView> = Vec::with_capacity(links.len());
+    for link in links {
+        let wi = work_item::Entity::find_by_id(link.work_item_id)
+            .filter(work_item::Column::DeletedAt.is_null())
+            .one(&state.db)
+            .await?;
+        if let Some(wi) = wi {
+            views.push(LinkedStoryView {
+                work_item_id: wi.id,
+                key: wi.key,
+                title: wi.title,
+                status: wi.status,
+                assignee_id: wi.assignee_id,
+                linked_by: link.linked_by,
+                linked_at: link.created_at.to_rfc3339(),
+            });
+        }
+    }
+
+    Ok(Json(views))
+}
+
+/// POST /api/requirements/:id/links
+pub async fn add_requirement_link(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(payload): Json<AddLinkPayload>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let req = requirement::Entity::find_by_id(id)
+        .filter(requirement::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("需求"))?;
+
+    ensure_role_in(
+        &state.db,
+        req.project_id,
+        &user,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+    )
+    .await?;
+
+    let wi = work_item::Entity::find_by_id(payload.work_item_id)
+        .filter(work_item::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("工作项"))?;
+
+    if wi.project_id != req.project_id {
+        return Err(ApiError::BadRequest(
+            "工作项与需求不在同一项目".into(),
+        ));
+    }
+    if wi.r#type != work_item::TYPE_STORY {
+        return Err(ApiError::BadRequest(
+            "只能关联 Story 类型的工作项".into(),
+        ));
+    }
+
+    // 幂等：已存在则直接 200
+    let existing = requirement_story_link::Entity::find_by_id((req.id, wi.id))
+        .one(&state.db)
+        .await?;
+    if existing.is_some() {
+        return Ok(Json(serde_json::json!({ "ok": true })));
+    }
+
+    let now = time::now();
+    let am = requirement_story_link::ActiveModel {
+        requirement_id: Set(req.id),
+        work_item_id: Set(wi.id),
+        org_id: Set(req.org_id),
+        linked_by: Set(user.id),
+        created_at: Set(now),
+    };
+    am.insert(&state.db).await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_REQUIREMENT_LINK,
+            target_type: audit::TARGET_REQUIREMENT,
+            target_id: req.id,
+            project_id: Some(req.project_id),
+            summary: format!("关联了 Story {} 到需求 {}", wi.key, req.key),
+            before: None,
+            after: Some(serde_json::json!({
+                "work_item_id": wi.id,
+                "work_item_key": wi.key,
+            })),
+        },
+    )
+    .await;
+
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// DELETE /api/requirements/:req_id/links/:wi_id
+pub async fn remove_requirement_link(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((req_id, wi_id)): Path<(i64, i64)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let req = requirement::Entity::find_by_id(req_id)
+        .filter(requirement::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("需求"))?;
+
+    ensure_role_in(
+        &state.db,
+        req.project_id,
+        &user,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+    )
+    .await?;
+
+    // 幂等：找不到也返回 OK
+    requirement_story_link::Entity::delete_by_id((req_id, wi_id))
+        .exec(&state.db)
+        .await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_REQUIREMENT_UNLINK,
+            target_type: audit::TARGET_REQUIREMENT,
+            target_id: req_id,
+            project_id: Some(req.project_id),
+            summary: format!("解除了需求 {} 与 Story #{} 的关联", req.key, wi_id),
+            before: Some(serde_json::json!({ "work_item_id": wi_id })),
+            after: None,
+        },
+    )
+    .await;
+
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// GET /api/work-items/:id/requirements
+pub async fn list_work_item_requirements(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<LinkedRequirementView>>> {
+    let wi = work_item::Entity::find_by_id(id)
+        .filter(work_item::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("工作项"))?;
+    ensure_member(&state.db, wi.project_id, &user).await?;
+
+    let links = requirement_story_link::Entity::find()
+        .filter(requirement_story_link::Column::WorkItemId.eq(id))
+        .order_by_asc(requirement_story_link::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+
+    let mut views: Vec<LinkedRequirementView> = Vec::with_capacity(links.len());
+    for link in links {
+        let req = requirement::Entity::find_by_id(link.requirement_id)
+            .filter(requirement::Column::DeletedAt.is_null())
+            .one(&state.db)
+            .await?;
+        if let Some(req) = req {
+            views.push(LinkedRequirementView {
+                requirement_id: req.id,
+                key: req.key,
+                title: req.title,
+                status: req.status,
+            });
+        }
+    }
+
+    Ok(Json(views))
 }

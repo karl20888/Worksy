@@ -60,6 +60,8 @@ pub const ACTION_REQUIREMENT_CREATE: &str = "requirement.create";
 pub const ACTION_REQUIREMENT_UPDATE: &str = "requirement.update";
 pub const ACTION_REQUIREMENT_DELETE: &str = "requirement.delete";
 pub const ACTION_REQUIREMENT_TRANSITION: &str = "requirement.transition";
+pub const ACTION_REQUIREMENT_LINK: &str = "requirement.link";
+pub const ACTION_REQUIREMENT_UNLINK: &str = "requirement.unlink";
 
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
 pub const ACTION_DOCUMENT_UPDATE: &str = "document.update";
