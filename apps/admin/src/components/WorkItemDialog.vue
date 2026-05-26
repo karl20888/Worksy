@@ -50,6 +50,7 @@ import {
 } from '@/api/attachments'
 import CommentSection from '@/components/CommentSection.vue'
 import WorkItemLinksSection from '@/components/WorkItemLinksSection.vue'
+import { DrawingLinkPanel } from '@/components/drawing'
 import {
   listWorkItemRequirements,
   REQUIREMENT_STATUS_META,
@@ -1176,6 +1177,15 @@ const openProxy = computed({
         </section>
 
         <WorkItemLinksSection v-if="isEdit && editingId" :work-item-id="editingId" class="mt-5" />
+
+        <DrawingLinkPanel
+          v-if="isEdit && editingId"
+          :project-id="Number(route.params.id)"
+          target-type="work_item"
+          :target-id="editingId"
+          class="mt-5"
+        />
+
         <CommentSection v-if="isEdit && editingId" target-type="work_item" :target-id="editingId" class="mt-5" />
       </div>
     </div>

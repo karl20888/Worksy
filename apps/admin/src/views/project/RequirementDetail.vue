@@ -20,6 +20,7 @@ import {
 } from '@/ui'
 import RichViewer from '@/components/rich/RichViewer.vue'
 import RequirementDialog from '@/components/RequirementDialog.vue'
+import { DrawingLinkPanel } from '@/components/drawing'
 import {
   addLink,
   approveRequirement,
@@ -489,6 +490,17 @@ function gotoStory(wiId: number) {
           </li>
         </ol>
         <div v-else class="text-sm text-[var(--color-text-faint)] italic">暂无评审动作</div>
+      </section>
+
+      <!-- Section 4: 关联画板 -->
+      <section
+        class="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-5"
+      >
+        <DrawingLinkPanel
+          :project-id="projectId"
+          target-type="requirement"
+          :target-id="reqId"
+        />
       </section>
     </div>
 

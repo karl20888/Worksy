@@ -19,6 +19,8 @@ import {
   type WikiSlug,
 } from '@/api/wiki'
 
+import { DrawingLinkPanel } from '@/components/drawing'
+
 const RichEditor = defineAsyncComponent(() => import('@/components/rich/RichEditor.vue'))
 
 const route = useRoute()
@@ -156,6 +158,13 @@ const hasUnsavedChanges = computed(() => {
           v-model="editing"
           :placeholder="`在这里编写「${current?.title ?? ''}」…`"
           min-height="420px"
+        />
+
+        <DrawingLinkPanel
+          v-if="current"
+          :project-id="projectId"
+          target-type="wiki_page"
+          :target-id="current.id"
         />
       </div>
     </main>
