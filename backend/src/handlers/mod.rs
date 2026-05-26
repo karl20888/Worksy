@@ -10,6 +10,7 @@ pub mod iterations;
 pub mod members;
 pub mod notifications;
 pub mod projects;
+pub mod requirements;
 pub mod search;
 pub mod uploads;
 pub mod work_item_links;
