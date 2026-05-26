@@ -74,6 +74,8 @@ pub const ACTION_TEST_CASE_UNLINK: &str = "test_case.unlink";
 pub const ACTION_TEST_RUN_CREATE: &str = "test_run.create";
 pub const ACTION_TEST_RUN_UPDATE: &str = "test_run.update";
 
+pub const ACTION_BUG_TRANSITION: &str = "bug.transition";
+
 pub const ACTION_WIKI_UPDATE: &str = "wiki.update";
 
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";

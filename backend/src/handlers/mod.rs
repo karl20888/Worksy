@@ -2,6 +2,7 @@ pub mod admin;
 pub mod attachments;
 pub mod audit;
 pub mod auth;
+pub mod bugs;
 pub mod comments;
 pub mod dashboard;
 pub mod documents;

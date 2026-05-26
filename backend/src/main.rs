@@ -126,6 +126,15 @@ async fn main() -> anyhow::Result<()> {
                 .patch(handlers::work_items::update_work_item)
                 .delete(handlers::work_items::delete_work_item),
         )
+        // bug state machine
+        .route(
+            "/work-items/:id/bug/transition",
+            post(handlers::bugs::bug_transition),
+        )
+        .route(
+            "/work-items/:id/bug-extras",
+            get(handlers::bugs::get_bug_extras),
+        )
         // work item links
         .route(
             "/work-items/:id/links",
