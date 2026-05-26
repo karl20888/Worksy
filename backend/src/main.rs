@@ -268,6 +268,27 @@ async fn main() -> anyhow::Result<()> {
             "/drawing-revisions/:id",
             get(handlers::drawings::get_revision),
         )
+        .route(
+            "/drawings/:id/links",
+            get(handlers::drawings::list_drawing_links)
+                .post(handlers::drawings::add_drawing_link),
+        )
+        .route(
+            "/drawings/:drw_id/links/:target_type/:target_id",
+            axum::routing::delete(handlers::drawings::remove_drawing_link),
+        )
+        .route(
+            "/requirements/:id/drawings",
+            get(handlers::drawings::list_requirement_drawings),
+        )
+        .route(
+            "/work-items/:id/drawings",
+            get(handlers::drawings::list_work_item_drawings),
+        )
+        .route(
+            "/wiki-pages/:id/drawings",
+            get(handlers::drawings::list_wiki_page_drawings),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",

@@ -8,6 +8,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
+use std::collections::HashMap;
 
 use crate::{
     auth::{
@@ -15,8 +16,9 @@ use crate::{
         project_role::{ensure_member, ensure_role_in},
     },
     entity::{
-        drawing, drawing_revision, notification, project,
+        drawing, drawing_link, drawing_revision, notification, project,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
+        requirement, wiki_page, work_item,
     },
     error::{ApiError, ApiResult},
     services::{
@@ -26,6 +28,8 @@ use crate::{
     state::AppState,
     utils::time,
 };
+
+use drawing_link::{is_valid_target_type, TARGET_REQUIREMENT, TARGET_WIKI_PAGE, TARGET_WORK_ITEM};
 
 // ============ DTO ============
 
@@ -499,4 +503,306 @@ pub async fn get_revision(
         snapshotted_by: rev.snapshotted_by,
         created_at: rev.created_at.to_rfc3339(),
     }))
+}
+
+// ============ Links (多态关联) ============
+
+#[derive(Debug, Deserialize)]
+pub struct AddDrawingLinkPayload {
+    pub target_type: String,
+    pub target_id: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DrawingLinkItem {
+    pub target_type: String,
+    pub target_id: i64,
+    pub target_key: String,
+    pub target_title: String,
+    pub linked_by: i64,
+    pub linked_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LinkedDrawing {
+    pub drawing_id: i64,
+    pub key: String,
+    pub title: String,
+    pub thumbnail_url: Option<String>,
+    pub linked_by: i64,
+    pub linked_at: String,
+}
+
+/// 返回 (project_id, key/slug, title)
+async fn target_info(
+    db: &sea_orm::DatabaseConnection,
+    target_type: &str,
+    target_id: i64,
+) -> ApiResult<(i64, String, String)> {
+    match target_type {
+        TARGET_REQUIREMENT => {
+            let r = requirement::Entity::find_by_id(target_id)
+                .one(db)
+                .await?
+                .ok_or(ApiError::NotFound("需求"))?;
+            if r.deleted_at.is_some() {
+                return Err(ApiError::NotFound("需求"));
+            }
+            Ok((r.project_id, r.key, r.title))
+        }
+        TARGET_WORK_ITEM => {
+            let w = work_item::Entity::find_by_id(target_id)
+                .one(db)
+                .await?
+                .ok_or(ApiError::NotFound("工作项"))?;
+            if w.deleted_at.is_some() {
+                return Err(ApiError::NotFound("工作项"));
+            }
+            Ok((w.project_id, w.key, w.title))
+        }
+        TARGET_WIKI_PAGE => {
+            let p = wiki_page::Entity::find_by_id(target_id)
+                .one(db)
+                .await?
+                .ok_or(ApiError::NotFound("Wiki 页"))?;
+            if p.deleted_at.is_some() {
+                return Err(ApiError::NotFound("Wiki 页"));
+            }
+            Ok((p.project_id, p.slug.clone(), p.title))
+        }
+        _ => Err(ApiError::BadRequest("非法的 target_type".into())),
+    }
+}
+
+pub async fn add_drawing_link(
+    State(state): State<AppState>,
+    Path(drw_id): Path<i64>,
+    user: CurrentUser,
+    Json(payload): Json<AddDrawingLinkPayload>,
+) -> ApiResult<Json<JsonValue>> {
+    let drw = drawing::Entity::find_by_id(drw_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    if drw.deleted_at.is_some() {
+        return Err(ApiError::NotFound("画板"));
+    }
+
+    if !is_valid_target_type(&payload.target_type) {
+        return Err(ApiError::BadRequest("非法的 target_type".into()));
+    }
+    let (target_project_id, target_key, _) =
+        target_info(&state.db, &payload.target_type, payload.target_id).await?;
+    if target_project_id != drw.project_id {
+        return Err(ApiError::BadRequest("画板与目标不在同一项目".into()));
+    }
+    ensure_role_in(
+        &state.db,
+        drw.project_id,
+        &user,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+    )
+    .await?;
+
+    let now = time::now();
+    let am = drawing_link::ActiveModel {
+        drawing_id: Set(drw_id),
+        target_type: Set(payload.target_type.clone()),
+        target_id: Set(payload.target_id),
+        org_id: Set(drw.org_id),
+        linked_by: Set(user.id),
+        created_at: Set(now),
+    };
+    let was_new = match am.insert(&state.db).await {
+        Ok(_) => true,
+        Err(err) => {
+            let exists = drawing_link::Entity::find_by_id((
+                drw_id,
+                payload.target_type.clone(),
+                payload.target_id,
+            ))
+            .one(&state.db)
+            .await?
+            .is_some();
+            if !exists {
+                return Err(ApiError::Internal(anyhow::anyhow!(err)));
+            }
+            false
+        }
+    };
+
+    if was_new {
+        audit::log(
+            &state.db,
+            AuditEntry {
+                org_id: drw.org_id,
+                actor_id: user.id,
+                action: audit::ACTION_DRAWING_LINK,
+                target_type: audit::TARGET_DRAWING,
+                target_id: drw_id,
+                project_id: Some(drw.project_id),
+                summary: format!(
+                    "将画板 {} 挂到 {} {}",
+                    drw.key, payload.target_type, target_key
+                ),
+                before: None,
+                after: None,
+            },
+        )
+        .await;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn remove_drawing_link(
+    State(state): State<AppState>,
+    Path((drw_id, target_type, target_id)): Path<(i64, String, i64)>,
+    user: CurrentUser,
+) -> ApiResult<Json<JsonValue>> {
+    let drw = drawing::Entity::find_by_id(drw_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    if drw.deleted_at.is_some() {
+        return Err(ApiError::NotFound("画板"));
+    }
+    ensure_role_in(
+        &state.db,
+        drw.project_id,
+        &user,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+    )
+    .await?;
+
+    drawing_link::Entity::delete_by_id((drw_id, target_type.clone(), target_id))
+        .exec(&state.db)
+        .await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: drw.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_DRAWING_UNLINK,
+            target_type: audit::TARGET_DRAWING,
+            target_id: drw_id,
+            project_id: Some(drw.project_id),
+            summary: format!("解除画板 {} 与 {} #{} 的关联", drw.key, target_type, target_id),
+            before: None,
+            after: None,
+        },
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn list_drawing_links(
+    State(state): State<AppState>,
+    Path(drw_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<DrawingLinkItem>>> {
+    let drw = drawing::Entity::find_by_id(drw_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    if drw.deleted_at.is_some() {
+        return Err(ApiError::NotFound("画板"));
+    }
+    ensure_member(&state.db, drw.project_id, &user).await?;
+
+    let links = drawing_link::Entity::find()
+        .filter(drawing_link::Column::DrawingId.eq(drw_id))
+        .all(&state.db)
+        .await?;
+
+    let mut items = Vec::with_capacity(links.len());
+    for l in links {
+        if let Ok((_, target_key, target_title)) =
+            target_info(&state.db, &l.target_type, l.target_id).await
+        {
+            items.push(DrawingLinkItem {
+                target_type: l.target_type,
+                target_id: l.target_id,
+                target_key,
+                target_title,
+                linked_by: l.linked_by,
+                linked_at: l.created_at.to_rfc3339(),
+            });
+        }
+    }
+    Ok(Json(items))
+}
+
+async fn list_drawings_for_target(
+    state: &AppState,
+    user: &CurrentUser,
+    target_type: &str,
+    target_id: i64,
+) -> ApiResult<Vec<LinkedDrawing>> {
+    let (project_id, _, _) = target_info(&state.db, target_type, target_id).await?;
+    ensure_member(&state.db, project_id, user).await?;
+
+    let links = drawing_link::Entity::find()
+        .filter(drawing_link::Column::TargetType.eq(target_type))
+        .filter(drawing_link::Column::TargetId.eq(target_id))
+        .all(&state.db)
+        .await?;
+    if links.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let ids: Vec<i64> = links.iter().map(|l| l.drawing_id).collect();
+    let drws = drawing::Entity::find()
+        .filter(drawing::Column::Id.is_in(ids))
+        .filter(drawing::Column::DeletedAt.is_null())
+        .all(&state.db)
+        .await?;
+    let drw_map: HashMap<i64, drawing::Model> = drws.into_iter().map(|d| (d.id, d)).collect();
+
+    Ok(links
+        .into_iter()
+        .filter_map(|l| {
+            drw_map.get(&l.drawing_id).map(|d| LinkedDrawing {
+                drawing_id: d.id,
+                key: d.key.clone(),
+                title: d.title.clone(),
+                thumbnail_url: d
+                    .thumbnail_path
+                    .as_ref()
+                    .map(|_| format!("/api/drawings/{}/thumbnail", d.id)),
+                linked_by: l.linked_by,
+                linked_at: l.created_at.to_rfc3339(),
+            })
+        })
+        .collect())
+}
+
+pub async fn list_requirement_drawings(
+    State(state): State<AppState>,
+    Path(req_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<LinkedDrawing>>> {
+    Ok(Json(
+        list_drawings_for_target(&state, &user, TARGET_REQUIREMENT, req_id).await?,
+    ))
+}
+
+pub async fn list_work_item_drawings(
+    State(state): State<AppState>,
+    Path(wi_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<LinkedDrawing>>> {
+    Ok(Json(
+        list_drawings_for_target(&state, &user, TARGET_WORK_ITEM, wi_id).await?,
+    ))
+}
+
+pub async fn list_wiki_page_drawings(
+    State(state): State<AppState>,
+    Path(wp_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<LinkedDrawing>>> {
+    Ok(Json(
+        list_drawings_for_target(&state, &user, TARGET_WIKI_PAGE, wp_id).await?,
+    ))
 }

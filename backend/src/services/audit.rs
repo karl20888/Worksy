@@ -91,6 +91,8 @@ pub const ACTION_DRAWING_CREATE: &str = "drawing.create";
 pub const ACTION_DRAWING_UPDATE: &str = "drawing.update";
 pub const ACTION_DRAWING_DELETE: &str = "drawing.delete";
 pub const ACTION_DRAWING_SNAPSHOT: &str = "drawing.snapshot";
+pub const ACTION_DRAWING_LINK: &str = "drawing.link";
+pub const ACTION_DRAWING_UNLINK: &str = "drawing.unlink";
 
 // ============ target_type 常量 ============
 
