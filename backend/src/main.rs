@@ -256,6 +256,18 @@ async fn main() -> anyhow::Result<()> {
                 .patch(handlers::drawings::update_drawing)
                 .delete(handlers::drawings::delete_drawing),
         )
+        .route(
+            "/drawings/:id/snapshot",
+            post(handlers::drawings::snapshot_drawing),
+        )
+        .route(
+            "/drawings/:id/revisions",
+            get(handlers::drawings::list_revisions),
+        )
+        .route(
+            "/drawing-revisions/:id",
+            get(handlers::drawings::get_revision),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",

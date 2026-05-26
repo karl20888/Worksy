@@ -90,6 +90,7 @@ pub const ACTION_ATTACHMENT_DELETE: &str = "attachment.delete";
 pub const ACTION_DRAWING_CREATE: &str = "drawing.create";
 pub const ACTION_DRAWING_UPDATE: &str = "drawing.update";
 pub const ACTION_DRAWING_DELETE: &str = "drawing.delete";
+pub const ACTION_DRAWING_SNAPSHOT: &str = "drawing.snapshot";
 
 // ============ target_type 常量 ============
 

@@ -7,7 +7,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value as JsonValue;
+use serde_json::{json, Value as JsonValue};
 
 use crate::{
     auth::{
@@ -15,11 +15,14 @@ use crate::{
         project_role::{ensure_member, ensure_role_in},
     },
     entity::{
-        drawing, project,
+        drawing, drawing_revision, notification, project,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
     },
     error::{ApiError, ApiResult},
-    services::audit::{self, AuditEntry},
+    services::{
+        audit::{self, AuditEntry},
+        notify::lookup_email,
+    },
     state::AppState,
     utils::time,
 };
@@ -333,4 +336,167 @@ pub async fn delete_drawing(
     .await;
 
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ============ Snapshot / Revisions ============
+
+#[derive(Debug, Deserialize)]
+pub struct SnapshotPayload {
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevisionListItem {
+    pub id: i64,
+    pub title_snap: String,
+    pub note: Option<String>,
+    pub snapshotted_by: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevisionDetail {
+    pub id: i64,
+    pub drawing_id: i64,
+    pub title_snap: String,
+    pub content_json_snap: JsonValue,
+    pub note: Option<String>,
+    pub snapshotted_by: i64,
+    pub created_at: String,
+}
+
+pub async fn snapshot_drawing(
+    State(state): State<AppState>,
+    Path(drw_id): Path<i64>,
+    user: CurrentUser,
+    Json(payload): Json<SnapshotPayload>,
+) -> ApiResult<Json<RevisionDetail>> {
+    let row = drawing::Entity::find_by_id(drw_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    if row.deleted_at.is_some() {
+        return Err(ApiError::NotFound("画板"));
+    }
+    ensure_role_in(
+        &state.db,
+        row.project_id,
+        &user,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+    )
+    .await?;
+
+    let am = drawing_revision::ActiveModel {
+        org_id: Set(row.org_id),
+        drawing_id: Set(drw_id),
+        title_snap: Set(row.title.clone()),
+        content_json_snap: Set(row.content_json.clone()),
+        snapshotted_by: Set(user.id),
+        note: Set(payload.note),
+        created_at: Set(time::now()),
+        ..Default::default()
+    };
+    let inserted = am.insert(&state.db).await?;
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: row.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_DRAWING_SNAPSHOT,
+            target_type: audit::TARGET_DRAWING,
+            target_id: drw_id,
+            project_id: Some(row.project_id),
+            summary: format!("为画板 {} 创建版本快照 #{}", row.key, inserted.id),
+            before: None,
+            after: None,
+        },
+    )
+    .await;
+
+    // 通知作者（自己改自己不通知）
+    if row.author_id != user.id {
+        let email = lookup_email(&state.db, row.author_id).await.unwrap_or_default();
+        let title = format!("[{}] 新增版本快照", row.key);
+        let body = inserted.note.clone();
+        let _ = state
+            .notifier
+            .emit(
+                &state.db,
+                row.author_id,
+                notification::KIND_DRAWING_SNAPSHOT_CREATED,
+                &title,
+                body.as_deref(),
+                json!({"drawing_id": drw_id, "revision_id": inserted.id}),
+                Some(&email),
+            )
+            .await;
+    }
+
+    Ok(Json(RevisionDetail {
+        id: inserted.id,
+        drawing_id: inserted.drawing_id,
+        title_snap: inserted.title_snap,
+        content_json_snap: inserted.content_json_snap,
+        note: inserted.note,
+        snapshotted_by: inserted.snapshotted_by,
+        created_at: inserted.created_at.to_rfc3339(),
+    }))
+}
+
+pub async fn list_revisions(
+    State(state): State<AppState>,
+    Path(drw_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<RevisionListItem>>> {
+    let row = drawing::Entity::find_by_id(drw_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    if row.deleted_at.is_some() {
+        return Err(ApiError::NotFound("画板"));
+    }
+    ensure_member(&state.db, row.project_id, &user).await?;
+
+    let revs = drawing_revision::Entity::find()
+        .filter(drawing_revision::Column::DrawingId.eq(drw_id))
+        .order_by_desc(drawing_revision::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    Ok(Json(
+        revs.into_iter()
+            .map(|r| RevisionListItem {
+                id: r.id,
+                title_snap: r.title_snap,
+                note: r.note,
+                snapshotted_by: r.snapshotted_by,
+                created_at: r.created_at.to_rfc3339(),
+            })
+            .collect(),
+    ))
+}
+
+pub async fn get_revision(
+    State(state): State<AppState>,
+    Path(rid): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<RevisionDetail>> {
+    let rev = drawing_revision::Entity::find_by_id(rid)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("快照"))?;
+    let drw = drawing::Entity::find_by_id(rev.drawing_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    ensure_member(&state.db, drw.project_id, &user).await?;
+    Ok(Json(RevisionDetail {
+        id: rev.id,
+        drawing_id: rev.drawing_id,
+        title_snap: rev.title_snap,
+        content_json_snap: rev.content_json_snap,
+        note: rev.note,
+        snapshotted_by: rev.snapshotted_by,
+        created_at: rev.created_at.to_rfc3339(),
+    }))
 }
