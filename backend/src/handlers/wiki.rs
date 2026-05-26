@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::{
     extract::{Path, State},
@@ -77,7 +77,7 @@ pub async fn list_wiki_pages(
         .filter(wiki_page::Column::DeletedAt.is_null())
         .all(&state.db)
         .await?;
-    let existing_slugs: std::collections::HashSet<String> =
+    let existing_slugs: HashSet<String> =
         existing.iter().map(|p| p.slug.clone()).collect();
 
     // Lazy-init: 缺哪个补哪个；依赖 (project_id, slug) UNIQUE 抵御并发
@@ -98,10 +98,10 @@ pub async fn list_wiki_pages(
             deleted_at: Set(None),
             ..Default::default()
         };
-        // 并发对手可能已经插入，UNIQUE 冲突时静默继续即可
+        // 并发对手可能已经插入，UNIQUE 冲突时继续即可；但要 warn! 让 schema drift 等真实故障在默认日志级别可见
         if let Err(e) = am.insert(&state.db).await {
-            tracing::debug!(
-                "wiki lazy-init insert skipped (likely concurrent winner): {e}"
+            tracing::warn!(
+                "wiki lazy-init insert skipped (likely concurrent winner, but could be schema drift): {e}"
             );
         }
     }
@@ -120,6 +120,15 @@ pub async fn list_wiki_pages(
         .iter()
         .filter_map(|(slug, _)| by_slug.get(*slug).cloned().map(WikiPageView::from))
         .collect();
+
+    // 不变量断言：lazy-init + 重查后，必须凑齐 WIKI_SLUGS 全部页面
+    if views.len() != WIKI_SLUGS.len() {
+        return Err(ApiError::Internal(anyhow::anyhow!(
+            "wiki lazy-init produced {} pages, expected {}",
+            views.len(),
+            WIKI_SLUGS.len()
+        )));
+    }
 
     Ok(Json(views))
 }
@@ -168,7 +177,7 @@ pub async fn update_wiki_page(
     let row = if let Some(r) = existing {
         r
     } else {
-        let default_title = default_title_for(&slug).unwrap_or("");
+        let default_title = default_title_for(&slug).expect("slug已通过 is_valid_slug 校验");
         let am = wiki_page::ActiveModel {
             org_id: Set(proj.org_id),
             project_id: Set(project_id),
@@ -183,18 +192,26 @@ pub async fn update_wiki_page(
         };
         match am.insert(&state.db).await {
             Ok(m) => m,
-            Err(_) => {
-                // 并发胜出者已写入，重查一次
-                wiki_page::Entity::find()
+            Err(err) => {
+                // 重查复合唯一键，若已存在 → 并发胜出者已写入，幂等吞下；否则向上传递原始 err
+                let recovered = wiki_page::Entity::find()
                     .filter(wiki_page::Column::ProjectId.eq(project_id))
                     .filter(wiki_page::Column::Slug.eq(slug.clone()))
                     .filter(wiki_page::Column::DeletedAt.is_null())
                     .one(&state.db)
-                    .await?
-                    .ok_or(ApiError::NotFound("Wiki 页面"))?
+                    .await?;
+                match recovered {
+                    Some(m) => m,
+                    None => return Err(ApiError::Internal(anyhow::anyhow!(err))),
+                }
             }
         }
     };
+
+    // 空 PATCH（title/content 都没给）→ 直接返回（lazy-init 已完成），不写 updated_at / 不发 audit
+    if payload.title.is_none() && payload.content.is_none() {
+        return Ok(Json(WikiPageView::from(row)));
+    }
 
     // 应用 payload
     let mut am: wiki_page::ActiveModel = row.into();
