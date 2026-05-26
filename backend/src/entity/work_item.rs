@@ -55,6 +55,9 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary")]
     pub extras: JsonValue,
 
+    /// Bug 专属状态机（仅 type='bug' 时使用）。NULL = 沿用 status，非 NULL = 用 bug_status。
+    pub bug_status: Option<String>,
+
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
     pub deleted_at: Option<DateTime<FixedOffset>>,
@@ -133,4 +136,48 @@ pub fn is_valid_priority(p: &str) -> bool {
 }
 pub fn is_valid_story_point(sp: i32) -> bool {
     ALL_STORY_POINTS.contains(&sp)
+}
+
+// ============ Bug 状态机 ============
+pub const BUG_STATUS_OPEN: &str = "open";
+pub const BUG_STATUS_IN_PROGRESS: &str = "in_progress";
+pub const BUG_STATUS_FIXED: &str = "fixed";
+pub const BUG_STATUS_VERIFIED: &str = "verified";
+pub const BUG_STATUS_CLOSED: &str = "closed";
+pub const ALL_BUG_STATUSES: &[&str] = &[
+    BUG_STATUS_OPEN,
+    BUG_STATUS_IN_PROGRESS,
+    BUG_STATUS_FIXED,
+    BUG_STATUS_VERIFIED,
+    BUG_STATUS_CLOSED,
+];
+
+pub fn is_valid_bug_status(s: &str) -> bool {
+    ALL_BUG_STATUSES.contains(&s)
+}
+
+/// Bug 状态机合法迁移，7 条。
+pub fn bug_can_transition(from: &str, to: &str) -> bool {
+    matches!(
+        (from, to),
+        (BUG_STATUS_OPEN, BUG_STATUS_IN_PROGRESS)        // assign
+            | (BUG_STATUS_IN_PROGRESS, BUG_STATUS_FIXED) // fix
+            | (BUG_STATUS_FIXED, BUG_STATUS_VERIFIED)    // verify
+            | (BUG_STATUS_VERIFIED, BUG_STATUS_CLOSED)   // close
+            | (BUG_STATUS_CLOSED, BUG_STATUS_OPEN)       // reopen (closed)
+            | (BUG_STATUS_VERIFIED, BUG_STATUS_OPEN)     // reopen (verified)
+            | (BUG_STATUS_FIXED, BUG_STATUS_OPEN)        // reopen (fixed, 复测失败)
+    )
+}
+
+/// action → target 映射。
+pub fn bug_action_to_target(action: &str) -> Option<&'static str> {
+    match action {
+        "assign" => Some(BUG_STATUS_IN_PROGRESS),
+        "fix" => Some(BUG_STATUS_FIXED),
+        "verify" => Some(BUG_STATUS_VERIFIED),
+        "close" => Some(BUG_STATUS_CLOSED),
+        "reopen" => Some(BUG_STATUS_OPEN),
+        _ => None,
+    }
 }
