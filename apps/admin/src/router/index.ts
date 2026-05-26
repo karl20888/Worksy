@@ -113,6 +113,22 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/views/project/ProjectIterations.vue'),
           },
           {
+            path: 'test-cases',
+            name: 'project-test-cases',
+            component: () => import('@/views/project/ProjectTestCases.vue'),
+          },
+          {
+            path: 'test-cases/:tcId',
+            name: 'project-test-case-detail',
+            component: () => import('@/views/project/TestCaseDetail.vue'),
+            props: true,
+          },
+          {
+            path: 'test-runs',
+            name: 'project-test-runs',
+            component: () => import('@/views/project/ProjectTestRuns.vue'),
+          },
+          {
             path: 'docs',
             name: 'project-docs',
             component: () => import('@/views/project/ProjectDocs.vue'),
