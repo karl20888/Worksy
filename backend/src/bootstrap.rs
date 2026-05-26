@@ -231,6 +231,48 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
                 ELSE 'open'
               END
            WHERE type = 'bug' AND bug_status IS NULL"#,
+
+        // ============ iter/3 Excalidraw 画板 ============
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_drawing_seq BIGINT NOT NULL DEFAULT 1",
+
+        r#"CREATE TABLE IF NOT EXISTS drawings (
+            id              BIGSERIAL PRIMARY KEY,
+            org_id          BIGINT       NOT NULL DEFAULT 1,
+            project_id      BIGINT       NOT NULL REFERENCES projects(id),
+            key             VARCHAR(64)  NOT NULL UNIQUE,
+            title           VARCHAR(255) NOT NULL DEFAULT '未命名画板',
+            content_json    JSONB        NOT NULL DEFAULT '{}'::jsonb,
+            thumbnail_path  VARCHAR(255),
+            author_id       BIGINT       NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ  NOT NULL,
+            updated_at      TIMESTAMPTZ  NOT NULL,
+            deleted_at      TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS drawings_project_idx ON drawings(project_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS drawings_author_idx ON drawings(author_id)",
+
+        r#"CREATE TABLE IF NOT EXISTS drawing_revisions (
+            id                 BIGSERIAL PRIMARY KEY,
+            org_id             BIGINT       NOT NULL DEFAULT 1,
+            drawing_id         BIGINT       NOT NULL REFERENCES drawings(id),
+            title_snap         VARCHAR(255) NOT NULL,
+            content_json_snap  JSONB        NOT NULL,
+            snapshotted_by     BIGINT       NOT NULL REFERENCES users(id),
+            note               TEXT,
+            created_at         TIMESTAMPTZ  NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS drawing_revisions_drawing_time_idx ON drawing_revisions(drawing_id, created_at DESC)",
+
+        r#"CREATE TABLE IF NOT EXISTS drawing_links (
+            drawing_id   BIGINT       NOT NULL REFERENCES drawings(id),
+            target_type  VARCHAR(32)  NOT NULL,
+            target_id    BIGINT       NOT NULL,
+            org_id       BIGINT       NOT NULL DEFAULT 1,
+            linked_by    BIGINT       NOT NULL REFERENCES users(id),
+            created_at   TIMESTAMPTZ  NOT NULL,
+            PRIMARY KEY (drawing_id, target_type, target_id)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS drawing_links_target_idx ON drawing_links(target_type, target_id)",
     ];
 
     for sql in migrations {
