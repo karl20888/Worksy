@@ -612,12 +612,15 @@ pub async fn bug_trend(
 
     let mut created_by: HashMap<NaiveDate, i64> = HashMap::new();
     let mut resolved_by: HashMap<NaiveDate, i64> = HashMap::new();
+    // iter/2 起 Bug 状态读 bug_status（5 态：open/in_progress/fixed/verified/closed）
+    // “已解决”语义 = fixed / verified / closed 三态；NULL 视为 open（未解决）
     for b in &bugs {
         let c = b.created_at.date_naive();
         if c >= start {
             *created_by.entry(c).or_insert(0) += 1;
         }
-        if b.status == "done" {
+        let bs = b.bug_status.as_deref().unwrap_or("open");
+        if matches!(bs, "fixed" | "verified" | "closed") {
             let r = b.updated_at.date_naive();
             if r >= start {
                 *resolved_by.entry(r).or_insert(0) += 1;
