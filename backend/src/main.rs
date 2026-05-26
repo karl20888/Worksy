@@ -289,6 +289,10 @@ async fn main() -> anyhow::Result<()> {
             "/wiki-pages/:id/drawings",
             get(handlers::drawings::list_wiki_page_drawings),
         )
+        .route(
+            "/drawings/:id/thumbnail",
+            post(handlers::drawings::upload_thumbnail).get(handlers::drawings::get_thumbnail),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",

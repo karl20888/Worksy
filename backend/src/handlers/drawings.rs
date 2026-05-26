@@ -806,3 +806,100 @@ pub async fn list_wiki_page_drawings(
         list_drawings_for_target(&state, &user, TARGET_WIKI_PAGE, wp_id).await?,
     ))
 }
+
+// ============ Thumbnail ============
+
+use axum::body::Body;
+use axum::extract::Multipart;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::IntoResponse;
+use std::path::PathBuf;
+use tokio::io::AsyncWriteExt;
+use tokio_util::io::ReaderStream;
+
+pub async fn upload_thumbnail(
+    State(state): State<AppState>,
+    Path(drw_id): Path<i64>,
+    user: CurrentUser,
+    mut multipart: Multipart,
+) -> ApiResult<Json<serde_json::Value>> {
+    let row = drawing::Entity::find_by_id(drw_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    if row.deleted_at.is_some() {
+        return Err(ApiError::NotFound("画板"));
+    }
+    ensure_role_in(
+        &state.db,
+        row.project_id,
+        &user,
+        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+    )
+    .await?;
+
+    let mut bytes_opt: Option<Vec<u8>> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| ApiError::BadRequest("invalid multipart".into()))?
+    {
+        if field.name() == Some("file") {
+            let data = field
+                .bytes()
+                .await
+                .map_err(|_| ApiError::BadRequest("read bytes failed".into()))?;
+            if data.len() > 10 * 1024 * 1024 {
+                return Err(ApiError::BadRequest("缩略图过大,超过 10MB".into()));
+            }
+            bytes_opt = Some(data.to_vec());
+        }
+    }
+    let bytes = bytes_opt.ok_or_else(|| ApiError::BadRequest("缺少 file 字段".into()))?;
+
+    let rel_path = format!("drawing-thumbnails/drw-{}.png", drw_id);
+    let abs_path = PathBuf::from(&state.config.upload_dir).join(&rel_path);
+    let mut f = tokio::fs::File::create(&abs_path)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    f.write_all(&bytes)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+
+    let mut am: drawing::ActiveModel = row.into();
+    am.thumbnail_path = Set(Some(rel_path.clone()));
+    am.updated_at = Set(time::now());
+    am.update(&state.db).await?;
+
+    Ok(Json(serde_json::json!({"ok": true, "path": rel_path})))
+}
+
+pub async fn get_thumbnail(
+    State(state): State<AppState>,
+    Path(drw_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<axum::response::Response> {
+    let row = drawing::Entity::find_by_id(drw_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("画板"))?;
+    if row.deleted_at.is_some() {
+        return Err(ApiError::NotFound("画板"));
+    }
+    ensure_member(&state.db, row.project_id, &user).await?;
+
+    let rel = row.thumbnail_path.ok_or(ApiError::NotFound("缩略图未生成"))?;
+    let abs = PathBuf::from(&state.config.upload_dir).join(&rel);
+    let f = tokio::fs::File::open(&abs)
+        .await
+        .map_err(|_| ApiError::NotFound("缩略图文件丢失"))?;
+    let stream = ReaderStream::new(f);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    Ok((StatusCode::OK, headers, Body::from_stream(stream)).into_response())
+}

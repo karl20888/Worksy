@@ -308,5 +308,7 @@ pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
         std::fs::create_dir_all(p)?;
         tracing::info!("已创建上传目录 {}", upload_dir);
     }
+    let thumb_dir = std::path::PathBuf::from(upload_dir).join("drawing-thumbnails");
+    std::fs::create_dir_all(&thumb_dir)?;
     Ok(())
 }
