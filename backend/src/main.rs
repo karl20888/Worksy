@@ -245,6 +245,17 @@ async fn main() -> anyhow::Result<()> {
             "/test-runs/:id/create-bug",
             post(handlers::test_runs::create_bug_from_run),
         )
+        // drawings
+        .route(
+            "/projects/:id/drawings",
+            get(handlers::drawings::list_drawings).post(handlers::drawings::create_drawing),
+        )
+        .route(
+            "/drawings/:id",
+            get(handlers::drawings::get_drawing)
+                .patch(handlers::drawings::update_drawing)
+                .delete(handlers::drawings::delete_drawing),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",
