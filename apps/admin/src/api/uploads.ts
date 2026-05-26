@@ -14,3 +14,8 @@ export async function uploadInlineImage(file: File): Promise<InlineUploadResp> {
   const { data } = await client.post<InlineUploadResp>('/uploads/image', fd)
   return data
 }
+
+/** 拿到附件的浏览器可内联预览 URL（图片/PDF 等）。axios baseURL 已是 /api，这里返回绝对相对路径 */
+export function previewUrl(attachmentId: number): string {
+  return `/api/uploads/preview/${attachmentId}`
+}
