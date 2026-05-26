@@ -1,8 +1,9 @@
 use chrono::{DateTime, FixedOffset};
 use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "requirements")]
 pub struct Model {
     #[sea_orm(primary_key)]
@@ -12,12 +13,14 @@ pub struct Model {
     #[sea_orm(unique, indexed)]
     pub key: String,
     pub title: String,
+    #[sea_orm(column_type = "Text", nullable)]
     pub content: Option<String>,
     /// "draft" | "reviewing" | "approved" | "rejected" | "archived"
     pub status: String,
     /// "p0" | "p1" | "p2" | "p3"
     pub priority: String,
     pub author_id: i64,
+    #[sea_orm(column_type = "JsonBinary")]
     pub extras: JsonValue,
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
@@ -57,6 +60,8 @@ pub fn can_transition(from: &str, to: &str) -> bool {
 }
 
 // ============ 优先级常量 ============
+pub const ALL_PRIORITIES: &[&str] = &["p0", "p1", "p2", "p3"];
+
 pub fn is_valid_priority(p: &str) -> bool {
-    matches!(p, "p0" | "p1" | "p2" | "p3")
+    ALL_PRIORITIES.contains(&p)
 }

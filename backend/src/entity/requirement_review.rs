@@ -1,7 +1,8 @@
 use chrono::{DateTime, FixedOffset};
 use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "requirement_reviews")]
 pub struct Model {
     #[sea_orm(primary_key)]
@@ -11,6 +12,7 @@ pub struct Model {
     pub actor_id: i64,
     /// "submit" | "approve" | "reject" | "archive" | "reopen"
     pub action: String,
+    #[sea_orm(column_type = "Text", nullable)]
     pub reason: Option<String>,
     pub created_at: DateTime<FixedOffset>,
 }
