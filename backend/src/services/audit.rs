@@ -68,6 +68,8 @@ pub const ACTION_TEST_CASE_UPDATE: &str = "test_case.update";
 pub const ACTION_TEST_CASE_DELETE: &str = "test_case.delete";
 pub const ACTION_TEST_CASE_ARCHIVE: &str = "test_case.archive";
 pub const ACTION_TEST_CASE_REACTIVATE: &str = "test_case.reactivate";
+pub const ACTION_TEST_CASE_LINK: &str = "test_case.link";
+pub const ACTION_TEST_CASE_UNLINK: &str = "test_case.unlink";
 
 pub const ACTION_WIKI_UPDATE: &str = "wiki.update";
 

@@ -205,6 +205,19 @@ async fn main() -> anyhow::Result<()> {
             "/test-cases/:id/reactivate",
             post(handlers::test_cases::reactivate_test_case),
         )
+        .route(
+            "/test-cases/:id/links",
+            get(handlers::test_cases::list_test_case_links)
+                .post(handlers::test_cases::add_test_case_link),
+        )
+        .route(
+            "/test-cases/:tc_id/links/:wi_id",
+            axum::routing::delete(handlers::test_cases::remove_test_case_link),
+        )
+        .route(
+            "/work-items/:id/test-cases",
+            get(handlers::test_cases::list_work_item_test_cases),
+        )
         // project wiki
         .route(
             "/projects/:id/wiki/pages",
