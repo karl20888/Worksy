@@ -25,14 +25,11 @@ import ProjectLayout from '@/views/project/ProjectLayout.vue'
 import ProjectOverview from '@/views/project/ProjectOverview.vue'
 import ProjectBoard from '@/views/project/ProjectBoard.vue'
 import ProjectWorkItems from '@/views/project/ProjectWorkItems.vue'
-import ProjectRequirements from '@/views/project/ProjectRequirements.vue'
-import RequirementDetail from '@/views/project/RequirementDetail.vue'
 import ProjectIterations from '@/views/project/ProjectIterations.vue'
 import ProjectTestCases from '@/views/project/ProjectTestCases.vue'
 import TestCaseDetail from '@/views/project/TestCaseDetail.vue'
 import ProjectTestRuns from '@/views/project/ProjectTestRuns.vue'
 import ProjectDocs from '@/views/project/ProjectDocs.vue'
-import ProjectWiki from '@/views/project/ProjectWiki.vue'
 import ProjectGantt from '@/views/project/ProjectGantt.vue'
 import ProjectMembers from '@/views/project/ProjectMembers.vue'
 import ProjectActivity from '@/views/project/ProjectActivity.vue'
@@ -77,13 +74,6 @@ const routes: RouteRecordRaw[] = [
           { path: 'overview', name: 'project-overview', component: ProjectOverview },
           { path: 'board', name: 'project-board', component: ProjectBoard },
           { path: 'list', name: 'project-list', component: ProjectWorkItems },
-          { path: 'requirements', name: 'project-requirements', component: ProjectRequirements },
-          {
-            path: 'requirements/:reqId',
-            name: 'project-requirement-detail',
-            component: RequirementDetail,
-            props: true,
-          },
           { path: 'iterations', name: 'project-iterations', component: ProjectIterations },
           { path: 'test-cases', name: 'project-test-cases', component: ProjectTestCases },
           {
@@ -94,17 +84,6 @@ const routes: RouteRecordRaw[] = [
           },
           { path: 'test-runs', name: 'project-test-runs', component: ProjectTestRuns },
           { path: 'docs', name: 'project-docs', component: ProjectDocs },
-          {
-            path: 'wiki',
-            name: 'project-wiki',
-            redirect: (to) => ({ name: 'project-wiki-page', params: { ...to.params, slug: 'vision' } }),
-          },
-          {
-            path: 'wiki/:slug',
-            name: 'project-wiki-page',
-            component: ProjectWiki,
-            props: true,
-          },
           { path: 'gantt', name: 'project-gantt', component: ProjectGantt },
           { path: 'members', name: 'project-members', component: ProjectMembers },
           { path: 'activity', name: 'project-activity', component: ProjectActivity },
