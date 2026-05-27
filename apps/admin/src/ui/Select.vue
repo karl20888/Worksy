@@ -65,20 +65,31 @@ const triggerClass = computed(() =>
   ),
 )
 
+// 历史兼容：项目里有不少 options 第一项写成 { value: '', label: '全部 / (未指定) / ...' }
+// 但 reka-ui 的 SelectItem 不允许 value=''（空串保留给"清除选中显示 placeholder"）。
+// 这里自动把这种"伪 placeholder 项"剥离：从渲染中过滤，并在调用方没传 placeholder 时拿它的 label 顶上。
+const placeholderOption = computed(() =>
+  props.options.find((o) => o.value === '' || o.value == null),
+)
+const safeOptions = computed(() =>
+  props.options.filter((o) => o.value !== '' && o.value != null),
+)
+const effectivePlaceholder = computed(() => props.placeholder ?? placeholderOption.value?.label ?? '请选择')
+
 const currentLabel = computed(() => {
-  const found = props.options.find((o) => String(o.value) === internalValue.value)
+  const found = safeOptions.value.find((o) => String(o.value) === internalValue.value)
   return found ? found.label : ''
 })
 </script>
 
 <template>
   <SelectRoot v-model="internalValue" :disabled="disabled">
-    <SelectTrigger :class="triggerClass" :aria-label="placeholder">
+    <SelectTrigger :class="triggerClass" :aria-label="effectivePlaceholder">
       <SelectValue
-        :placeholder="placeholder ?? '请选择'"
+        :placeholder="effectivePlaceholder"
         class="flex-1 min-w-0 truncate text-left"
       >
-        {{ currentLabel || placeholder || '请选择' }}
+        {{ currentLabel || effectivePlaceholder }}
       </SelectValue>
       <SelectIcon>
         <ChevronDown :size="14" class="text-[var(--color-text-muted)] shrink-0" />
@@ -100,7 +111,7 @@ const currentLabel = computed(() => {
             <SelectItemText>清除选择</SelectItemText>
           </SelectItem>
           <SelectItem
-            v-for="opt in options"
+            v-for="opt in safeOptions"
             :key="String(opt.value)"
             :value="String(opt.value)"
             class="relative flex items-center cursor-pointer select-none pl-7 pr-2 py-1.5 rounded-md text-sm text-[var(--color-text)] data-[highlighted]:bg-[var(--color-primary-soft)] data-[highlighted]:text-[var(--color-primary)] data-[state=checked]:font-semibold outline-none"
