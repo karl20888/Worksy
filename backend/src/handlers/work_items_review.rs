@@ -58,7 +58,7 @@ pub async fn submit_review(
         AuditEntry {
             org_id: user.org_id,
             actor_id: user.id,
-            action: audit::ACTION_WORKITEM_REVIEW_SUBMIT,
+            action: audit::ACTION_WORK_ITEM_REVIEW_SUBMIT,
             target_type: audit::TARGET_WORK_ITEM,
             target_id: wi_id,
             project_id: Some(row_pid),
@@ -110,7 +110,7 @@ pub async fn approve_review(
         AuditEntry {
             org_id: user.org_id,
             actor_id: user.id,
-            action: audit::ACTION_WORKITEM_REVIEW_APPROVE,
+            action: audit::ACTION_WORK_ITEM_REVIEW_APPROVE,
             target_type: audit::TARGET_WORK_ITEM,
             target_id: wi_id,
             project_id: Some(row_pid),
