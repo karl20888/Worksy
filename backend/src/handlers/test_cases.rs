@@ -18,10 +18,9 @@ use crate::{
     entity::{
         project,
         project_member::{ROLE_OWNER, ROLE_PM, ROLE_QA},
-        requirement::is_valid_priority,
         test_case::{self, is_valid_status, STATUS_ACTIVE, STATUS_ARCHIVED},
         test_case_story_link,
-        work_item::{self, TYPE_STORY},
+        work_item::{self, TYPE_STORY, is_valid_priority},
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},

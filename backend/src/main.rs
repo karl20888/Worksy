@@ -145,55 +145,6 @@ async fn main() -> anyhow::Result<()> {
             "/work-item-links/:link_id",
             axum::routing::delete(handlers::work_item_links::delete_link),
         )
-        // requirements
-        .route(
-            "/projects/:id/requirements",
-            get(handlers::requirements::list_requirements)
-                .post(handlers::requirements::create_requirement),
-        )
-        .route(
-            "/requirements/:id",
-            get(handlers::requirements::get_requirement)
-                .patch(handlers::requirements::update_requirement)
-                .delete(handlers::requirements::delete_requirement),
-        )
-        .route(
-            "/requirements/:id/submit",
-            post(handlers::requirements::submit_requirement),
-        )
-        .route(
-            "/requirements/:id/approve",
-            post(handlers::requirements::approve_requirement),
-        )
-        .route(
-            "/requirements/:id/reject",
-            post(handlers::requirements::reject_requirement),
-        )
-        .route(
-            "/requirements/:id/archive",
-            post(handlers::requirements::archive_requirement),
-        )
-        .route(
-            "/requirements/:id/reopen",
-            post(handlers::requirements::reopen_requirement),
-        )
-        .route(
-            "/requirements/:id/reviews",
-            get(handlers::requirements::list_reviews),
-        )
-        .route(
-            "/requirements/:id/links",
-            get(handlers::requirements::list_requirement_links)
-                .post(handlers::requirements::add_requirement_link),
-        )
-        .route(
-            "/requirements/:req_id/links/:wi_id",
-            axum::routing::delete(handlers::requirements::remove_requirement_link),
-        )
-        .route(
-            "/work-items/:id/requirements",
-            get(handlers::requirements::list_work_item_requirements),
-        )
         // test cases
         .route(
             "/projects/:id/test-cases",
@@ -244,15 +195,6 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/test-runs/:id/create-bug",
             post(handlers::test_runs::create_bug_from_run),
-        )
-        // project wiki
-        .route(
-            "/projects/:id/wiki/pages",
-            get(handlers::wiki::list_wiki_pages),
-        )
-        .route(
-            "/projects/:id/wiki/pages/:slug",
-            patch(handlers::wiki::update_wiki_page),
         )
         // documents
         .route(
