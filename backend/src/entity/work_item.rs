@@ -144,6 +144,7 @@ pub const BUG_STATUS_IN_PROGRESS: &str = "in_progress";
 pub const BUG_STATUS_FIXED: &str = "fixed";
 pub const BUG_STATUS_VERIFIED: &str = "verified";
 pub const BUG_STATUS_CLOSED: &str = "closed";
+#[allow(dead_code)]
 pub const ALL_BUG_STATUSES: &[&str] = &[
     BUG_STATUS_OPEN,
     BUG_STATUS_IN_PROGRESS,
@@ -152,6 +153,7 @@ pub const ALL_BUG_STATUSES: &[&str] = &[
     BUG_STATUS_CLOSED,
 ];
 
+#[allow(dead_code)]
 pub fn is_valid_bug_status(s: &str) -> bool {
     ALL_BUG_STATUSES.contains(&s)
 }
