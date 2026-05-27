@@ -50,11 +50,6 @@ import {
 } from '@/api/attachments'
 import CommentSection from '@/components/CommentSection.vue'
 import WorkItemLinksSection from '@/components/WorkItemLinksSection.vue'
-import {
-  listWorkItemRequirements,
-  REQUIREMENT_STATUS_META,
-  type LinkedRequirement,
-} from '@/api/requirements'
 import { UiButton, UiDateRange, UiDrawer, UiInput, UiSelect, UiTextarea, type SelectOption } from '@/ui'
 
 const props = defineProps<{
@@ -87,8 +82,6 @@ const attachments = ref<Attachment[]>([])
 const attachmentsLoading = ref(false)
 const uploading = ref(false)
 
-const linkedRequirements = ref<LinkedRequirement[]>([])
-
 const bugExtras = ref<BugExtras | null>(null)
 const linkedTestCases = ref<LinkedTestCase[]>([])
 const showBugTransition = ref(false)
@@ -120,18 +113,6 @@ const form = reactive({
   os: '' as string,
   browser: '' as string,
 })
-
-async function loadLinkedRequirements() {
-  if (props.editingId && form.type === 'story') {
-    try {
-      linkedRequirements.value = await listWorkItemRequirements(props.editingId)
-    } catch {
-      linkedRequirements.value = []
-    }
-  } else {
-    linkedRequirements.value = []
-  }
-}
 
 async function loadBugInfo() {
   if (!props.editingId || form.type !== 'bug') {
@@ -224,7 +205,6 @@ async function reset() {
   form.os = ''
   form.browser = ''
   attachments.value = []
-  linkedRequirements.value = []
   bugExtras.value = null
   linkedTestCases.value = []
   parentSnapshot.value = null
@@ -309,7 +289,6 @@ async function loadEdit(id: number) {
   if (loadedWi && loadedWi.type === 'story') {
     await loadStoryChildren(loadedWi.id, loadedWi.project_id)
   }
-  await loadLinkedRequirements()
   await loadBugInfo()
 }
 
@@ -1026,39 +1005,6 @@ const openProxy = computed({
             </div>
           </template>
         </form>
-
-        <section
-          v-if="isEdit && form.type === 'story' && linkedRequirements.length > 0"
-          class="border-t border-[var(--color-border)] pt-4 mt-5"
-        >
-          <h4 class="text-sm text-[var(--color-text-muted)] mb-2">
-            被这些需求关联 ({{ linkedRequirements.length }}):
-          </h4>
-          <ul class="space-y-1 list-none p-0 m-0">
-            <li
-              v-for="r in linkedRequirements"
-              :key="r.requirement_id"
-              class="flex items-center gap-2 text-sm"
-            >
-              <span class="font-mono text-xs text-[var(--color-text-muted)]">{{ r.key }}</span>
-              <RouterLink
-                :to="{
-                  name: 'project-requirement-detail',
-                  params: { id: String(route.params.id), reqId: r.requirement_id },
-                }"
-                class="text-[var(--color-primary)] hover:underline flex-1"
-              >
-                {{ r.title }}
-              </RouterLink>
-              <span
-                class="px-2 py-0.5 rounded text-xs"
-                :class="REQUIREMENT_STATUS_META[r.status].color"
-              >
-                {{ REQUIREMENT_STATUS_META[r.status].label }}
-              </span>
-            </li>
-          </ul>
-        </section>
 
         <!-- ============ Bug 状态机操作 ============ -->
         <section

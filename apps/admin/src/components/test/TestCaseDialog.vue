@@ -7,10 +7,10 @@ import {
   createTestCase,
   getTestCase,
   updateTestCase,
+  type Priority,
   type TestCase,
   type TestStep,
 } from '@/api/testCases'
-import type { Priority } from '@/api/requirements'
 
 const props = defineProps<{
   modelValue: boolean
