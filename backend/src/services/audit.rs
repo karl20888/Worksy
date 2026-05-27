@@ -56,13 +56,6 @@ pub const ACTION_WORK_ITEM_UPDATE: &str = "work_item.update";
 pub const ACTION_WORK_ITEM_STATUS_CHANGE: &str = "work_item.status_change";
 pub const ACTION_WORK_ITEM_DELETE: &str = "work_item.delete";
 
-pub const ACTION_REQUIREMENT_CREATE: &str = "requirement.create";
-pub const ACTION_REQUIREMENT_UPDATE: &str = "requirement.update";
-pub const ACTION_REQUIREMENT_DELETE: &str = "requirement.delete";
-pub const ACTION_REQUIREMENT_TRANSITION: &str = "requirement.transition";
-pub const ACTION_REQUIREMENT_LINK: &str = "requirement.link";
-pub const ACTION_REQUIREMENT_UNLINK: &str = "requirement.unlink";
-
 pub const ACTION_TEST_CASE_CREATE: &str = "test_case.create";
 pub const ACTION_TEST_CASE_UPDATE: &str = "test_case.update";
 pub const ACTION_TEST_CASE_DELETE: &str = "test_case.delete";
@@ -76,7 +69,8 @@ pub const ACTION_TEST_RUN_UPDATE: &str = "test_run.update";
 
 pub const ACTION_BUG_TRANSITION: &str = "bug.transition";
 
-pub const ACTION_WIKI_UPDATE: &str = "wiki.update";
+pub const ACTION_WORK_ITEM_REVIEW_SUBMIT: &str = "work_item.review.submit";
+pub const ACTION_WORK_ITEM_REVIEW_APPROVE: &str = "work_item.review.approve";
 
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
 pub const ACTION_DOCUMENT_UPDATE: &str = "document.update";
@@ -93,10 +87,8 @@ pub const TARGET_PROJECT: &str = "project";
 pub const TARGET_MEMBER: &str = "member";
 pub const TARGET_ITERATION: &str = "iteration";
 pub const TARGET_WORK_ITEM: &str = "work_item";
-pub const TARGET_REQUIREMENT: &str = "requirement";
 pub const TARGET_DOCUMENT: &str = "document";
 pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
-pub const TARGET_WIKI_PAGE: &str = "wiki_page";
 pub const TARGET_TEST_CASE: &str = "test_case";
 pub const TARGET_TEST_RUN: &str = "test_run";

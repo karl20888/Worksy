@@ -1,5 +1,6 @@
 import client from './client'
-import type { Priority } from './requirements'
+
+export type Priority = 'p0' | 'p1' | 'p2' | 'p3'
 
 export type TestCaseStatus = 'active' | 'archived'
 

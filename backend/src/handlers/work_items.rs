@@ -104,6 +104,7 @@ pub struct WorkItemView {
     pub due_date: Option<NaiveDate>,
     pub extras: JsonValue,
     pub bug_status: Option<String>,
+    pub review_status: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -131,6 +132,7 @@ impl From<work_item::Model> for WorkItemView {
             due_date: m.due_date,
             extras: m.extras,
             bug_status: m.bug_status,
+            review_status: m.review_status,
             created_at: m.created_at.to_rfc3339(),
             updated_at: m.updated_at.to_rfc3339(),
         }

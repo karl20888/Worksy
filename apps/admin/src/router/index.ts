@@ -1,169 +1,93 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
+// 所有路由组件改为同步 import：
+// WSL2 + Chrome 场景下 Vite 拆出来的 dynamic chunk 经常触发
+// net::ERR_CACHE_READ_FAILURE，整条路由链 fail。Worksy 是内网工具，
+// 首屏多吃一点 bundle 体积换永不再爆，划算。
+import AuthLayout from '@/layouts/AuthLayout.vue'
+import DefaultLayout from '@/layouts/DefaultLayout.vue'
+import Login from '@/views/auth/Login.vue'
+import Register from '@/views/auth/Register.vue'
+import Workspace from '@/views/workspace/Index.vue'
+import ProjectList from '@/views/project/ProjectList.vue'
+import WorkItemPage from '@/views/WorkItemPage.vue'
+
+import DashboardLayout from '@/views/dashboard/DashboardLayout.vue'
+import BossOverview from '@/views/dashboard/BossOverview.vue'
+import BossGantt from '@/views/dashboard/BossGantt.vue'
+import BurndownView from '@/views/dashboard/BurndownView.vue'
+import VelocityView from '@/views/dashboard/VelocityView.vue'
+import AuditOverview from '@/views/dashboard/AuditOverview.vue'
+import MailQueue from '@/views/dashboard/MailQueue.vue'
+
+import ProjectLayout from '@/views/project/ProjectLayout.vue'
+import ProjectOverview from '@/views/project/ProjectOverview.vue'
+import ProjectBoard from '@/views/project/ProjectBoard.vue'
+import ProjectWorkItems from '@/views/project/ProjectWorkItems.vue'
+import ProjectIterations from '@/views/project/ProjectIterations.vue'
+import ProjectTestCases from '@/views/project/ProjectTestCases.vue'
+import TestCaseDetail from '@/views/project/TestCaseDetail.vue'
+import ProjectTestRuns from '@/views/project/ProjectTestRuns.vue'
+import ProjectDocs from '@/views/project/ProjectDocs.vue'
+import ProjectGantt from '@/views/project/ProjectGantt.vue'
+import ProjectMembers from '@/views/project/ProjectMembers.vue'
+import ProjectActivity from '@/views/project/ProjectActivity.vue'
+import ProjectSettings from '@/views/project/ProjectSettings.vue'
+
 const routes: RouteRecordRaw[] = [
   {
     path: '/auth',
-    component: () => import('@/layouts/AuthLayout.vue'),
+    component: AuthLayout,
     meta: { public: true },
     children: [
       { path: '', redirect: '/auth/login' },
-      {
-        path: 'login',
-        name: 'login',
-        component: () => import('@/views/auth/Login.vue'),
-      },
-      {
-        path: 'register',
-        name: 'register',
-        component: () => import('@/views/auth/Register.vue'),
-      },
+      { path: 'login', name: 'login', component: Login },
+      { path: 'register', name: 'register', component: Register },
     ],
   },
   {
     path: '/',
-    component: () => import('@/layouts/DefaultLayout.vue'),
+    component: DefaultLayout,
     children: [
-      {
-        path: '',
-        name: 'workspace',
-        component: () => import('@/views/workspace/Index.vue'),
-      },
-      {
-        path: 'projects',
-        name: 'projects',
-        component: () => import('@/views/project/ProjectList.vue'),
-      },
-      {
-        path: 'work-items/:id',
-        name: 'work-item-page',
-        component: () => import('@/views/WorkItemPage.vue'),
-      },
+      { path: '', name: 'workspace', component: Workspace },
+      { path: 'projects', name: 'projects', component: ProjectList },
+      { path: 'work-items/:id', name: 'work-item-page', component: WorkItemPage },
       {
         path: 'dashboard',
-        component: () => import('@/views/dashboard/DashboardLayout.vue'),
+        component: DashboardLayout,
         children: [
           { path: '', redirect: { name: 'dashboard-overview' } },
-          {
-            path: 'overview',
-            name: 'dashboard-overview',
-            component: () => import('@/views/dashboard/BossOverview.vue'),
-          },
-          {
-            path: 'gantt',
-            name: 'dashboard-gantt',
-            component: () => import('@/views/dashboard/BossGantt.vue'),
-          },
-          {
-            path: 'burndown',
-            name: 'dashboard-burndown',
-            component: () => import('@/views/dashboard/BurndownView.vue'),
-          },
-          {
-            path: 'velocity',
-            name: 'dashboard-velocity',
-            component: () => import('@/views/dashboard/VelocityView.vue'),
-          },
-          {
-            path: 'audit',
-            name: 'dashboard-audit',
-            component: () => import('@/views/dashboard/AuditOverview.vue'),
-          },
-          {
-            path: 'mail',
-            name: 'dashboard-mail',
-            component: () => import('@/views/dashboard/MailQueue.vue'),
-          },
+          { path: 'overview', name: 'dashboard-overview', component: BossOverview },
+          { path: 'gantt', name: 'dashboard-gantt', component: BossGantt },
+          { path: 'burndown', name: 'dashboard-burndown', component: BurndownView },
+          { path: 'velocity', name: 'dashboard-velocity', component: VelocityView },
+          { path: 'audit', name: 'dashboard-audit', component: AuditOverview },
+          { path: 'mail', name: 'dashboard-mail', component: MailQueue },
         ],
       },
       {
         path: 'projects/:id',
-        component: () => import('@/views/project/ProjectLayout.vue'),
+        component: ProjectLayout,
         children: [
           { path: '', redirect: { name: 'project-overview' } },
-          {
-            path: 'overview',
-            name: 'project-overview',
-            component: () => import('@/views/project/ProjectOverview.vue'),
-          },
-          {
-            path: 'board',
-            name: 'project-board',
-            component: () => import('@/views/project/ProjectBoard.vue'),
-          },
-          {
-            path: 'list',
-            name: 'project-list',
-            component: () => import('@/views/project/ProjectWorkItems.vue'),
-          },
-          {
-            path: 'requirements',
-            name: 'project-requirements',
-            component: () => import('@/views/project/ProjectRequirements.vue'),
-          },
-          {
-            path: 'requirements/:reqId',
-            name: 'project-requirement-detail',
-            component: () => import('@/views/project/RequirementDetail.vue'),
-            props: true,
-          },
-          {
-            path: 'iterations',
-            name: 'project-iterations',
-            component: () => import('@/views/project/ProjectIterations.vue'),
-          },
-          {
-            path: 'test-cases',
-            name: 'project-test-cases',
-            component: () => import('@/views/project/ProjectTestCases.vue'),
-          },
+          { path: 'overview', name: 'project-overview', component: ProjectOverview },
+          { path: 'board', name: 'project-board', component: ProjectBoard },
+          { path: 'list', name: 'project-list', component: ProjectWorkItems },
+          { path: 'iterations', name: 'project-iterations', component: ProjectIterations },
+          { path: 'test-cases', name: 'project-test-cases', component: ProjectTestCases },
           {
             path: 'test-cases/:tcId',
             name: 'project-test-case-detail',
-            component: () => import('@/views/project/TestCaseDetail.vue'),
+            component: TestCaseDetail,
             props: true,
           },
-          {
-            path: 'test-runs',
-            name: 'project-test-runs',
-            component: () => import('@/views/project/ProjectTestRuns.vue'),
-          },
-          {
-            path: 'docs',
-            name: 'project-docs',
-            component: () => import('@/views/project/ProjectDocs.vue'),
-          },
-          {
-            path: 'wiki',
-            name: 'project-wiki',
-            redirect: (to) => ({ name: 'project-wiki-page', params: { ...to.params, slug: 'vision' } }),
-          },
-          {
-            path: 'wiki/:slug',
-            name: 'project-wiki-page',
-            component: () => import('@/views/project/ProjectWiki.vue'),
-            props: true,
-          },
-          {
-            path: 'gantt',
-            name: 'project-gantt',
-            component: () => import('@/views/project/ProjectGantt.vue'),
-          },
-          {
-            path: 'members',
-            name: 'project-members',
-            component: () => import('@/views/project/ProjectMembers.vue'),
-          },
-          {
-            path: 'activity',
-            name: 'project-activity',
-            component: () => import('@/views/project/ProjectActivity.vue'),
-          },
-          {
-            path: 'settings',
-            name: 'project-settings',
-            component: () => import('@/views/project/ProjectSettings.vue'),
-          },
+          { path: 'test-runs', name: 'project-test-runs', component: ProjectTestRuns },
+          { path: 'docs', name: 'project-docs', component: ProjectDocs },
+          { path: 'gantt', name: 'project-gantt', component: ProjectGantt },
+          { path: 'members', name: 'project-members', component: ProjectMembers },
+          { path: 'activity', name: 'project-activity', component: ProjectActivity },
+          { path: 'settings', name: 'project-settings', component: ProjectSettings },
         ],
       },
     ],

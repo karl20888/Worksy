@@ -37,6 +37,7 @@ export interface WorkItem {
   due_date: string | null
   extras: Record<string, unknown>
   bug_status: BugStatus | null
+  review_status: ReviewStatus | null
   created_at: string
   updated_at: string
 }
@@ -143,6 +144,25 @@ export const PRIORITY_META: Record<WorkItemPriority, { label: string; color: str
 }
 
 export const STATUS_ORDER: WorkItemStatus[] = ['backlog', 'doing', 'reviewing', 'done']
+
+// ============ Story 评审状态机（iter/4） ============
+
+export type ReviewStatus = 'pending' | 'approved'
+
+export const REVIEW_STATUS_META: Record<ReviewStatus, { label: string; color: string }> = {
+  pending:  { label: '待审核', color: 'bg-amber-200 text-amber-800' },
+  approved: { label: '已审核', color: 'bg-emerald-200 text-emerald-800' },
+}
+
+export async function submitReview(wiId: number): Promise<{ review_status: ReviewStatus }> {
+  const { data } = await client.post<{ review_status: ReviewStatus }>(`/work-items/${wiId}/review/submit`)
+  return data
+}
+
+export async function approveReview(wiId: number): Promise<{ review_status: ReviewStatus }> {
+  const { data } = await client.post<{ review_status: ReviewStatus }>(`/work-items/${wiId}/review/approve`)
+  return data
+}
 
 // ============ Bug 专属状态机（iter/2） ============
 

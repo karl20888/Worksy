@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { toast, confirmDialog, promptDialog } from '@/ui'
 import {
   AlertTriangle,
@@ -10,9 +10,8 @@ import {
   Plus,
   X,
 } from 'lucide-vue-next'
-
-const RichEditor = defineAsyncComponent(() => import('@/components/rich/RichEditor.vue'))
-const RichViewer = defineAsyncComponent(() => import('@/components/rich/RichViewer.vue'))
+import RichEditor from '@/components/rich/RichEditor.vue'
+import RichViewer from '@/components/rich/RichViewer.vue'
 
 import { useProjectStore } from '@/stores/project'
 import CommentSection from '@/components/CommentSection.vue'

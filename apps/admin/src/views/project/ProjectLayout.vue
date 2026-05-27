@@ -23,8 +23,6 @@ watch(
 )
 
 const TAB_ALIAS: Record<string, string> = {
-  'project-requirement-detail': 'project-requirements',
-  'project-wiki-page': 'project-wiki',
   'project-test-case-detail': 'project-test-cases',
 }
 
@@ -38,12 +36,10 @@ const TAB_ITEMS = computed(() => {
     { value: 'project-overview',     label: '概览' },
     { value: 'project-board',        label: '看板' },
     { value: 'project-list',         label: '列表' },
-    { value: 'project-requirements', label: '产品需求' },
     { value: 'project-test-cases',   label: '测试用例' },
     { value: 'project-test-runs',    label: '测试执行' },
     { value: 'project-gantt',        label: '甘特' },
     { value: 'project-docs',         label: '文档' },
-    { value: 'project-wiki',         label: '产品 Wiki' },
     { value: 'project-members',      label: '成员' },
     { value: 'project-activity',     label: '动态' },
   ]
@@ -61,12 +57,10 @@ const TAB_BINDINGS: Record<string, { name: string; label: string }> = {
   o: { name: 'project-overview',     label: '概览' },
   b: { name: 'project-board',        label: '看板' },
   l: { name: 'project-list',         label: '列表' },
-  r: { name: 'project-requirements', label: '产品需求' },
   t: { name: 'project-test-cases',   label: '测试用例' },
   e: { name: 'project-test-runs',    label: '测试执行' },
   g: { name: 'project-gantt',        label: '甘特' },
   d: { name: 'project-docs',         label: '文档' },
-  w: { name: 'project-wiki',         label: '产品 Wiki' },
   m: { name: 'project-members',      label: '成员' },
   a: { name: 'project-activity',     label: '动态' },
   s: { name: 'project-settings',     label: '设置' },

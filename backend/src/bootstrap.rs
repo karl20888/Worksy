@@ -231,6 +231,20 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
                 ELSE 'open'
               END
            WHERE type = 'bug' AND bug_status IS NULL"#,
+
+        // ============ P8 iter/4 撤回 iter/1 + 加 review_status ============
+        // 注意 FK 顺序：先删子表（reviews/revisions/links），再删主表（requirements）
+        "DROP TABLE IF EXISTS requirement_story_links",
+        "DROP TABLE IF EXISTS requirement_reviews",
+        "DROP TABLE IF EXISTS requirement_revisions",
+        "DROP TABLE IF EXISTS requirements",
+        "DROP TABLE IF EXISTS wiki_pages",
+
+        // 删 projects.next_requirement_seq 列
+        "ALTER TABLE projects DROP COLUMN IF EXISTS next_requirement_seq",
+
+        // work_items 加 review_status（pending / approved，NULL=未提交评审）
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS review_status VARCHAR(16)",
     ];
 
     for sql in migrations {

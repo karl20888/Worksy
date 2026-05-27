@@ -21,12 +21,12 @@ use crate::{
     },
     entity::{
         attachment::{
-            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_REQUIREMENT, TARGET_TEST_CASE,
-            TARGET_TEST_RUN, TARGET_WIKI_PAGE, TARGET_WORK_ITEM,
+            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_TEST_CASE, TARGET_TEST_RUN,
+            TARGET_WORK_ITEM,
         },
         document,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
-        requirement, test_case, test_run, wiki_page, work_item,
+        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_QA},
+        test_case, test_run, work_item,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -114,22 +114,6 @@ async fn resolve_project_id(
                 .ok_or(ApiError::NotFound("文档"))?;
             Ok(doc.project_id)
         }
-        TARGET_REQUIREMENT => {
-            let req = requirement::Entity::find_by_id(target_id)
-                .filter(requirement::Column::DeletedAt.is_null())
-                .one(&state.db)
-                .await?
-                .ok_or(ApiError::NotFound("需求"))?;
-            Ok(req.project_id)
-        }
-        TARGET_WIKI_PAGE => {
-            let wp = wiki_page::Entity::find_by_id(target_id)
-                .filter(wiki_page::Column::DeletedAt.is_null())
-                .one(&state.db)
-                .await?
-                .ok_or(ApiError::NotFound("Wiki 页面"))?;
-            Ok(wp.project_id)
-        }
         TARGET_TEST_CASE => {
             let tc = test_case::Entity::find_by_id(target_id)
                 .filter(test_case::Column::DeletedAt.is_null())
@@ -195,17 +179,8 @@ pub async fn upload_attachment(
     let project_id = resolve_project_id(&state, &q.target_type, q.target_id).await?;
     ensure_member(&state.db, project_id, &user).await?;
 
-    // 对受保护类目(需求 / Wiki)额外做角色门槛
+    // 对测试类目(测试用例 / 执行记录)额外做角色门槛
     match q.target_type.as_str() {
-        TARGET_REQUIREMENT | TARGET_WIKI_PAGE => {
-            ensure_role_in(
-                &state.db,
-                project_id,
-                &user,
-                &[ROLE_OWNER, ROLE_PM, ROLE_PO],
-            )
-            .await?;
-        }
         TARGET_TEST_CASE | TARGET_TEST_RUN => {
             ensure_role_in(
                 &state.db,

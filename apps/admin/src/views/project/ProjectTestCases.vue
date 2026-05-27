@@ -7,10 +7,10 @@ import { TestCaseDialog } from '@/components/test'
 import {
   listTestCases,
   TEST_CASE_STATUS_META,
+  type Priority,
   type TestCase,
   type TestCaseStatus,
 } from '@/api/testCases'
-import type { Priority } from '@/api/requirements'
 
 const route = useRoute()
 const router = useRouter()
