@@ -179,7 +179,7 @@ pub async fn upload_attachment(
     let project_id = resolve_project_id(&state, &q.target_type, q.target_id).await?;
     ensure_member(&state.db, project_id, &user).await?;
 
-    // 对受保护类目(需求 / Wiki)额外做角色门槛
+    // 对测试类目(测试用例 / 执行记录)额外做角色门槛
     match q.target_type.as_str() {
         TARGET_TEST_CASE | TARGET_TEST_RUN => {
             ensure_role_in(
