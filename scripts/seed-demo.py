@@ -152,37 +152,6 @@ WORK_ITEM_TEMPLATES = {
 STATUS_DISTRIBUTION = ["done"] * 40 + ["doing"] * 20 + ["reviewing"] * 15 + ["backlog"] * 25
 BUG_SEVERITIES = ["blocker", "critical", "major", "minor", "trivial"]
 
-# 每个项目的 demo 产品需求 (title, priority, content_md, target_status)
-DEMO_REQUIREMENTS: dict[str, list[tuple[str, str, str, str]]] = {
-    "FE": [
-        ("用户中心改版 PRD", "p1",
-         "## 背景\n用户中心首页信息密度过高，需重新设计...\n\n## 目标\n降低关键操作的视觉成本",
-         "approved"),
-        ("暗色主题切换", "p2",
-         "## 背景\n持续办公场景下需要暗色主题支持...\n\n## 关键点\n- 主题持久化\n- 系统跟随",
-         "reviewing"),
-    ],
-    "BE": [
-        ("审计日志接口", "p1",
-         "## 背景\n合规需要，所有写操作需可追溯\n\n## API\n`GET /audit-logs?actor=&action=&since=`",
-         "approved"),
-    ],
-    "MOB": [
-        ("扫码登录方案", "p1",
-         "## 背景\n移动端需要快速登录入口\n\n## 流程\nWeb 端展示二维码 → 移动端扫码确认 → Web 端登录态生效",
-         "draft"),
-    ],
-}
-
-# 每个项目的 Wiki vision 页 demo 内容
-DEMO_WIKI_VISION: dict[str, str] = {
-    "FE":   "## 产品定位\n面向小团队的 Web 前端协作模块，以工程效率与设计一致性为核心",
-    "BE":   "## 产品定位\nWorksy 后端 API 服务，提供敏捷协作的数据底座",
-    "MOB":  "## 产品定位\nWorksy 移动端，聚焦看板查看与通知响应",
-    "DSGN": "## 产品定位\nWorksy 设计中台，统一组件库与设计语言",
-    "OPS":  "## 产品定位\nWorksy 平台运营，负责上线、监控与告警",
-}
-
 # 每个项目的 demo 测试用例：(title, priority, module, preconditions, [(action, expected), ...], postconditions)
 DEMO_TEST_CASES: dict[str, list[tuple[str, str, str, str, list[tuple[str, str]], str]]] = {
     "FE": [
@@ -496,49 +465,6 @@ def shift_done_updated_at(project_id: int):
     psql(sql)
 
 
-def ensure_requirement(token: str, project_id: int, project_key: str,
-                       title: str, priority: str, content: str,
-                       target_status: str) -> None:
-    """创建一条产品需求，并按目标状态推进流转链；同名已存在则跳过。"""
-    # 幂等检查：列出当前需求，若标题相同则跳过
-    code, existing = http("GET", f"/projects/{project_id}/requirements", token=token)
-    if code == 200 and existing:
-        if any(r.get("title") == title for r in existing):
-            print(f"  ⏩ requirement '{title}' 已存在，跳过")
-            return
-
-    # 1) 先建草稿
-    code, body = http("POST", f"/projects/{project_id}/requirements", token=token,
-                      body={"title": title, "content": content, "priority": priority})
-    if code != 200:
-        print(f"  ⚠ create requirement '{title}' failed: {code} {body}")
-        return
-    req_id = body["id"]
-    req_key = body.get("key", f"{project_key}-REQ-?")
-    print(f"  ✓ requirement {req_key} 已创建 (draft)")
-
-    # 2) 按目标状态走流转链
-    if target_status in ("reviewing", "approved", "archived"):
-        http("POST", f"/requirements/{req_id}/submit", token=token, body={})
-    if target_status in ("approved", "archived"):
-        http("POST", f"/requirements/{req_id}/approve", token=token, body={})
-    if target_status == "archived":
-        http("POST", f"/requirements/{req_id}/archive", token=token, body={})
-
-
-def ensure_wiki_vision(token: str, project_id: int, content: str) -> None:
-    """触发 wiki 页面 lazy-init，并写入 vision 页内容。"""
-    # GET 触发 5 个默认页的懒初始化
-    http("GET", f"/projects/{project_id}/wiki/pages", token=token)
-    # PATCH vision 页
-    code, body = http("PATCH", f"/projects/{project_id}/wiki/pages/vision",
-                      token=token, body={"content": content})
-    if code == 200:
-        print(f"  ✓ wiki vision 已写入")
-    else:
-        print(f"  ⚠ wiki vision 写入失败: {code} {body}")
-
-
 def ensure_test_case(token: str, project_id: int, project_key: str,
                      title: str, priority: str, module: str,
                      preconditions: str, steps: list[tuple[str, str]],
@@ -669,14 +595,6 @@ def main():
         total_wi += len(created)
         shift_done_updated_at(pid)
         seed_documents(admin_token, pid, key)
-
-        # iter/1 demo: 产品需求
-        for title, priority, content, target_status in DEMO_REQUIREMENTS.get(key, []):
-            ensure_requirement(admin_token, pid, key, title, priority, content, target_status)
-
-        # iter/1 demo: Wiki vision
-        if key in DEMO_WIKI_VISION:
-            ensure_wiki_vision(admin_token, pid, DEMO_WIKI_VISION[key])
 
         # iter/2 demo: 测试用例 + run + Bug 状态机演示
         for tc_tuple in DEMO_TEST_CASES.get(key, []):
