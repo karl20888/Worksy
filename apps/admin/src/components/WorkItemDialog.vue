@@ -28,11 +28,15 @@ import {
   STORY_POINTS,
   TYPE_META,
   BUG_STATUS_META,
+  REVIEW_STATUS_META,
   getBugExtras,
+  submitReview,
+  approveReview,
   type BugAction,
   type BugExtras,
   type BugStatus,
   type DodChecklistItem,
+  type ReviewStatus,
   type WorkItem,
   type WorkItemPriority,
   type WorkItemStatus,
@@ -86,6 +90,35 @@ const bugExtras = ref<BugExtras | null>(null)
 const linkedTestCases = ref<LinkedTestCase[]>([])
 const showBugTransition = ref(false)
 const bugTransitionAction = ref<BugAction | null>(null)
+
+/** 当前编辑的 WorkItem 快照（用于读 review_status / 后续可能扩展的字段） */
+const loadedWi = ref<WorkItem | null>(null)
+
+const currentReviewStatus = computed<ReviewStatus | null>(
+  () => (loadedWi.value?.review_status as ReviewStatus | null) ?? null,
+)
+
+async function onSubmitReview() {
+  if (!props.editingId) return
+  try {
+    const r = await submitReview(props.editingId)
+    toast.success('已提交审核')
+    if (loadedWi.value) loadedWi.value.review_status = r.review_status
+  } catch {
+    toast.error('提交审核失败')
+  }
+}
+
+async function onApproveReview() {
+  if (!props.editingId) return
+  try {
+    const r = await approveReview(props.editingId)
+    toast.success('已审核通过')
+    if (loadedWi.value) loadedWi.value.review_status = r.review_status
+  } catch {
+    toast.error('审核失败(可能权限不足,仅 owner/pm 可批准)')
+  }
+}
 
 const form = reactive({
   type: 'task' as WorkItemType,
@@ -208,6 +241,7 @@ async function reset() {
   bugExtras.value = null
   linkedTestCases.value = []
   parentSnapshot.value = null
+  loadedWi.value = null
 
   // 根据父类型推断默认创建类型：story → task；否则跟随 defaultType / 'task'
   let defaultType: WorkItemType = props.defaultType ?? 'task'
@@ -246,10 +280,10 @@ async function loadEdit(id: number) {
   loading.value = true
   parentSnapshot.value = null
   storyChildren.value = []
-  let loadedWi: WorkItem | null = null
+  loadedWi.value = null
   try {
     const wi = await getWorkItem(id)
-    loadedWi = wi
+    loadedWi.value = wi
     currentKey.value = wi.key
     form.type = wi.type
     form.title = wi.title
@@ -286,8 +320,8 @@ async function loadEdit(id: number) {
     loading.value = false
   }
   await refreshAttachments(id)
-  if (loadedWi && loadedWi.type === 'story') {
-    await loadStoryChildren(loadedWi.id, loadedWi.project_id)
+  if (loadedWi.value && loadedWi.value.type === 'story') {
+    await loadStoryChildren(loadedWi.value.id, loadedWi.value.project_id)
   }
   await loadBugInfo()
 }
@@ -794,6 +828,43 @@ const openProxy = computed({
             </div>
           </template>
 
+
+          <!-- Story 专属：评审区段 -->
+          <section
+            v-if="isEdit && form.type === 'story'"
+            class="border-t border-[var(--color-border)] pt-4 mt-1"
+          >
+            <div class="flex items-center gap-2">
+              <h4 class="text-sm font-medium m-0">评审</h4>
+              <span
+                v-if="currentReviewStatus"
+                class="px-2 py-0.5 rounded text-xs"
+                :class="REVIEW_STATUS_META[currentReviewStatus].color"
+              >
+                {{ REVIEW_STATUS_META[currentReviewStatus].label }}
+              </span>
+              <span v-else class="text-xs text-[var(--color-text-faint)]">未提交</span>
+
+              <div class="flex-1" />
+
+              <UiButton
+                v-if="currentReviewStatus !== 'pending'"
+                size="sm"
+                variant="primary"
+                @click="onSubmitReview"
+              >
+                {{ currentReviewStatus === 'approved' ? '重新提交' : '提交审核' }}
+              </UiButton>
+              <UiButton
+                v-if="currentReviewStatus === 'pending'"
+                size="sm"
+                variant="primary"
+                @click="onApproveReview"
+              >
+                标为已审
+              </UiButton>
+            </div>
+          </section>
 
           <!-- Story 专属：子任务 / Bug 清单 -->
           <template v-if="isEdit && form.type === 'story'">

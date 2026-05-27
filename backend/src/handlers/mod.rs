@@ -17,3 +17,4 @@ pub mod test_runs;
 pub mod uploads;
 pub mod work_item_links;
 pub mod work_items;
+pub mod work_items_review;

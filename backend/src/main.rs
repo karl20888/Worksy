@@ -135,6 +135,15 @@ async fn main() -> anyhow::Result<()> {
             "/work-items/:id/bug-extras",
             get(handlers::bugs::get_bug_extras),
         )
+        // story review state machine
+        .route(
+            "/work-items/:id/review/submit",
+            post(handlers::work_items_review::submit_review),
+        )
+        .route(
+            "/work-items/:id/review/approve",
+            post(handlers::work_items_review::approve_review),
+        )
         // work item links
         .route(
             "/work-items/:id/links",

@@ -190,8 +190,10 @@ pub fn bug_action_to_target(action: &str) -> Option<&'static str> {
 // ============ 评审状态(iter/4) ============
 pub const REVIEW_PENDING: &str = "pending";
 pub const REVIEW_APPROVED: &str = "approved";
+#[allow(dead_code)]
 pub const ALL_REVIEW_STATUSES: &[&str] = &[REVIEW_PENDING, REVIEW_APPROVED];
 
+#[allow(dead_code)]
 pub fn is_valid_review_status(s: &str) -> bool {
     ALL_REVIEW_STATUSES.contains(&s)
 }
