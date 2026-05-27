@@ -24,7 +24,7 @@ const props = defineProps<{
 const router = useRouter()
 const linked = ref<LinkedDrawing[]>([])
 const candidates = ref<DrawingListItem[]>([])
-const selectedToAdd = ref<string>('')
+const selectedToAdd = ref<string | null>(null)
 
 async function loadLinked() {
   if (!props.targetId) {
@@ -62,18 +62,17 @@ watch(
 
 const linkedIds = computed(() => new Set(linked.value.map((l) => l.drawing_id)))
 
-const availableOptions = computed<SelectOption[]>(() => [
-  { value: '', label: '选择要关联的画板...' },
-  ...candidates.value
+const availableOptions = computed<SelectOption[]>(() =>
+  candidates.value
     .filter((c) => !linkedIds.value.has(c.id))
     .map((c) => ({ value: String(c.id), label: `${c.key} ${c.title}` })),
-])
+)
 
 async function onAdd() {
   if (!selectedToAdd.value) return
   await addDrawingLink(Number(selectedToAdd.value), props.targetType, props.targetId)
   toast.success('已关联')
-  selectedToAdd.value = ''
+  selectedToAdd.value = null
   loadLinked()
 }
 
@@ -134,8 +133,13 @@ function gotoDetail(d: LinkedDrawing) {
     </div>
 
     <div class="flex gap-2 items-center">
-      <UiSelect v-model="selectedToAdd" :options="availableOptions" class="flex-1" />
-      <UiButton variant="primary" @click="onAdd">
+      <UiSelect
+        v-model="selectedToAdd"
+        :options="availableOptions"
+        placeholder="选择要关联的画板..."
+        class="flex-1"
+      />
+      <UiButton variant="primary" :disabled="!selectedToAdd" @click="onAdd">
         <Plus :size="12" /> 关联
       </UiButton>
     </div>
