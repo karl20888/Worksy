@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { toast, confirmDialog } from '@/ui'
 import {
@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-vue-next'
 
-const RichEditor = defineAsyncComponent(() => import('@/components/rich/RichEditor.vue'))
+import RichEditor from '@/components/rich/RichEditor.vue'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 import {

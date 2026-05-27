@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Compass,
@@ -21,7 +21,7 @@ import {
 
 import { DrawingLinkPanel } from '@/components/drawing'
 
-const RichEditor = defineAsyncComponent(() => import('@/components/rich/RichEditor.vue'))
+import RichEditor from '@/components/rich/RichEditor.vue'
 
 const route = useRoute()
 const router = useRouter()
