@@ -11,7 +11,7 @@ pub struct Model {
     /// 可选：附件可挂在工作项或文档上，亦可作为孤立上传
     pub project_id: i64,
 
-    /// "work_item" | "document"
+    /// "work_item" | "document" | "test_case" | "test_run"
     pub target_type: String,
     pub target_id: i64,
 
