@@ -18,7 +18,7 @@ use crate::{
         project,
         project_member::{ROLE_OWNER, ROLE_PM, ROLE_QA},
         test_case::{self, is_valid_status, STATUS_ACTIVE, STATUS_ARCHIVED},
-        work_item::is_valid_priority,
+        work_item::{self, is_valid_priority, TYPE_STORY},
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -31,6 +31,7 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct CreateTestCasePayload {
     pub title: String,
+    pub story_id: i64,
     pub priority: Option<String>,
     pub module: Option<String>,
     pub preconditions: Option<String>,
@@ -41,6 +42,7 @@ pub struct CreateTestCasePayload {
 #[derive(Debug, Deserialize)]
 pub struct UpdateTestCasePayload {
     pub title: Option<String>,
+    pub story_id: Option<i64>,
     pub priority: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_field")]
     pub module: Option<Option<String>>,
@@ -76,6 +78,8 @@ pub struct TestCaseView {
     pub title: String,
     pub priority: String,
     pub module: Option<String>,
+    pub story_id: i64,
+    pub review_status: Option<String>,
     pub preconditions: Option<String>,
     pub steps: JsonValue,
     pub postconditions: Option<String>,
@@ -94,6 +98,8 @@ impl From<test_case::Model> for TestCaseView {
             title: m.title,
             priority: m.priority,
             module: m.module,
+            story_id: m.story_id,
+            review_status: m.review_status,
             preconditions: m.preconditions,
             steps: m.steps,
             postconditions: m.postconditions,
@@ -204,6 +210,21 @@ pub async fn create_test_case(
         .unwrap_or_else(|| JsonValue::Array(Vec::new()));
     validate_steps(&steps)?;
 
+    // 校验 story_id 对应 work_item 存在 + 未软删 + 同项目 + type='story'
+    let story = work_item::Entity::find_by_id(payload.story_id)
+        .filter(work_item::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("story_id 不存在或已删除".into()))?;
+    if story.project_id != project_id {
+        return Err(ApiError::BadRequest("story_id 不属于本项目".into()));
+    }
+    if story.r#type != TYPE_STORY {
+        return Err(ApiError::BadRequest(
+            "story_id 必须指向 type='story' 的工作项".into(),
+        ));
+    }
+
     let now = time::now();
     let txn = state.db.begin().await?;
 
@@ -229,6 +250,8 @@ pub async fn create_test_case(
         title: Set(payload.title),
         priority: Set(priority),
         module: Set(payload.module),
+        story_id: Set(payload.story_id),
+        review_status: Set(None),
         preconditions: Set(payload.preconditions),
         steps: Set(steps),
         postconditions: Set(payload.postconditions),
@@ -321,6 +344,22 @@ pub async fn update_test_case(
     }
     if let Some(priority) = payload.priority {
         am.priority = Set(priority);
+    }
+    if let Some(new_story_id) = payload.story_id {
+        let story = work_item::Entity::find_by_id(new_story_id)
+            .filter(work_item::Column::DeletedAt.is_null())
+            .one(&state.db)
+            .await?
+            .ok_or_else(|| ApiError::BadRequest("story_id 不存在或已删除".into()))?;
+        if story.project_id != project_id_snap {
+            return Err(ApiError::BadRequest("story_id 不属于本项目".into()));
+        }
+        if story.r#type != TYPE_STORY {
+            return Err(ApiError::BadRequest(
+                "story_id 必须指向 type='story' 的工作项".into(),
+            ));
+        }
+        am.story_id = Set(new_story_id);
     }
     if let Some(module) = payload.module {
         am.module = Set(module);
