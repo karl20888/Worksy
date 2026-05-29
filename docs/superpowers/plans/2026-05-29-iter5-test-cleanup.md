@@ -82,26 +82,34 @@ P9 是 iter/5 schema 改造的统一入口，幂等可重跑（NOT NULL 部分�
         "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS review_status VARCHAR(16)",
         "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS story_id BIGINT",
 
-        // 2) backfill story_id：取 link 表第一条（生产无数据；demo 数据 link 表 1 条对应 1 用例，安全）
-        r#"UPDATE test_cases tc SET story_id = (
-              SELECT work_item_id FROM test_case_story_links
-              WHERE test_case_id = tc.id LIMIT 1
-           ) WHERE tc.story_id IS NULL"#,
+        // 2) backfill story_id：取 link 表第一条（仅在 link 表仍存在时执行——保证 P9 块二次启动安全）
+        //    PostgreSQL parse 时若直接引用 test_case_story_links，删表后 backend 重启会爆 "relation does not exist"，
+        //    所以包到 PL/pgSQL DO 块里走运行时查表存在性。
+        r#"DO $$
+           BEGIN
+             IF to_regclass('public.test_case_story_links') IS NOT NULL THEN
+               UPDATE test_cases tc SET story_id = (
+                 SELECT work_item_id FROM test_case_story_links
+                 WHERE test_case_id = tc.id LIMIT 1
+               ) WHERE tc.story_id IS NULL;
+             END IF;
+           END $$"#,
 
-        // 3) 没挂 Story 的孤儿用例清除（demo seed 可重建）
+        // 3) 先 DROP test_runs + link 表（它们对 test_cases 有 FK，挡住后续 DELETE 孤儿用例）
+        //    test_runs.test_case_id 和 test_case_story_links.test_case_id 都 FK 到 test_cases(id) 无 CASCADE。
+        "DROP TABLE IF EXISTS test_runs",
+        "DROP TABLE IF EXISTS test_case_story_links",
+
+        // 4) 没挂 Story 的孤儿用例清除（demo seed 可重建）
         "DELETE FROM test_cases WHERE story_id IS NULL",
 
-        // 4) story_id NOT NULL + 索引
+        // 5) story_id NOT NULL + 索引
         "ALTER TABLE test_cases ALTER COLUMN story_id SET NOT NULL",
         "CREATE INDEX IF NOT EXISTS test_cases_story_id_idx ON test_cases(story_id)",
 
-        // 5) work_items 加 origin_test_case_id + 部分索引
+        // 6) work_items 加 origin_test_case_id + 部分索引
         "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS origin_test_case_id BIGINT",
         "CREATE INDEX IF NOT EXISTS work_items_origin_tc_idx ON work_items(origin_test_case_id) WHERE origin_test_case_id IS NOT NULL",
-
-        // 6) 删 link 表 + test_runs
-        "DROP TABLE IF EXISTS test_case_story_links",
-        "DROP TABLE IF EXISTS test_runs",
 ```
 
 - [ ] **Step 2: cargo check（暂时还有 unused，entity 没删）**

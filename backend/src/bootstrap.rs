@@ -251,12 +251,18 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS review_status VARCHAR(16)",
         "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS story_id BIGINT",
 
-        // 2) backfill story_id：取 link 表第一条（生产无数据；demo 数据 link 表 1 条对应 1 用例，安全）
-        //    必须在 DROP test_case_story_links 之前
-        r#"UPDATE test_cases tc SET story_id = (
-              SELECT work_item_id FROM test_case_story_links
-              WHERE test_case_id = tc.id LIMIT 1
-           ) WHERE tc.story_id IS NULL"#,
+        // 2) backfill story_id：取 link 表第一条（仅在 link 表仍存在时执行——保证 P9 块二次启动安全）
+        //    PostgreSQL parse 时若直接引用 test_case_story_links，删表后 backend 重启会爆 "relation does not exist"，
+        //    所以包到 PL/pgSQL DO 块里走运行时查表存在性。
+        r#"DO $$
+           BEGIN
+             IF to_regclass('public.test_case_story_links') IS NOT NULL THEN
+               UPDATE test_cases tc SET story_id = (
+                 SELECT work_item_id FROM test_case_story_links
+                 WHERE test_case_id = tc.id LIMIT 1
+               ) WHERE tc.story_id IS NULL;
+             END IF;
+           END $$"#,
 
         // 3) 先 DROP test_runs + link 表（它们对 test_cases 有 FK，挡住后续 DELETE 孤儿用例）
         "DROP TABLE IF EXISTS test_runs",
