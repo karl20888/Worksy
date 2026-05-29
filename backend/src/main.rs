@@ -174,6 +174,18 @@ async fn main() -> anyhow::Result<()> {
             "/test-cases/:id/reactivate",
             post(handlers::test_cases::reactivate_test_case),
         )
+        .route(
+            "/test-cases/:id/review/submit",
+            post(handlers::test_cases_review::submit_review),
+        )
+        .route(
+            "/test-cases/:id/review/approve",
+            post(handlers::test_cases_review::approve_review),
+        )
+        .route(
+            "/test-cases/:id/bugs",
+            get(handlers::test_cases::list_test_case_bugs),
+        )
         // documents
         .route(
             "/projects/:id/documents",

@@ -532,3 +532,31 @@ pub async fn reactivate_test_case(
     Ok(Json(view))
 }
 
+/// GET /test-cases/:id/bugs — 该用例发现的所有 Bug（type='bug' AND origin_test_case_id=:id）。
+pub async fn list_test_case_bugs(
+    State(state): State<AppState>,
+    Path(tc_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<crate::handlers::work_items::WorkItemView>>> {
+    let tc = test_case::Entity::find_by_id(tc_id)
+        .filter(test_case::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("测试用例"))?;
+    ensure_member(&state.db, tc.project_id, &user).await?;
+
+    let bugs = work_item::Entity::find()
+        .filter(work_item::Column::OriginTestCaseId.eq(tc_id))
+        .filter(work_item::Column::Type.eq(work_item::TYPE_BUG))
+        .filter(work_item::Column::DeletedAt.is_null())
+        .order_by_desc(work_item::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+
+    Ok(Json(
+        bugs.into_iter()
+            .map(crate::handlers::work_items::WorkItemView::from)
+            .collect(),
+    ))
+}
+

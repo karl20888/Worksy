@@ -61,6 +61,9 @@ pub struct Model {
     /// 评审状态（iter/4）。`pending` / `approved` / NULL=未提交。
     pub review_status: Option<String>,
 
+    /// 源自测试用例的 Bug（iter/5）。仅 type='bug' 时有意义。
+    pub origin_test_case_id: Option<i64>,
+
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
     pub deleted_at: Option<DateTime<FixedOffset>>,

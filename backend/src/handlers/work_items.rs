@@ -18,6 +18,7 @@ use crate::{
     entity::{
         iteration, notification, project,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
+        test_case,
         work_item::{
             self, is_valid_parent_type, is_valid_priority, is_valid_status, is_valid_type,
             TYPE_BUG, TYPE_STORY, TYPE_TASK,
@@ -49,6 +50,7 @@ pub struct CreateWorkItemPayload {
     pub start_date: Option<NaiveDate>,
     pub due_date: Option<NaiveDate>,
     pub extras: Option<JsonValue>,
+    pub origin_test_case_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,6 +69,7 @@ pub struct UpdateWorkItemPayload {
     pub start_date: Option<Option<NaiveDate>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub extras: Option<JsonValue>,
+    pub origin_test_case_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +108,7 @@ pub struct WorkItemView {
     pub extras: JsonValue,
     pub bug_status: Option<String>,
     pub review_status: Option<String>,
+    pub origin_test_case_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -133,6 +137,7 @@ impl From<work_item::Model> for WorkItemView {
             extras: m.extras,
             bug_status: m.bug_status,
             review_status: m.review_status,
+            origin_test_case_id: m.origin_test_case_id,
             created_at: m.created_at.to_rfc3339(),
             updated_at: m.updated_at.to_rfc3339(),
         }
@@ -285,6 +290,22 @@ pub async fn create_work_item(
         }
     }
 
+    if let Some(tc_id) = payload.origin_test_case_id {
+        if payload.r#type != work_item::TYPE_BUG {
+            return Err(ApiError::BadRequest(
+                "origin_test_case_id 仅 type='bug' 可设置".into(),
+            ));
+        }
+        let tc = test_case::Entity::find_by_id(tc_id)
+            .filter(test_case::Column::DeletedAt.is_null())
+            .one(&state.db)
+            .await?
+            .ok_or_else(|| ApiError::BadRequest("origin_test_case_id 不存在或已删除".into()))?;
+        if tc.project_id != project_id {
+            return Err(ApiError::BadRequest("origin_test_case_id 不属于本项目".into()));
+        }
+    }
+
     let now = time::now();
     let txn = state.db.begin().await?;
 
@@ -321,6 +342,7 @@ pub async fn create_work_item(
         start_date: Set(payload.start_date),
         due_date: Set(payload.due_date),
         extras: Set(payload.extras.unwrap_or_else(|| JsonValue::Object(Default::default()))),
+        origin_test_case_id: Set(payload.origin_test_case_id),
         created_at: Set(now),
         updated_at: Set(now),
         deleted_at: Set(None),
@@ -526,6 +548,26 @@ pub async fn update_work_item(
     }
     if let Some(ex) = payload.extras {
         am.extras = Set(ex);
+    }
+    if let Some(tc_id) = payload.origin_test_case_id {
+        if tc_id == 0 {
+            am.origin_test_case_id = Set(None);
+        } else {
+            if snap.r#type != work_item::TYPE_BUG {
+                return Err(ApiError::BadRequest(
+                    "origin_test_case_id 仅 type='bug' 可设置".into(),
+                ));
+            }
+            let tc = test_case::Entity::find_by_id(tc_id)
+                .filter(test_case::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or_else(|| ApiError::BadRequest("origin_test_case_id 不存在或已删除".into()))?;
+            if tc.project_id != snap.project_id {
+                return Err(ApiError::BadRequest("origin_test_case_id 不属于本项目".into()));
+            }
+            am.origin_test_case_id = Set(Some(tc_id));
+        }
     }
     am.updated_at = Set(time::now());
     let updated = am.update(&state.db).await?;

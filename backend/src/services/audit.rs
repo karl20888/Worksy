@@ -67,6 +67,9 @@ pub const ACTION_BUG_TRANSITION: &str = "bug.transition";
 pub const ACTION_WORK_ITEM_REVIEW_SUBMIT: &str = "work_item.review.submit";
 pub const ACTION_WORK_ITEM_REVIEW_APPROVE: &str = "work_item.review.approve";
 
+pub const ACTION_TEST_CASE_REVIEW_SUBMIT: &str = "test_case.review.submit";
+pub const ACTION_TEST_CASE_REVIEW_APPROVE: &str = "test_case.review.approve";
+
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
 pub const ACTION_DOCUMENT_UPDATE: &str = "document.update";
 pub const ACTION_DOCUMENT_DELETE: &str = "document.delete";
