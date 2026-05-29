@@ -245,6 +245,33 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
 
         // work_items 加 review_status（pending / approved，NULL=未提交评审）
         "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS review_status VARCHAR(16)",
+
+        // ============ P9 iter/5 测试端做减法 + 用例评审 ============
+        // 1) test_cases 加 review_status + story_id（先可空）
+        "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS review_status VARCHAR(16)",
+        "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS story_id BIGINT",
+
+        // 2) backfill story_id：取 link 表第一条（生产无数据；demo 数据 link 表 1 条对应 1 用例，安全）
+        //    必须在 DROP test_case_story_links 之前
+        r#"UPDATE test_cases tc SET story_id = (
+              SELECT work_item_id FROM test_case_story_links
+              WHERE test_case_id = tc.id LIMIT 1
+           ) WHERE tc.story_id IS NULL"#,
+
+        // 3) 先 DROP test_runs + link 表（它们对 test_cases 有 FK，挡住后续 DELETE 孤儿用例）
+        "DROP TABLE IF EXISTS test_runs",
+        "DROP TABLE IF EXISTS test_case_story_links",
+
+        // 4) 没挂 Story 的孤儿用例清除（demo seed 可重建）
+        "DELETE FROM test_cases WHERE story_id IS NULL",
+
+        // 5) story_id NOT NULL + 索引
+        "ALTER TABLE test_cases ALTER COLUMN story_id SET NOT NULL",
+        "CREATE INDEX IF NOT EXISTS test_cases_story_id_idx ON test_cases(story_id)",
+
+        // 6) work_items 加 origin_test_case_id + 部分索引
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS origin_test_case_id BIGINT",
+        "CREATE INDEX IF NOT EXISTS work_items_origin_tc_idx ON work_items(origin_test_case_id) WHERE origin_test_case_id IS NOT NULL",
     ];
 
     for sql in migrations {
