@@ -1,22 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { Loader2, Plus, RefreshCw, Search } from 'lucide-vue-next'
+import { useRoute } from 'vue-router'
+import { Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { UiButton, UiSelect, type SelectOption } from '@/ui'
 import { TestCaseDialog } from '@/components/test'
+import TestCaseTreeNode from '@/components/test/TestCaseTreeNode.vue'
 import {
   listTestCases,
-  TEST_CASE_STATUS_META,
   type Priority,
   type TestCase,
   type TestCaseStatus,
 } from '@/api/testCases'
+import { listWorkItems, type WorkItem } from '@/api/workItems'
 
 const route = useRoute()
-const router = useRouter()
 const projectId = computed(() => Number(route.params.id))
 
 const list = ref<TestCase[]>([])
+const stories = ref<WorkItem[]>([])
 const loading = ref(false)
 
 const filter = reactive({
@@ -24,14 +25,11 @@ const filter = reactive({
   status: '' as TestCaseStatus | '',
   priority: '' as Priority | '',
   module: '',
+  review: '' as 'pending' | 'approved' | 'none' | '',
 })
 
 const showDialog = ref(false)
 const editingId = ref<number | null>(null)
-
-const STATUS_OPTIONS: SelectOption[] = (Object.keys(TEST_CASE_STATUS_META) as TestCaseStatus[]).map(
-  (s) => ({ value: s, label: TEST_CASE_STATUS_META[s].label }),
-)
 
 const PRIORITY_OPTIONS: SelectOption[] = [
   { value: 'p0', label: 'P0 紧急' },
@@ -39,186 +37,145 @@ const PRIORITY_OPTIONS: SelectOption[] = [
   { value: 'p2', label: 'P2 中' },
   { value: 'p3', label: 'P3 低' },
 ]
+const REVIEW_OPTIONS: SelectOption[] = [
+  { value: 'pending', label: '待审' },
+  { value: 'approved', label: '已审' },
+  { value: 'none', label: '未提交' },
+]
+
+// 折叠态：localStorage 持久化
+const COLLAPSE_KEY = 'worksy_tc_tree_collapsed'
+const collapsed = ref<Set<number>>(new Set())
+
+function loadCollapsed() {
+  try {
+    const raw = localStorage.getItem(COLLAPSE_KEY)
+    if (raw) collapsed.value = new Set(JSON.parse(raw) as number[])
+  } catch { /* ignore */ }
+}
+function saveCollapsed() {
+  localStorage.setItem(COLLAPSE_KEY, JSON.stringify(Array.from(collapsed.value)))
+}
+function onToggle(storyId: number) {
+  if (collapsed.value.has(storyId)) collapsed.value.delete(storyId)
+  else collapsed.value.add(storyId)
+  saveCollapsed()
+}
 
 async function refresh() {
   if (!Number.isFinite(projectId.value) || projectId.value <= 0) return
   loading.value = true
   try {
-    const query: Parameters<typeof listTestCases>[1] = {}
-    if (filter.q.trim()) query.q = filter.q.trim()
-    if (filter.status) query.status = filter.status as TestCaseStatus
-    if (filter.priority) query.priority = filter.priority as Priority
-    if (filter.module.trim()) query.module = filter.module.trim()
-    list.value = await listTestCases(projectId.value, query)
+    const [tcs, wis] = await Promise.all([
+      listTestCases(projectId.value, {}),
+      listWorkItems(projectId.value, { type: 'story' }),
+    ])
+    list.value = tcs
+    stories.value = wis
   } finally {
     loading.value = false
   }
 }
 
-onMounted(refresh)
+onMounted(() => {
+  loadCollapsed()
+  refresh()
+})
 watch(() => projectId.value, refresh)
 
-function openCreate() {
+const filtered = computed(() => list.value.filter((tc) => {
+  if (filter.q.trim() && !tc.title.includes(filter.q.trim()) && !tc.key.includes(filter.q.trim())) return false
+  if (filter.status && tc.status !== filter.status) return false
+  if (filter.priority && tc.priority !== filter.priority) return false
+  if (filter.module.trim() && tc.module !== filter.module.trim()) return false
+  if (filter.review === 'pending' && tc.review_status !== 'pending') return false
+  if (filter.review === 'approved' && tc.review_status !== 'approved') return false
+  if (filter.review === 'none' && tc.review_status !== null) return false
+  return true
+}))
+
+const storyGroups = computed(() => {
+  return stories.value.map((story) => ({
+    story,
+    cases: filtered.value
+      .filter((tc) => tc.story_id === story.id)
+      .sort((a, b) => a.key.localeCompare(b.key)),
+  }))
+})
+
+function onSaved() {
+  showDialog.value = false
+  editingId.value = null
+  refresh()
+}
+
+function onNew() {
   editingId.value = null
   showDialog.value = true
-}
-
-function openDetail(tc: TestCase) {
-  router.push({
-    name: 'project-test-case-detail',
-    params: { id: projectId.value, tcId: tc.id },
-  })
-}
-
-function onSearchInput(e: Event) {
-  filter.q = (e.target as HTMLInputElement).value
-}
-
-function onModuleInput(e: Event) {
-  filter.module = (e.target as HTMLInputElement).value
-}
-
-function formatTime(s: string) {
-  const d = new Date(s)
-  if (Number.isNaN(d.getTime())) return s
-  return d.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 }
 </script>
 
 <template>
   <div class="flex flex-col gap-3">
-    <!-- Toolbar -->
-    <div class="flex gap-2 flex-wrap items-center">
-      <div class="relative w-[260px]">
-        <Search
-          :size="14"
-          class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-text-faint)]"
-        />
+    <!-- 筛选 + 工具栏 -->
+    <div class="flex flex-wrap gap-2 items-center px-3 py-2 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)]">
+      <div class="relative">
+        <Search :size="14" class="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
         <input
-          :value="filter.q"
-          placeholder="搜索标题或前置/后置"
-          class="w-full h-9 pl-8 pr-2.5 text-sm rounded-md bg-[var(--color-surface)] text-[var(--color-text)]
-                 border border-[var(--color-border)] outline-none transition-colors
-                 placeholder:text-[var(--color-text-faint)]
-                 focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
-          @input="onSearchInput"
-          @keydown.enter="refresh"
-          @change="refresh"
+          v-model="filter.q"
+          placeholder="搜 key/title"
+          class="pl-7 pr-2 py-1 text-sm rounded border border-[var(--color-border)] bg-transparent w-44"
         />
       </div>
-
-      <div class="w-[140px]">
-        <UiSelect
-          v-model="filter.status"
-          :options="STATUS_OPTIONS"
-          placeholder="全部状态"
-          clearable
-          @update:model-value="refresh"
-        />
-      </div>
-      <div class="w-[140px]">
-        <UiSelect
-          v-model="filter.priority"
-          :options="PRIORITY_OPTIONS"
-          placeholder="全部优先级"
-          clearable
-          @update:model-value="refresh"
-        />
-      </div>
-      <input
-        :value="filter.module"
-        placeholder="模块"
-        class="w-[140px] h-9 px-2.5 text-sm rounded-md bg-[var(--color-surface)] text-[var(--color-text)]
-               border border-[var(--color-border)] outline-none transition-colors
-               placeholder:text-[var(--color-text-faint)]
-               focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
-        @input="onModuleInput"
-        @keydown.enter="refresh"
-        @change="refresh"
+      <UiSelect
+        v-model="filter.priority"
+        :options="PRIORITY_OPTIONS"
+        placeholder="优先级"
+        class="w-28"
       />
-
-      <UiButton variant="secondary" @click="refresh">
-        <RefreshCw :size="14" :class="loading && 'animate-spin'" />
-        刷新
+      <UiSelect
+        v-model="filter.review"
+        :options="REVIEW_OPTIONS"
+        placeholder="评审"
+        class="w-28"
+      />
+      <input
+        v-model="filter.module"
+        placeholder="module"
+        class="px-2 py-1 text-sm rounded border border-[var(--color-border)] bg-transparent w-32"
+      />
+      <div class="flex-1"></div>
+      <UiButton size="sm" variant="ghost" @click="refresh">
+        <RefreshCw :size="14" />
       </UiButton>
-
-      <div class="flex-1" />
-      <UiButton variant="primary" @click="openCreate">
-        <Plus :size="14" />
-        新建用例
+      <UiButton size="sm" variant="primary" @click="onNew">
+        <Plus :size="14" /> 新建用例
       </UiButton>
     </div>
 
-    <!-- 表格 -->
-    <div class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
-      <table class="w-full text-sm border-collapse">
-        <thead class="bg-[var(--color-surface-soft)]">
-          <tr class="text-left text-[12px] font-semibold text-[var(--color-text-muted)]">
-            <th class="px-3 py-2.5 w-[110px]">编号</th>
-            <th class="px-3 py-2.5">标题</th>
-            <th class="px-3 py-2.5 w-[80px]">优先级</th>
-            <th class="px-3 py-2.5 w-[120px]">模块</th>
-            <th class="px-3 py-2.5 w-[90px]">状态</th>
-            <th class="px-3 py-2.5 w-[170px]">更新时间</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="loading && list.length === 0">
-            <td colspan="6" class="px-3 py-10 text-center text-[var(--color-text-muted)]">
-              <Loader2 :size="14" class="inline animate-spin mr-1" />
-              加载中…
-            </td>
-          </tr>
-          <tr v-else-if="list.length === 0">
-            <td colspan="6" class="px-3 py-12 text-center text-[var(--color-text-faint)]">
-              暂无测试用例，点击右上角新建
-            </td>
-          </tr>
-          <tr
-            v-for="tc in list"
-            :key="tc.id"
-            class="border-t border-[var(--color-border)] cursor-pointer transition-colors hover:bg-[var(--color-surface-soft)]"
-            @click="openDetail(tc)"
-          >
-            <td class="px-3 py-2.5 font-mono text-[12px] text-[var(--color-text-soft)]">
-              {{ tc.key }}
-            </td>
-            <td class="px-3 py-2.5 truncate max-w-0 text-[var(--color-text)]" :title="tc.title">
-              {{ tc.title }}
-            </td>
-            <td class="px-3 py-2.5 text-[12px] font-semibold text-[var(--color-text-muted)]">
-              {{ tc.priority.toUpperCase() }}
-            </td>
-            <td class="px-3 py-2.5 text-[12px] text-[var(--color-text-muted)]">
-              {{ tc.module ?? '—' }}
-            </td>
-            <td class="px-3 py-2.5">
-              <span
-                class="inline-block px-2 py-0.5 rounded text-[11px] font-semibold"
-                :class="TEST_CASE_STATUS_META[tc.status].color"
-              >
-                {{ TEST_CASE_STATUS_META[tc.status].label }}
-              </span>
-            </td>
-            <td class="px-3 py-2.5 text-[12px] text-[var(--color-text-muted)]">
-              {{ formatTime(tc.updated_at) }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <!-- Story 树 -->
+    <div class="rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] overflow-hidden">
+      <div v-if="loading && list.length === 0" class="text-center py-6 text-sm text-[var(--color-text-muted)]">
+        加载中…
+      </div>
+      <div v-else-if="storyGroups.length === 0" class="text-center py-6 text-sm text-[var(--color-text-muted)]">
+        没有 Story（先去工作项里创建 Story）
+      </div>
+      <TestCaseTreeNode
+        v-for="group in storyGroups"
+        :key="group.story.id"
+        :story="group.story"
+        :cases="group.cases"
+        :collapsed="collapsed.has(group.story.id)"
+        @toggle="onToggle"
+      />
     </div>
 
     <TestCaseDialog
       v-model="showDialog"
       :project-id="projectId"
       :editing-id="editingId"
-      @saved="refresh"
+      @saved="onSaved"
     />
   </div>
 </template>
