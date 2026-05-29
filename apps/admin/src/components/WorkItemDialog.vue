@@ -42,7 +42,7 @@ import {
   type WorkItemStatus,
   type WorkItemType,
 } from '@/api/workItems'
-import { listWorkItemTestCases, type LinkedTestCase } from '@/api/testCases'
+import { getTestCase, type TestCase } from '@/api/testCases'
 import { BugTransitionDialog } from '@/components/test'
 import {
   deleteAttachment,
@@ -64,6 +64,8 @@ const props = defineProps<{
   editingId?: number | null
   /** 新建时挂到这个父工作项下 */
   parentId?: number | null
+  /** 新建 Bug 时预填的源头测试用例 id */
+  defaultOriginTestCaseId?: number | null
   embedded?: boolean
 }>()
 const emit = defineEmits<{
@@ -87,7 +89,6 @@ const attachmentsLoading = ref(false)
 const uploading = ref(false)
 
 const bugExtras = ref<BugExtras | null>(null)
-const linkedTestCases = ref<LinkedTestCase[]>([])
 const showBugTransition = ref(false)
 const bugTransitionAction = ref<BugAction | null>(null)
 
@@ -145,24 +146,22 @@ const form = reactive({
   device: '' as string,
   os: '' as string,
   browser: '' as string,
+  origin_test_case_id: null as number | null,
 })
+
+/** 源自测试用例（仅当 form.origin_test_case_id 非空时加载） */
+const originTc = ref<TestCase | null>(null)
+const originTcLoading = ref(false)
 
 async function loadBugInfo() {
   if (!props.editingId || form.type !== 'bug') {
     bugExtras.value = null
-    linkedTestCases.value = []
     return
   }
   try {
-    const [extras, tcs] = await Promise.all([
-      getBugExtras(props.editingId),
-      listWorkItemTestCases(props.editingId),
-    ])
-    bugExtras.value = extras
-    linkedTestCases.value = tcs
+    bugExtras.value = await getBugExtras(props.editingId)
   } catch {
     bugExtras.value = null
-    linkedTestCases.value = []
   }
 }
 
@@ -237,9 +236,9 @@ async function reset() {
   form.device = ''
   form.os = ''
   form.browser = ''
+  form.origin_test_case_id = props.defaultOriginTestCaseId ?? null
   attachments.value = []
   bugExtras.value = null
-  linkedTestCases.value = []
   parentSnapshot.value = null
   loadedWi.value = null
 
@@ -309,6 +308,7 @@ async function loadEdit(id: number) {
     form.device = (ex.device as string) ?? ''
     form.os = (ex.os as string) ?? ''
     form.browser = (ex.browser as string) ?? ''
+    form.origin_test_case_id = wi.origin_test_case_id ?? null
     if (wi.parent_id) {
       try {
         parentSnapshot.value = await getWorkItem(wi.parent_id)
@@ -406,6 +406,25 @@ watch(
   },
 )
 
+watch(
+  () => form.origin_test_case_id,
+  async (id) => {
+    if (!id) {
+      originTc.value = null
+      return
+    }
+    originTcLoading.value = true
+    try {
+      originTc.value = await getTestCase(id)
+    } catch {
+      originTc.value = null
+    } finally {
+      originTcLoading.value = false
+    }
+  },
+  { immediate: true },
+)
+
 const unfinishedDodItems = computed(() =>
   form.dod_checklist.filter((it) => !it.checked).map((it) => it.text),
 )
@@ -456,6 +475,7 @@ async function onSubmit() {
         due_date: form.due_date || null,
         status: form.status,
         extras,
+        origin_test_case_id: form.origin_test_case_id,
       })
       toast.success('已保存')
       emit('saved', updated)
@@ -474,6 +494,7 @@ async function onSubmit() {
         start_date: form.start_date || undefined,
         due_date: form.due_date || undefined,
         extras,
+        origin_test_case_id: form.origin_test_case_id,
       })
       toast.success(`已创建 ${created.key}`)
       emit('saved', created)
@@ -1142,28 +1163,26 @@ const openProxy = computed({
           </div>
         </section>
 
-        <!-- ============ 被这些用例覆盖 ============ -->
+        <!-- ============ 源自测试用例 ============ -->
         <section
-          v-if="form.type === 'bug' && isEdit && linkedTestCases.length > 0"
+          v-if="form.type === 'bug' && form.origin_test_case_id"
           class="border-t border-[var(--color-border)] pt-4 mt-5"
         >
-          <h4 class="text-sm text-[var(--color-text-muted)] mb-2">
-            被这些用例覆盖 ({{ linkedTestCases.length }}):
-          </h4>
-          <ul class="space-y-1 list-none p-0 m-0">
-            <li v-for="tc in linkedTestCases" :key="tc.test_case_id" class="flex items-center gap-2 text-sm">
-              <span class="font-mono text-xs text-[var(--color-text-muted)]">{{ tc.key }}</span>
-              <RouterLink
-                :to="{
-                  name: 'project-test-case-detail',
-                  params: { id: String(route.params.id), tcId: tc.test_case_id },
-                }"
-                class="text-[var(--color-primary)] hover:underline flex-1"
-              >
-                {{ tc.title }}
-              </RouterLink>
-            </li>
-          </ul>
+          <div class="flex items-center gap-2">
+            <h4 class="text-sm font-medium m-0">源自测试用例</h4>
+            <span v-if="originTcLoading" class="text-xs text-[var(--color-text-muted)]">加载中…</span>
+            <RouterLink
+              v-else-if="originTc"
+              :to="{
+                name: 'project-test-case-detail',
+                params: { id: String(route.params.id), tcId: String(originTc.id) },
+              }"
+              class="text-sm font-mono px-2 py-0.5 rounded bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:underline"
+            >
+              {{ originTc.key }}
+            </RouterLink>
+            <span v-if="originTc" class="text-sm">{{ originTc.title }}</span>
+          </div>
         </section>
 
         <WorkItemLinksSection v-if="isEdit && editingId" :work-item-id="editingId" class="mt-5" />
