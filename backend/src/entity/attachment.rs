@@ -37,7 +37,5 @@ pub const TARGET_DOCUMENT: &str = "document";
 pub const TARGET_TEST_CASE: &str = "test_case";
 
 pub fn is_valid_target_type(t: &str) -> bool {
-    t == TARGET_WORK_ITEM
-        || t == TARGET_DOCUMENT
-        || t == TARGET_TEST_CASE
+    t == TARGET_WORK_ITEM || t == TARGET_DOCUMENT || t == TARGET_TEST_CASE
 }

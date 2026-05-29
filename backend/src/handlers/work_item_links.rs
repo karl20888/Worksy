@@ -56,10 +56,7 @@ pub struct LinksResponse {
     pub incoming: Vec<LinkView>,
 }
 
-async fn peer_map(
-    state: &AppState,
-    ids: Vec<i64>,
-) -> ApiResult<HashMap<i64, LinkPeer>> {
+async fn peer_map(state: &AppState, ids: Vec<i64>) -> ApiResult<HashMap<i64, LinkPeer>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -209,9 +206,7 @@ pub async fn add_link(
             .count(&state.db)
             .await?;
         if reverse > 0 {
-            return Err(ApiError::BadRequest(
-                "父子关系不能形成闭环".into(),
-            ));
+            return Err(ApiError::BadRequest("父子关系不能形成闭环".into()));
         }
     }
 

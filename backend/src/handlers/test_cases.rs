@@ -559,4 +559,3 @@ pub async fn list_test_case_bugs(
             .collect(),
     ))
 }
-

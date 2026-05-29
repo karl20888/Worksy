@@ -14,9 +14,7 @@ use crate::{
         project_role::{ensure_member, ensure_role_in},
     },
     entity::{
-        iteration::{
-            self, is_valid_status, STATUS_ACTIVE, STATUS_CLOSED, STATUS_PLANNED,
-        },
+        iteration::{self, is_valid_status, STATUS_ACTIVE, STATUS_CLOSED, STATUS_PLANNED},
         project,
         project_member::{ROLE_OWNER, ROLE_PM},
         work_item,
@@ -154,9 +152,7 @@ pub async fn create_iteration(
     ensure_role_in(&state.db, project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
 
     if payload.end_date < payload.start_date {
-        return Err(ApiError::BadRequest(
-            "结束日期不能早于开始日期".into(),
-        ));
+        return Err(ApiError::BadRequest("结束日期不能早于开始日期".into()));
     }
     if payload.name.trim().is_empty() {
         return Err(ApiError::BadRequest("名称不能为空".into()));
@@ -328,10 +324,7 @@ pub async fn start_iteration(
             target_type: audit::TARGET_ITERATION,
             target_id: updated.id,
             project_id: Some(iter_project_id),
-            summary: format!(
-                "开始迭代「{}」（承诺 {} 故事点）",
-                iter_name, snapshot
-            ),
+            summary: format!("开始迭代「{}」（承诺 {} 故事点）", iter_name, snapshot),
             before: Some(serde_json::json!({ "status": "planned" })),
             after: Some(serde_json::json!({
                 "status": "active",

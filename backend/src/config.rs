@@ -59,8 +59,7 @@ impl Config {
                 .unwrap_or(587),
             user: env::var("SMTP_USER").ok().filter(|s| !s.is_empty()),
             pass: env::var("SMTP_PASS").ok().filter(|s| !s.is_empty()),
-            from: env::var("SMTP_FROM")
-                .unwrap_or_else(|_| "Worksy <no-reply@worksy.local>".into()),
+            from: env::var("SMTP_FROM").unwrap_or_else(|_| "Worksy <no-reply@worksy.local>".into()),
         };
 
         let mailer = MailerConfig {

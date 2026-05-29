@@ -42,10 +42,20 @@ const ALLOWED_IMAGE_MIME: &[&str] = &[
 fn sanitize_segment(name: &str) -> String {
     let cleaned: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let trimmed = cleaned.trim_matches('.').trim_matches('_').to_string();
-    if trimmed.is_empty() { "image".to_string() } else { trimmed }
+    if trimmed.is_empty() {
+        "image".to_string()
+    } else {
+        trimmed
+    }
 }
 
 /// 把上传的图片落到 {upload_dir}/inline/yyyy/mm/{uid}-{filename}，返回公开 URL。

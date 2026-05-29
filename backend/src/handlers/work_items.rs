@@ -302,7 +302,9 @@ pub async fn create_work_item(
             .await?
             .ok_or_else(|| ApiError::BadRequest("origin_test_case_id 不存在或已删除".into()))?;
         if tc.project_id != project_id {
-            return Err(ApiError::BadRequest("origin_test_case_id 不属于本项目".into()));
+            return Err(ApiError::BadRequest(
+                "origin_test_case_id 不属于本项目".into(),
+            ));
         }
     }
 
@@ -341,7 +343,9 @@ pub async fn create_work_item(
         dod_checklist: Set(dod_init),
         start_date: Set(payload.start_date),
         due_date: Set(payload.due_date),
-        extras: Set(payload.extras.unwrap_or_else(|| JsonValue::Object(Default::default()))),
+        extras: Set(payload
+            .extras
+            .unwrap_or_else(|| JsonValue::Object(Default::default()))),
         origin_test_case_id: Set(payload.origin_test_case_id),
         created_at: Set(now),
         updated_at: Set(now),
@@ -549,6 +553,7 @@ pub async fn update_work_item(
     if let Some(ex) = payload.extras {
         am.extras = Set(ex);
     }
+    // payload 约定：origin_test_case_id == Some(0) 表示清空，Some(正值) 校验后写入，None 不动。
     if let Some(tc_id) = payload.origin_test_case_id {
         if tc_id == 0 {
             am.origin_test_case_id = Set(None);
@@ -564,7 +569,9 @@ pub async fn update_work_item(
                 .await?
                 .ok_or_else(|| ApiError::BadRequest("origin_test_case_id 不存在或已删除".into()))?;
             if tc.project_id != snap.project_id {
-                return Err(ApiError::BadRequest("origin_test_case_id 不属于本项目".into()));
+                return Err(ApiError::BadRequest(
+                    "origin_test_case_id 不属于本项目".into(),
+                ));
             }
             am.origin_test_case_id = Set(Some(tc_id));
         }
@@ -673,26 +680,62 @@ pub async fn update_work_item(
     macro_rules! diff {
         ($key:literal, $label:literal, $old:expr, $new:expr) => {
             if $old != $new {
-                before_map.insert($key.to_string(), serde_json::to_value(&$old).unwrap_or(JsonValue::Null));
-                after_map.insert($key.to_string(), serde_json::to_value(&$new).unwrap_or(JsonValue::Null));
+                before_map.insert(
+                    $key.to_string(),
+                    serde_json::to_value(&$old).unwrap_or(JsonValue::Null),
+                );
+                after_map.insert(
+                    $key.to_string(),
+                    serde_json::to_value(&$new).unwrap_or(JsonValue::Null),
+                );
                 changed_labels.push($label);
             }
         };
     }
 
-    diff!("title",                "标题",        snap.title,                updated.title);
-    diff!("description",          "描述",        snap.description,          updated.description);
-    diff!("priority",             "优先级",      snap.priority,             updated.priority);
-    diff!("assignee_id",          "经办人",      snap.assignee_id,          updated.assignee_id);
-    diff!("iteration_id",         "所属迭代",    snap.iteration_id,         updated.iteration_id);
-    diff!("parent_id",            "父节点",      snap.parent_id,            updated.parent_id);
-    diff!("estimate_hours",       "估时",        snap.estimate_hours,       updated.estimate_hours);
-    diff!("story_point",          "故事点",      snap.story_point,          updated.story_point);
-    diff!("acceptance_criteria",  "验收标准",    snap.acceptance_criteria,  updated.acceptance_criteria);
-    diff!("dod_checklist",        "DoD",         snap.dod_checklist,        updated.dod_checklist);
-    diff!("start_date",           "起始日",      snap.start_date,           updated.start_date);
-    diff!("due_date",             "截止日",      snap.due_date,             updated.due_date);
-    diff!("extras",               "扩展字段",    snap.extras,               updated.extras);
+    diff!("title", "标题", snap.title, updated.title);
+    diff!("description", "描述", snap.description, updated.description);
+    diff!("priority", "优先级", snap.priority, updated.priority);
+    diff!(
+        "assignee_id",
+        "经办人",
+        snap.assignee_id,
+        updated.assignee_id
+    );
+    diff!(
+        "iteration_id",
+        "所属迭代",
+        snap.iteration_id,
+        updated.iteration_id
+    );
+    diff!("parent_id", "父节点", snap.parent_id, updated.parent_id);
+    diff!(
+        "estimate_hours",
+        "估时",
+        snap.estimate_hours,
+        updated.estimate_hours
+    );
+    diff!(
+        "story_point",
+        "故事点",
+        snap.story_point,
+        updated.story_point
+    );
+    diff!(
+        "acceptance_criteria",
+        "验收标准",
+        snap.acceptance_criteria,
+        updated.acceptance_criteria
+    );
+    diff!(
+        "dod_checklist",
+        "DoD",
+        snap.dod_checklist,
+        updated.dod_checklist
+    );
+    diff!("start_date", "起始日", snap.start_date, updated.start_date);
+    diff!("due_date", "截止日", snap.due_date, updated.due_date);
+    diff!("extras", "扩展字段", snap.extras, updated.extras);
 
     if !changed_labels.is_empty() {
         audit::log(
@@ -787,7 +830,10 @@ fn build_dod_from_template(template: Option<&JsonValue>) -> Option<JsonValue> {
 fn first_unchecked_dod_item(checklist: Option<&JsonValue>) -> Option<String> {
     let arr = checklist.and_then(|v| v.as_array())?;
     for item in arr {
-        let checked = item.get("checked").and_then(|v| v.as_bool()).unwrap_or(false);
+        let checked = item
+            .get("checked")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         if !checked {
             return Some(
                 item.get("text")

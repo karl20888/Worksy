@@ -285,7 +285,10 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         db.execute(stmt).await?;
     }
 
-    tracing::info!("schema migrations applied ({} statements)", migrations.len());
+    tracing::info!(
+        "schema migrations applied ({} statements)",
+        migrations.len()
+    );
     Ok(())
 }
 

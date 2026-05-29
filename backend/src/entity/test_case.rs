@@ -63,11 +63,9 @@ pub fn is_valid_review_status(s: &str) -> bool {
 /// - NULL → pending      (submit)
 /// - approved → pending  (resubmit)
 /// - pending → approved  (approve)
-#[allow(dead_code)]
 pub fn review_can_transition(from: Option<&str>, to: &str) -> bool {
     matches!(
         (from, to),
-        (None | Some(REVIEW_APPROVED), REVIEW_PENDING)
-            | (Some(REVIEW_PENDING), REVIEW_APPROVED)
+        (None | Some(REVIEW_APPROVED), REVIEW_PENDING) | (Some(REVIEW_PENDING), REVIEW_APPROVED)
     )
 }

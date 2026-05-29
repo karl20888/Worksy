@@ -122,8 +122,7 @@ pub const STATUS_BACKLOG: &str = "backlog";
 pub const STATUS_DOING: &str = "doing";
 pub const STATUS_REVIEWING: &str = "reviewing";
 pub const STATUS_DONE: &str = "done";
-pub const ALL_STATUSES: &[&str] =
-    &[STATUS_BACKLOG, STATUS_DOING, STATUS_REVIEWING, STATUS_DONE];
+pub const ALL_STATUSES: &[&str] = &[STATUS_BACKLOG, STATUS_DOING, STATUS_REVIEWING, STATUS_DONE];
 
 // 优先级
 pub const ALL_PRIORITIES: &[&str] = &["p0", "p1", "p2", "p3"];
@@ -174,7 +173,7 @@ pub fn bug_can_transition(from: &str, to: &str) -> bool {
             | (BUG_STATUS_VERIFIED, BUG_STATUS_CLOSED)   // close
             | (BUG_STATUS_CLOSED, BUG_STATUS_OPEN)       // reopen (closed)
             | (BUG_STATUS_VERIFIED, BUG_STATUS_OPEN)     // reopen (verified)
-            | (BUG_STATUS_FIXED, BUG_STATUS_OPEN)        // reopen (fixed, 复测失败)
+            | (BUG_STATUS_FIXED, BUG_STATUS_OPEN) // reopen (fixed, 复测失败)
     )
 }
 
@@ -209,6 +208,6 @@ pub fn review_can_transition(from: Option<&str>, to: &str) -> bool {
     matches!(
         (from, to),
         (None | Some(REVIEW_APPROVED), REVIEW_PENDING)  // submit / resubmit
-            | (Some(REVIEW_PENDING), REVIEW_APPROVED)   // approve
+            | (Some(REVIEW_PENDING), REVIEW_APPROVED) // approve
     )
 }

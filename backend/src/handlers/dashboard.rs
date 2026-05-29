@@ -278,15 +278,18 @@ pub async fn gantt(
         .filter(project::Column::Id.is_in(project_ids))
         .all(&state.db)
         .await?;
-    let proj_map: HashMap<i64, project::Model> =
-        projects.into_iter().map(|p| (p.id, p)).collect();
+    let proj_map: HashMap<i64, project::Model> = projects.into_iter().map(|p| (p.id, p)).collect();
 
     // 3) 按 scope 决定按谁分组
     //    project / org: 行=经办人；user: 行=项目
     let mut min_date: Option<NaiveDate> = None;
     let mut max_date: Option<NaiveDate> = None;
 
-    let bars: Vec<(String /* group_key */, String /* label */, GanttBar)> = items
+    let bars: Vec<(
+        String, /* group_key */
+        String, /* label */
+        GanttBar,
+    )> = items
         .into_iter()
         .filter_map(|it| {
             let start = it.start_date?;
@@ -341,10 +344,8 @@ pub async fn gantt(
             .all(&state.db)
             .await?
     };
-    let user_name: HashMap<i64, String> = users
-        .into_iter()
-        .map(|u| (u.id, u.display_name))
-        .collect();
+    let user_name: HashMap<i64, String> =
+        users.into_iter().map(|u| (u.id, u.display_name)).collect();
 
     // 5) 聚合成行
     let mut row_map: HashMap<String, GanttRow> = HashMap::new();

@@ -53,7 +53,11 @@ impl ApiError {
                         .collect::<Vec<_>>(),
                 )
                 .ok();
-                (StatusCode::UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", details)
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "VALIDATION_FAILED",
+                    details,
+                )
             }
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", None),
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", None),

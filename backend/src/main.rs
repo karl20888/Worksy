@@ -38,11 +38,7 @@ async fn main() -> anyhow::Result<()> {
         .try_init();
 
     let config = config::Config::from_env()?;
-    tracing::info!(
-        "worksy backend booting on {}:{}",
-        config.host,
-        config.port
-    );
+    tracing::info!("worksy backend booting on {}:{}", config.host, config.port);
 
     let db = db::connect(&config.database_url).await?;
     bootstrap::ensure_schema(&db).await?;
@@ -147,8 +143,7 @@ async fn main() -> anyhow::Result<()> {
         // work item links
         .route(
             "/work-items/:id/links",
-            get(handlers::work_item_links::list_links)
-                .post(handlers::work_item_links::add_link),
+            get(handlers::work_item_links::list_links).post(handlers::work_item_links::add_link),
         )
         .route(
             "/work-item-links/:link_id",
@@ -157,8 +152,7 @@ async fn main() -> anyhow::Result<()> {
         // test cases
         .route(
             "/projects/:id/test-cases",
-            get(handlers::test_cases::list_test_cases)
-                .post(handlers::test_cases::create_test_case),
+            get(handlers::test_cases::list_test_cases).post(handlers::test_cases::create_test_case),
         )
         .route(
             "/test-cases/:id",
@@ -212,8 +206,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .route(
             "/comments/:id",
-            patch(handlers::comments::update_comment)
-                .delete(handlers::comments::delete_comment),
+            patch(handlers::comments::update_comment).delete(handlers::comments::delete_comment),
         )
         // attachments
         .route(

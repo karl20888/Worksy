@@ -193,7 +193,11 @@ pub async fn create_document(
             project_id: Some(project_id),
             summary: format!(
                 "新建{}「{}」",
-                if inserted.kind == "folder" { "目录" } else { "文档" },
+                if inserted.kind == "folder" {
+                    "目录"
+                } else {
+                    "文档"
+                },
                 inserted.title
             ),
             before: None,
@@ -312,10 +316,7 @@ pub async fn update_document(
 
     let version_bumped = updated.version != old_version;
     let summary = if version_bumped {
-        format!(
-            "把文档「{}」存到 v{}",
-            updated.title, updated.version
-        )
+        format!("把文档「{}」存到 v{}", updated.title, updated.version)
     } else {
         format!("更新了文档「{}」", updated.title)
     };
@@ -389,7 +390,11 @@ pub async fn delete_document(
             project_id: Some(doc_project_id),
             summary: format!(
                 "删除了{}「{}」",
-                if doc_kind == "folder" { "目录" } else { "文档" },
+                if doc_kind == "folder" {
+                    "目录"
+                } else {
+                    "文档"
+                },
                 doc_title
             ),
             before: Some(serde_json::json!({ "title": doc_title, "kind": doc_kind })),
