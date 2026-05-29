@@ -14,9 +14,7 @@ use crate::{
         project_role::{ensure_member, load_role},
     },
     entity::{
-        comment::{
-            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_WORK_ITEM,
-        },
+        comment::{self, is_valid_target_type, TARGET_DOCUMENT, TARGET_WORK_ITEM},
         document, notification, project_member, user, work_item,
     },
     error::{ApiError, ApiResult},
@@ -66,11 +64,7 @@ pub struct CommentView {
 
 // ============ helpers ============
 
-async fn resolve_project_id(
-    state: &AppState,
-    target_type: &str,
-    target_id: i64,
-) -> ApiResult<i64> {
+async fn resolve_project_id(state: &AppState, target_type: &str, target_id: i64) -> ApiResult<i64> {
     match target_type {
         TARGET_WORK_ITEM => {
             let wi = work_item::Entity::find_by_id(target_id)
@@ -229,15 +223,15 @@ pub async fn create_comment(
         return Err(ApiError::BadRequest("评论过长（5000 字限制）".into()));
     }
 
-    let project_id =
-        resolve_project_id(&state, &payload.target_type, payload.target_id).await?;
+    let project_id = resolve_project_id(&state, &payload.target_type, payload.target_id).await?;
     ensure_member(&state.db, project_id, &user).await?;
 
     let mentions = extract_mentions(&content);
     let mentioned_user_ids = lookup_mentioned_user_ids(&state, project_id, &mentions).await?;
 
     // 拿 target 的 key/title 用于通知文案
-    let (target_key, target_title) = describe_target(&state, &payload.target_type, payload.target_id).await?;
+    let (target_key, target_title) =
+        describe_target(&state, &payload.target_type, payload.target_id).await?;
 
     let now = time::now();
     let am = comment::ActiveModel {
@@ -331,10 +325,7 @@ pub async fn create_comment(
             target_type: audit::TARGET_COMMENT,
             target_id: inserted.id,
             project_id: Some(project_id),
-            summary: format!(
-                "在 {} 发表了评论",
-                target_key
-            ),
+            summary: format!("在 {} 发表了评论", target_key),
             before: None,
             after: Some(serde_json::json!({
                 "target_type": payload.target_type,
@@ -389,8 +380,7 @@ pub async fn update_comment(
     let updated = am.update(&state.db).await?;
 
     // 仅对"新增"的提及发通知
-    let (target_key, _) =
-        describe_target(&state, &row.target_type, row.target_id).await?;
+    let (target_key, _) = describe_target(&state, &row.target_type, row.target_id).await?;
     for uid in new_set.difference(&prev_set) {
         if *uid == user.id {
             continue;

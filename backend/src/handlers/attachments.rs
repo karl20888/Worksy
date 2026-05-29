@@ -21,12 +21,11 @@ use crate::{
     },
     entity::{
         attachment::{
-            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_TEST_CASE, TARGET_TEST_RUN,
-            TARGET_WORK_ITEM,
+            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_TEST_CASE, TARGET_WORK_ITEM,
         },
         document,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_QA},
-        test_case, test_run, work_item,
+        test_case, work_item,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -44,9 +43,7 @@ const BLOCKED_MIME: &[&str] = &[
 ];
 
 /// 危险扩展名黑名单（小写比较）
-const BLOCKED_EXT: &[&str] = &[
-    ".bat", ".cmd", ".dll", ".exe", ".js", ".ps1", ".sh", ".so",
-];
+const BLOCKED_EXT: &[&str] = &[".bat", ".cmd", ".dll", ".exe", ".js", ".ps1", ".sh", ".so"];
 
 fn is_blocked(mime: &str, filename: &str) -> bool {
     let m = mime.to_ascii_lowercase();
@@ -92,11 +89,7 @@ impl From<attachment::Model> for AttachmentView {
     }
 }
 
-async fn resolve_project_id(
-    state: &AppState,
-    target_type: &str,
-    target_id: i64,
-) -> ApiResult<i64> {
+async fn resolve_project_id(state: &AppState, target_type: &str, target_id: i64) -> ApiResult<i64> {
     match target_type {
         TARGET_WORK_ITEM => {
             let wi = work_item::Entity::find_by_id(target_id)
@@ -121,13 +114,6 @@ async fn resolve_project_id(
                 .await?
                 .ok_or(ApiError::NotFound("测试用例"))?;
             Ok(tc.project_id)
-        }
-        TARGET_TEST_RUN => {
-            let run = test_run::Entity::find_by_id(target_id)
-                .one(&state.db)
-                .await?
-                .ok_or(ApiError::NotFound("测试执行记录"))?;
-            Ok(run.project_id)
         }
         _ => Err(ApiError::BadRequest("非法的 target_type".into())),
     }
@@ -179,9 +165,9 @@ pub async fn upload_attachment(
     let project_id = resolve_project_id(&state, &q.target_type, q.target_id).await?;
     ensure_member(&state.db, project_id, &user).await?;
 
-    // 对测试类目(测试用例 / 执行记录)额外做角色门槛
+    // 对测试类目(测试用例)额外做角色门槛
     match q.target_type.as_str() {
-        TARGET_TEST_CASE | TARGET_TEST_RUN => {
+        TARGET_TEST_CASE => {
             ensure_role_in(
                 &state.db,
                 project_id,
@@ -252,16 +238,16 @@ pub async fn upload_attachment(
     let rel_path = format!("{rel_dir}/{stored_name}");
 
     let abs_dir: PathBuf = PathBuf::from(&state.config.upload_dir).join(&rel_dir);
-    tokio::fs::create_dir_all(&abs_dir).await.map_err(|e| {
-        ApiError::Internal(anyhow::anyhow!("无法创建上传目录: {e}"))
-    })?;
+    tokio::fs::create_dir_all(&abs_dir)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("无法创建上传目录: {e}")))?;
     let abs_path = abs_dir.join(&stored_name);
-    let mut f = tokio::fs::File::create(&abs_path).await.map_err(|e| {
-        ApiError::Internal(anyhow::anyhow!("写文件失败: {e}"))
-    })?;
-    f.write_all(&payload).await.map_err(|e| {
-        ApiError::Internal(anyhow::anyhow!("写文件失败: {e}"))
-    })?;
+    let mut f = tokio::fs::File::create(&abs_path)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("写文件失败: {e}")))?;
+    f.write_all(&payload)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("写文件失败: {e}")))?;
     f.flush().await.ok();
 
     let target_type_for_audit = q.target_type.clone();
@@ -318,9 +304,9 @@ pub async fn download_attachment(
     ensure_can_read(&state, &user, &row).await?;
 
     let abs_path = PathBuf::from(&state.config.upload_dir).join(&row.storage_path);
-    let file = tokio::fs::File::open(&abs_path).await.map_err(|e| {
-        ApiError::Internal(anyhow::anyhow!("打开附件失败: {e}"))
-    })?;
+    let file = tokio::fs::File::open(&abs_path)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("打开附件失败: {e}")))?;
 
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
@@ -363,8 +349,10 @@ pub async fn delete_attachment(
     let can_manage = if user.is_super_admin() {
         true
     } else {
-        matches!(load_role(&state.db, project_id, user.id).await?.as_deref(),
-            Some("owner") | Some("pm"))
+        matches!(
+            load_role(&state.db, project_id, user.id).await?.as_deref(),
+            Some("owner") | Some("pm")
+        )
     };
     if !is_uploader && !can_manage {
         return Err(ApiError::Forbidden);
@@ -377,7 +365,11 @@ pub async fn delete_attachment(
         &["owner", "pm", "dev", "qa", "po"],
     )
     .await
-    .or(if is_uploader { Ok(()) } else { Err(ApiError::Forbidden) });
+    .or(if is_uploader {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    });
 
     let abs_path = PathBuf::from(&state.config.upload_dir).join(&row.storage_path);
     let storage_path = abs_path.clone();
@@ -439,4 +431,3 @@ fn percent_encoding(s: &str) -> String {
     }
     out
 }
-

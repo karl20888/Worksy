@@ -16,6 +16,10 @@ pub struct Model {
     /// "p0" | "p1" | "p2" | "p3"
     pub priority: String,
     pub module: Option<String>,
+    /// 归属 Story（iter/5）。FK work_items.id (type='story')，必填。
+    pub story_id: i64,
+    /// 评审状态（iter/5）。`pending` / `approved` / NULL=未提交。
+    pub review_status: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub preconditions: Option<String>,
     /// JSONB array of {action, expected}
@@ -41,4 +45,27 @@ pub const ALL_STATUSES: &[&str] = &[STATUS_ACTIVE, STATUS_ARCHIVED];
 
 pub fn is_valid_status(s: &str) -> bool {
     ALL_STATUSES.contains(&s)
+}
+
+// ============ 评审状态(iter/5) ============
+pub const REVIEW_PENDING: &str = "pending";
+pub const REVIEW_APPROVED: &str = "approved";
+
+#[allow(dead_code)]
+pub const ALL_REVIEW_STATUSES: &[&str] = &[REVIEW_PENDING, REVIEW_APPROVED];
+
+#[allow(dead_code)]
+pub fn is_valid_review_status(s: &str) -> bool {
+    ALL_REVIEW_STATUSES.contains(&s)
+}
+
+/// 评审状态机：3 条合法迁移
+/// - NULL → pending      (submit)
+/// - approved → pending  (resubmit)
+/// - pending → approved  (approve)
+pub fn review_can_transition(from: Option<&str>, to: &str) -> bool {
+    matches!(
+        (from, to),
+        (None | Some(REVIEW_APPROVED), REVIEW_PENDING) | (Some(REVIEW_PENDING), REVIEW_APPROVED)
+    )
 }

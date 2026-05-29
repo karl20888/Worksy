@@ -38,11 +38,7 @@ async fn main() -> anyhow::Result<()> {
         .try_init();
 
     let config = config::Config::from_env()?;
-    tracing::info!(
-        "worksy backend booting on {}:{}",
-        config.host,
-        config.port
-    );
+    tracing::info!("worksy backend booting on {}:{}", config.host, config.port);
 
     let db = db::connect(&config.database_url).await?;
     bootstrap::ensure_schema(&db).await?;
@@ -147,8 +143,7 @@ async fn main() -> anyhow::Result<()> {
         // work item links
         .route(
             "/work-items/:id/links",
-            get(handlers::work_item_links::list_links)
-                .post(handlers::work_item_links::add_link),
+            get(handlers::work_item_links::list_links).post(handlers::work_item_links::add_link),
         )
         .route(
             "/work-item-links/:link_id",
@@ -157,8 +152,7 @@ async fn main() -> anyhow::Result<()> {
         // test cases
         .route(
             "/projects/:id/test-cases",
-            get(handlers::test_cases::list_test_cases)
-                .post(handlers::test_cases::create_test_case),
+            get(handlers::test_cases::list_test_cases).post(handlers::test_cases::create_test_case),
         )
         .route(
             "/test-cases/:id",
@@ -175,35 +169,16 @@ async fn main() -> anyhow::Result<()> {
             post(handlers::test_cases::reactivate_test_case),
         )
         .route(
-            "/test-cases/:id/links",
-            get(handlers::test_cases::list_test_case_links)
-                .post(handlers::test_cases::add_test_case_link),
+            "/test-cases/:id/review/submit",
+            post(handlers::test_cases_review::submit_review),
         )
         .route(
-            "/test-cases/:tc_id/links/:wi_id",
-            axum::routing::delete(handlers::test_cases::remove_test_case_link),
+            "/test-cases/:id/review/approve",
+            post(handlers::test_cases_review::approve_review),
         )
         .route(
-            "/work-items/:id/test-cases",
-            get(handlers::test_cases::list_work_item_test_cases),
-        )
-        // test runs
-        .route(
-            "/test-cases/:id/runs",
-            get(handlers::test_runs::list_test_case_runs)
-                .post(handlers::test_runs::create_test_run),
-        )
-        .route(
-            "/projects/:id/test-runs",
-            get(handlers::test_runs::list_project_test_runs),
-        )
-        .route(
-            "/test-runs/:id",
-            patch(handlers::test_runs::update_test_run),
-        )
-        .route(
-            "/test-runs/:id/create-bug",
-            post(handlers::test_runs::create_bug_from_run),
+            "/test-cases/:id/bugs",
+            get(handlers::test_cases::list_test_case_bugs),
         )
         // documents
         .route(
@@ -231,8 +206,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .route(
             "/comments/:id",
-            patch(handlers::comments::update_comment)
-                .delete(handlers::comments::delete_comment),
+            patch(handlers::comments::update_comment).delete(handlers::comments::delete_comment),
         )
         // attachments
         .route(

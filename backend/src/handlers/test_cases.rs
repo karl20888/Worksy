@@ -8,7 +8,6 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::collections::HashMap;
 
 use crate::{
     auth::{
@@ -19,8 +18,7 @@ use crate::{
         project,
         project_member::{ROLE_OWNER, ROLE_PM, ROLE_QA},
         test_case::{self, is_valid_status, STATUS_ACTIVE, STATUS_ARCHIVED},
-        test_case_story_link,
-        work_item::{self, TYPE_STORY, is_valid_priority},
+        work_item::{self, is_valid_priority, TYPE_STORY},
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -33,6 +31,7 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct CreateTestCasePayload {
     pub title: String,
+    pub story_id: i64,
     pub priority: Option<String>,
     pub module: Option<String>,
     pub preconditions: Option<String>,
@@ -43,6 +42,7 @@ pub struct CreateTestCasePayload {
 #[derive(Debug, Deserialize)]
 pub struct UpdateTestCasePayload {
     pub title: Option<String>,
+    pub story_id: Option<i64>,
     pub priority: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_field")]
     pub module: Option<Option<String>>,
@@ -78,6 +78,8 @@ pub struct TestCaseView {
     pub title: String,
     pub priority: String,
     pub module: Option<String>,
+    pub story_id: i64,
+    pub review_status: Option<String>,
     pub preconditions: Option<String>,
     pub steps: JsonValue,
     pub postconditions: Option<String>,
@@ -96,6 +98,8 @@ impl From<test_case::Model> for TestCaseView {
             title: m.title,
             priority: m.priority,
             module: m.module,
+            story_id: m.story_id,
+            review_status: m.review_status,
             preconditions: m.preconditions,
             steps: m.steps,
             postconditions: m.postconditions,
@@ -206,6 +210,21 @@ pub async fn create_test_case(
         .unwrap_or_else(|| JsonValue::Array(Vec::new()));
     validate_steps(&steps)?;
 
+    // 校验 story_id 对应 work_item 存在 + 未软删 + 同项目 + type='story'
+    let story = work_item::Entity::find_by_id(payload.story_id)
+        .filter(work_item::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("story_id 不存在或已删除".into()))?;
+    if story.project_id != project_id {
+        return Err(ApiError::BadRequest("story_id 不属于本项目".into()));
+    }
+    if story.r#type != TYPE_STORY {
+        return Err(ApiError::BadRequest(
+            "story_id 必须指向 type='story' 的工作项".into(),
+        ));
+    }
+
     let now = time::now();
     let txn = state.db.begin().await?;
 
@@ -231,6 +250,8 @@ pub async fn create_test_case(
         title: Set(payload.title),
         priority: Set(priority),
         module: Set(payload.module),
+        story_id: Set(payload.story_id),
+        review_status: Set(None),
         preconditions: Set(payload.preconditions),
         steps: Set(steps),
         postconditions: Set(payload.postconditions),
@@ -323,6 +344,22 @@ pub async fn update_test_case(
     }
     if let Some(priority) = payload.priority {
         am.priority = Set(priority);
+    }
+    if let Some(new_story_id) = payload.story_id {
+        let story = work_item::Entity::find_by_id(new_story_id)
+            .filter(work_item::Column::DeletedAt.is_null())
+            .one(&state.db)
+            .await?
+            .ok_or_else(|| ApiError::BadRequest("story_id 不存在或已删除".into()))?;
+        if story.project_id != project_id_snap {
+            return Err(ApiError::BadRequest("story_id 不属于本项目".into()));
+        }
+        if story.r#type != TYPE_STORY {
+            return Err(ApiError::BadRequest(
+                "story_id 必须指向 type='story' 的工作项".into(),
+            ));
+        }
+        am.story_id = Set(new_story_id);
     }
     if let Some(module) = payload.module {
         am.module = Set(module);
@@ -495,258 +532,30 @@ pub async fn reactivate_test_case(
     Ok(Json(view))
 }
 
-// ============ Link Handlers (test_case ↔ Story 多对多) ============
-
-#[derive(Debug, Deserialize)]
-pub struct AddTcLinkPayload {
-    pub work_item_id: i64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct LinkedStoryView {
-    pub work_item_id: i64,
-    pub key: String,
-    pub title: String,
-    pub status: String,
-    pub assignee_id: Option<i64>,
-    pub linked_by: i64,
-    pub linked_at: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct LinkedTestCaseView {
-    pub test_case_id: i64,
-    pub key: String,
-    pub title: String,
-    pub status: String,
-}
-
-/// GET /api/test-cases/:id/links
-pub async fn list_test_case_links(
+/// GET /test-cases/:id/bugs — 该用例发现的所有 Bug（type='bug' AND origin_test_case_id=:id）。
+pub async fn list_test_case_bugs(
     State(state): State<AppState>,
+    Path(tc_id): Path<i64>,
     user: CurrentUser,
-    Path(id): Path<i64>,
-) -> ApiResult<Json<Vec<LinkedStoryView>>> {
-    let tc = test_case::Entity::find_by_id(id)
+) -> ApiResult<Json<Vec<crate::handlers::work_items::WorkItemView>>> {
+    let tc = test_case::Entity::find_by_id(tc_id)
         .filter(test_case::Column::DeletedAt.is_null())
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("测试用例"))?;
     ensure_member(&state.db, tc.project_id, &user).await?;
 
-    let links = test_case_story_link::Entity::find()
-        .filter(test_case_story_link::Column::TestCaseId.eq(id))
-        .order_by_asc(test_case_story_link::Column::CreatedAt)
+    let bugs = work_item::Entity::find()
+        .filter(work_item::Column::OriginTestCaseId.eq(tc_id))
+        .filter(work_item::Column::Type.eq(work_item::TYPE_BUG))
+        .filter(work_item::Column::DeletedAt.is_null())
+        .order_by_desc(work_item::Column::CreatedAt)
         .all(&state.db)
         .await?;
 
-    // 批量拉 work_items，避免 N+1
-    let wi_ids: Vec<i64> = links.iter().map(|l| l.work_item_id).collect();
-    let wis: Vec<work_item::Model> = if wi_ids.is_empty() {
-        Vec::new()
-    } else {
-        work_item::Entity::find()
-            .filter(work_item::Column::Id.is_in(wi_ids))
-            .filter(work_item::Column::DeletedAt.is_null())
-            .all(&state.db)
-            .await?
-    };
-    let wi_map: HashMap<i64, work_item::Model> =
-        wis.into_iter().map(|w| (w.id, w)).collect();
-
-    let views: Vec<LinkedStoryView> = links
-        .into_iter()
-        .filter_map(|link| {
-            wi_map.get(&link.work_item_id).map(|wi| LinkedStoryView {
-                work_item_id: wi.id,
-                key: wi.key.clone(),
-                title: wi.title.clone(),
-                status: wi.status.clone(),
-                assignee_id: wi.assignee_id,
-                linked_by: link.linked_by,
-                linked_at: link.created_at.to_rfc3339(),
-            })
-        })
-        .collect();
-
-    Ok(Json(views))
-}
-
-/// POST /api/test-cases/:id/links
-pub async fn add_test_case_link(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    Path(id): Path<i64>,
-    Json(payload): Json<AddTcLinkPayload>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let tc = test_case::Entity::find_by_id(id)
-        .filter(test_case::Column::DeletedAt.is_null())
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("测试用例"))?;
-
-    ensure_role_in(
-        &state.db,
-        tc.project_id,
-        &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_QA],
-    )
-    .await?;
-
-    let wi = work_item::Entity::find_by_id(payload.work_item_id)
-        .filter(work_item::Column::DeletedAt.is_null())
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("工作项"))?;
-
-    if wi.project_id != tc.project_id {
-        return Err(ApiError::BadRequest(
-            "工作项与测试用例不在同一项目".into(),
-        ));
-    }
-    if wi.r#type != TYPE_STORY {
-        return Err(ApiError::BadRequest(
-            "只能关联 Story 类型的工作项".into(),
-        ));
-    }
-
-    // 直接 insert，依赖复合主键的 UNIQUE 约束抵御并发
-    // 命中重复时再查一次：若已存在则视为并发对手已写入，幂等返回 200
-    let now = time::now();
-    let am = test_case_story_link::ActiveModel {
-        test_case_id: Set(tc.id),
-        work_item_id: Set(wi.id),
-        org_id: Set(tc.org_id),
-        linked_by: Set(user.id),
-        created_at: Set(now),
-    };
-
-    match am.insert(&state.db).await {
-        Ok(_) => {
-            // 真正首次插入，才记录审计
-            audit::log(
-                &state.db,
-                AuditEntry {
-                    org_id: user.org_id,
-                    actor_id: user.id,
-                    action: audit::ACTION_TEST_CASE_LINK,
-                    target_type: audit::TARGET_TEST_CASE,
-                    target_id: tc.id,
-                    project_id: Some(tc.project_id),
-                    summary: format!("关联了 Story {} 到测试用例 {}", wi.key, tc.key),
-                    before: None,
-                    after: Some(serde_json::json!({
-                        "work_item_id": wi.id,
-                        "work_item_key": wi.key,
-                    })),
-                },
-            )
-            .await;
-        }
-        Err(err) => {
-            // 重查复合主键，若已存在 → 并发胜出者已写入，幂等吞下
-            let exists = test_case_story_link::Entity::find_by_id((tc.id, wi.id))
-                .one(&state.db)
-                .await?;
-            if exists.is_none() {
-                // 真正的插入错误，向上传递
-                return Err(ApiError::Internal(anyhow::anyhow!(err)));
-            }
-            // 已存在：不再 audit，避免并发重试制造重复审计
-        }
-    }
-
-    Ok(Json(serde_json::json!({ "ok": true })))
-}
-
-/// DELETE /api/test-cases/:tc_id/links/:wi_id
-pub async fn remove_test_case_link(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    Path((tc_id, wi_id)): Path<(i64, i64)>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let tc = test_case::Entity::find_by_id(tc_id)
-        .filter(test_case::Column::DeletedAt.is_null())
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("测试用例"))?;
-
-    ensure_role_in(
-        &state.db,
-        tc.project_id,
-        &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_QA],
-    )
-    .await?;
-
-    // 幂等：找不到也返回 OK
-    test_case_story_link::Entity::delete_by_id((tc_id, wi_id))
-        .exec(&state.db)
-        .await?;
-
-    audit::log(
-        &state.db,
-        AuditEntry {
-            org_id: user.org_id,
-            actor_id: user.id,
-            action: audit::ACTION_TEST_CASE_UNLINK,
-            target_type: audit::TARGET_TEST_CASE,
-            target_id: tc_id,
-            project_id: Some(tc.project_id),
-            summary: format!("解除了测试用例 {} 与 Story #{} 的关联", tc.key, wi_id),
-            before: Some(serde_json::json!({ "work_item_id": wi_id })),
-            after: None,
-        },
-    )
-    .await;
-
-    Ok(Json(serde_json::json!({ "ok": true })))
-}
-
-/// GET /api/work-items/:id/test-cases
-pub async fn list_work_item_test_cases(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    Path(id): Path<i64>,
-) -> ApiResult<Json<Vec<LinkedTestCaseView>>> {
-    let wi = work_item::Entity::find_by_id(id)
-        .filter(work_item::Column::DeletedAt.is_null())
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("工作项"))?;
-    ensure_member(&state.db, wi.project_id, &user).await?;
-
-    let links = test_case_story_link::Entity::find()
-        .filter(test_case_story_link::Column::WorkItemId.eq(id))
-        .order_by_asc(test_case_story_link::Column::CreatedAt)
-        .all(&state.db)
-        .await?;
-
-    // 批量拉 test_cases，避免 N+1
-    let tc_ids: Vec<i64> = links.iter().map(|l| l.test_case_id).collect();
-    let tcs: Vec<test_case::Model> = if tc_ids.is_empty() {
-        Vec::new()
-    } else {
-        test_case::Entity::find()
-            .filter(test_case::Column::Id.is_in(tc_ids))
-            .filter(test_case::Column::DeletedAt.is_null())
-            .all(&state.db)
-            .await?
-    };
-    let tc_map: HashMap<i64, test_case::Model> =
-        tcs.into_iter().map(|t| (t.id, t)).collect();
-
-    let views: Vec<LinkedTestCaseView> = links
-        .into_iter()
-        .filter_map(|link| {
-            tc_map.get(&link.test_case_id).map(|t| LinkedTestCaseView {
-                test_case_id: t.id,
-                key: t.key.clone(),
-                title: t.title.clone(),
-                status: t.status.clone(),
-            })
-        })
-        .collect();
-
-    Ok(Json(views))
+    Ok(Json(
+        bugs.into_iter()
+            .map(crate::handlers::work_items::WorkItemView::from)
+            .collect(),
+    ))
 }

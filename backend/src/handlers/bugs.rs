@@ -2,7 +2,7 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 
@@ -14,7 +14,6 @@ use crate::{
     entity::{
         notification,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_QA},
-        test_run,
         work_item::{self, bug_action_to_target, bug_can_transition, BUG_STATUS_OPEN, TYPE_BUG},
     },
     error::{ApiError, ApiResult},
@@ -28,16 +27,6 @@ pub struct BugTransitionPayload {
     /// "assign" | "fix" | "verify" | "close" | "reopen"
     pub action: String,
     pub reason: Option<String>,
-    /// 可选 —— verify 时关联证明修复的 test_run_id
-    pub test_run_id: Option<i64>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RelatedRun {
-    pub run_id: i64,
-    pub test_case_id: i64,
-    pub result: String,
-    pub executed_at: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,7 +36,6 @@ pub struct BugExtrasView {
     pub title: String,
     pub bug_status: Option<String>,
     pub extras: JsonValue,
-    pub related_runs: Vec<RelatedRun>,
 }
 
 pub async fn bug_transition(
@@ -110,7 +98,6 @@ pub async fn bug_transition(
                 "bug_status": target,
                 "action": payload.action,
                 "reason": payload.reason,
-                "test_run_id": payload.test_run_id,
             })),
         },
     )
@@ -176,26 +163,11 @@ pub async fn get_bug_extras(
     }
     ensure_member(&state.db, row.project_id, &user).await?;
 
-    let runs = test_run::Entity::find()
-        .filter(test_run::Column::BugId.eq(wi_id))
-        .all(&state.db)
-        .await?;
-    let related_runs = runs
-        .into_iter()
-        .map(|r| RelatedRun {
-            run_id: r.id,
-            test_case_id: r.test_case_id,
-            result: r.result,
-            executed_at: r.executed_at.to_rfc3339(),
-        })
-        .collect();
-
     Ok(Json(BugExtrasView {
         id: row.id,
         key: row.key,
         title: row.title,
         bug_status: row.bug_status,
         extras: row.extras,
-        related_runs,
     }))
 }

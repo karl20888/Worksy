@@ -1,4 +1,5 @@
 import client from './client'
+import type { ReviewStatus, WorkItem } from './workItems'
 
 export type Priority = 'p0' | 'p1' | 'p2' | 'p3'
 
@@ -12,6 +13,7 @@ export interface TestStep {
 export interface TestCase {
   id: number
   project_id: number
+  story_id: number
   key: string
   title: string
   priority: Priority
@@ -20,26 +22,10 @@ export interface TestCase {
   steps: TestStep[]
   postconditions: string | null
   status: TestCaseStatus
+  review_status: ReviewStatus | null
   author_id: number
   created_at: string
   updated_at: string
-}
-
-export interface LinkedStory {
-  work_item_id: number
-  key: string
-  title: string
-  status: string
-  assignee_id: number | null
-  linked_by: number
-  linked_at: string
-}
-
-export interface LinkedTestCase {
-  test_case_id: number
-  key: string
-  title: string
-  status: TestCaseStatus
 }
 
 export const TEST_CASE_STATUS_META: Record<TestCaseStatus, { label: string; color: string }> = {
@@ -63,12 +49,13 @@ export async function getTestCase(tcId: number): Promise<TestCase> {
 export async function createTestCase(
   projectId: number,
   payload: {
+    story_id: number
     title: string
-    priority?: Priority
-    module?: string
-    preconditions?: string
-    steps?: TestStep[]
-    postconditions?: string
+    priority: Priority
+    module?: string | null
+    preconditions?: string | null
+    steps: TestStep[]
+    postconditions?: string | null
   },
 ): Promise<TestCase> {
   const { data } = await client.post<TestCase>(`/projects/${projectId}/test-cases`, payload)
@@ -78,12 +65,14 @@ export async function createTestCase(
 export async function updateTestCase(
   tcId: number,
   payload: Partial<{
+    story_id: number
     title: string
     priority: Priority
     module: string | null
     preconditions: string | null
     steps: TestStep[]
     postconditions: string | null
+    status: TestCaseStatus
   }>,
 ): Promise<TestCase> {
   const { data } = await client.patch<TestCase>(`/test-cases/${tcId}`, payload)
@@ -104,20 +93,17 @@ export async function reactivateTestCase(tcId: number): Promise<TestCase> {
   return data
 }
 
-export async function listTestCaseLinks(tcId: number): Promise<LinkedStory[]> {
-  const { data } = await client.get<LinkedStory[]>(`/test-cases/${tcId}/links`)
+export async function submitReview(tcId: number): Promise<{ review_status: ReviewStatus }> {
+  const { data } = await client.post<{ review_status: ReviewStatus }>(`/test-cases/${tcId}/review/submit`)
   return data
 }
 
-export async function addTestCaseLink(tcId: number, workItemId: number): Promise<void> {
-  await client.post(`/test-cases/${tcId}/links`, { work_item_id: workItemId })
+export async function approveReview(tcId: number): Promise<{ review_status: ReviewStatus }> {
+  const { data } = await client.post<{ review_status: ReviewStatus }>(`/test-cases/${tcId}/review/approve`)
+  return data
 }
 
-export async function removeTestCaseLink(tcId: number, wiId: number): Promise<void> {
-  await client.delete(`/test-cases/${tcId}/links/${wiId}`)
-}
-
-export async function listWorkItemTestCases(wiId: number): Promise<LinkedTestCase[]> {
-  const { data } = await client.get<LinkedTestCase[]>(`/work-items/${wiId}/test-cases`)
+export async function listTestCaseBugs(tcId: number): Promise<WorkItem[]> {
+  const { data } = await client.get<WorkItem[]>(`/test-cases/${tcId}/bugs`)
   return data
 }

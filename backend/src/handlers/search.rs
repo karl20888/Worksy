@@ -261,8 +261,7 @@ pub async fn search(
         })
         .collect();
 
-    let total =
-        project_hits.len() + wi_hits.len() + doc_hits.len() + user_hits.len();
+    let total = project_hits.len() + wi_hits.len() + doc_hits.len() + user_hits.len();
     Ok(Json(SearchHits {
         query: needle,
         projects: project_hits,

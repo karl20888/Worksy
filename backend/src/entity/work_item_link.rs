@@ -33,7 +33,12 @@ pub const KIND_RELATES_TO: &str = "relates_to";
 pub const KIND_PARENT_OF: &str = "parent_of";
 pub const KIND_DUPLICATES: &str = "duplicates";
 
-pub const ALL_KINDS: &[&str] = &[KIND_BLOCKS, KIND_RELATES_TO, KIND_PARENT_OF, KIND_DUPLICATES];
+pub const ALL_KINDS: &[&str] = &[
+    KIND_BLOCKS,
+    KIND_RELATES_TO,
+    KIND_PARENT_OF,
+    KIND_DUPLICATES,
+];
 
 pub fn is_valid_kind(k: &str) -> bool {
     ALL_KINDS.contains(&k)

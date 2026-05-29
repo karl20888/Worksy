@@ -13,9 +13,7 @@ use tokio::time::{sleep, Duration};
 
 use crate::{
     config::Config,
-    entity::outbound_email::{
-        self, STATUS_DEAD, STATUS_FAILED, STATUS_PENDING, STATUS_SENT,
-    },
+    entity::outbound_email::{self, STATUS_DEAD, STATUS_FAILED, STATUS_PENDING, STATUS_SENT},
     services::notify::retry_delay,
     utils::time,
 };

@@ -38,6 +38,7 @@ export interface WorkItem {
   extras: Record<string, unknown>
   bug_status: BugStatus | null
   review_status: ReviewStatus | null
+  origin_test_case_id: number | null
   created_at: string
   updated_at: string
 }
@@ -56,6 +57,7 @@ export interface CreateWorkItemPayload {
   start_date?: string
   due_date?: string
   extras?: Record<string, unknown>
+  origin_test_case_id?: number | null
 }
 
 export interface UpdateWorkItemPayload {
@@ -73,6 +75,7 @@ export interface UpdateWorkItemPayload {
   start_date?: string | null
   due_date?: string | null
   extras?: Record<string, unknown>
+  origin_test_case_id?: number | null
 }
 
 export interface ListWorkItemsQuery {
@@ -183,12 +186,11 @@ export interface BugExtras {
   title: string
   bug_status: BugStatus | null
   extras: Record<string, unknown>
-  related_runs: Array<{ run_id: number; test_case_id: number; result: string; executed_at: string }>
 }
 
 export async function bugTransition(
   wiId: number,
-  payload: { action: BugAction; reason?: string; test_run_id?: number },
+  payload: { action: BugAction; reason?: string },
 ): Promise<{ bug_status: BugStatus; key: string }> {
   const { data } = await client.post(`/work-items/${wiId}/bug/transition`, payload)
   return data

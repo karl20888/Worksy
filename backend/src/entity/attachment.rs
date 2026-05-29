@@ -11,7 +11,7 @@ pub struct Model {
     /// 可选：附件可挂在工作项或文档上，亦可作为孤立上传
     pub project_id: i64,
 
-    /// "work_item" | "document" | "test_case" | "test_run"
+    /// "work_item" | "document" | "test_case"
     pub target_type: String,
     pub target_id: i64,
 
@@ -35,11 +35,7 @@ impl ActiveModelBehavior for ActiveModel {}
 pub const TARGET_WORK_ITEM: &str = "work_item";
 pub const TARGET_DOCUMENT: &str = "document";
 pub const TARGET_TEST_CASE: &str = "test_case";
-pub const TARGET_TEST_RUN: &str = "test_run";
 
 pub fn is_valid_target_type(t: &str) -> bool {
-    t == TARGET_WORK_ITEM
-        || t == TARGET_DOCUMENT
-        || t == TARGET_TEST_CASE
-        || t == TARGET_TEST_RUN
+    t == TARGET_WORK_ITEM || t == TARGET_DOCUMENT || t == TARGET_TEST_CASE
 }

@@ -61,16 +61,14 @@ pub const ACTION_TEST_CASE_UPDATE: &str = "test_case.update";
 pub const ACTION_TEST_CASE_DELETE: &str = "test_case.delete";
 pub const ACTION_TEST_CASE_ARCHIVE: &str = "test_case.archive";
 pub const ACTION_TEST_CASE_REACTIVATE: &str = "test_case.reactivate";
-pub const ACTION_TEST_CASE_LINK: &str = "test_case.link";
-pub const ACTION_TEST_CASE_UNLINK: &str = "test_case.unlink";
-
-pub const ACTION_TEST_RUN_CREATE: &str = "test_run.create";
-pub const ACTION_TEST_RUN_UPDATE: &str = "test_run.update";
 
 pub const ACTION_BUG_TRANSITION: &str = "bug.transition";
 
 pub const ACTION_WORK_ITEM_REVIEW_SUBMIT: &str = "work_item.review.submit";
 pub const ACTION_WORK_ITEM_REVIEW_APPROVE: &str = "work_item.review.approve";
+
+pub const ACTION_TEST_CASE_REVIEW_SUBMIT: &str = "test_case.review.submit";
+pub const ACTION_TEST_CASE_REVIEW_APPROVE: &str = "test_case.review.approve";
 
 pub const ACTION_DOCUMENT_CREATE: &str = "document.create";
 pub const ACTION_DOCUMENT_UPDATE: &str = "document.update";
@@ -91,4 +89,3 @@ pub const TARGET_DOCUMENT: &str = "document";
 pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
 pub const TARGET_TEST_CASE: &str = "test_case";
-pub const TARGET_TEST_RUN: &str = "test_run";

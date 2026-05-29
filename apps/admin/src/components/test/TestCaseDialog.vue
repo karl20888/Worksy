@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { Loader2, X } from 'lucide-vue-next'
 import { toast, UiButton, UiDrawer, UiInput, UiSelect, UiTextarea, type SelectOption } from '@/ui'
 import StepEditor from './StepEditor.vue'
@@ -11,6 +12,7 @@ import {
   type TestCase,
   type TestStep,
 } from '@/api/testCases'
+import { listWorkItems, type WorkItem } from '@/api/workItems'
 
 const props = defineProps<{
   modelValue: boolean
@@ -38,6 +40,7 @@ const isEdit = computed(() => props.editingId != null)
 const drawerTitle = computed(() => (isEdit.value ? '编辑用例' : '新建用例'))
 
 const form = reactive({
+  story_id: 0 as number,
   title: '',
   priority: 'p2' as Priority,
   module: '',
@@ -46,12 +49,32 @@ const form = reactive({
   postconditions: '',
 })
 
-const errors = reactive({ title: '' })
+const errors = reactive({ title: '', story_id: '' })
 const loading = ref(false)
 const saving = ref(false)
 const currentTc = ref<TestCase | null>(null)
+const stories = ref<WorkItem[]>([])
+const storyEditUnlocked = ref(false)
+
+const currentStory = computed(() => stories.value.find((s) => s.id === form.story_id) ?? null)
+
+async function loadStories() {
+  if (!props.projectId) {
+    stories.value = []
+    return
+  }
+  try {
+    stories.value = await listWorkItems(props.projectId, { type: 'story' })
+  } catch {
+    stories.value = []
+  }
+}
+
+onMounted(loadStories)
+watch(() => props.projectId, loadStories)
 
 function reset() {
+  form.story_id = 0
   form.title = ''
   form.priority = 'p2'
   form.module = ''
@@ -59,7 +82,9 @@ function reset() {
   form.postconditions = ''
   form.steps = [{ action: '', expected: '' }]
   errors.title = ''
+  errors.story_id = ''
   currentTc.value = null
+  storyEditUnlocked.value = false
 }
 
 async function loadEdit(id: number) {
@@ -67,6 +92,7 @@ async function loadEdit(id: number) {
   try {
     const t = await getTestCase(id)
     currentTc.value = t
+    form.story_id = t.story_id
     form.title = t.title
     form.priority = t.priority
     form.module = t.module ?? ''
@@ -74,6 +100,8 @@ async function loadEdit(id: number) {
     form.steps = t.steps.length > 0 ? t.steps.map((s) => ({ ...s })) : [{ action: '', expected: '' }]
     form.postconditions = t.postconditions ?? ''
     errors.title = ''
+    errors.story_id = ''
+    storyEditUnlocked.value = false
   } finally {
     loading.value = false
   }
@@ -93,11 +121,17 @@ watch(
 
 function validate() {
   errors.title = ''
+  errors.story_id = ''
+  let ok = true
   if (!form.title.trim()) {
     errors.title = '请输入用例标题'
-    return false
+    ok = false
   }
-  return true
+  if (!form.story_id) {
+    errors.story_id = '请选择归属 Story'
+    ok = false
+  }
+  return ok
 }
 
 async function onSave() {
@@ -114,6 +148,7 @@ async function onSave() {
     }
     const tc = isEdit.value
       ? await updateTestCase(props.editingId!, {
+          ...(storyEditUnlocked.value ? { story_id: form.story_id } : {}),
           title: payload.title,
           priority: payload.priority,
           module: payload.module ?? null,
@@ -121,7 +156,7 @@ async function onSave() {
           steps: payload.steps,
           postconditions: payload.postconditions ?? null,
         })
-      : await createTestCase(props.projectId, payload)
+      : await createTestCase(props.projectId, { story_id: form.story_id, ...payload })
     toast.success(isEdit.value ? '已保存' : `用例「${tc.title}」已创建`)
     emit('saved', tc)
     emit('update:modelValue', false)
@@ -172,6 +207,41 @@ function closeDrawer() {
       </div>
 
       <form class="flex flex-col gap-4" @submit.prevent="onSave">
+        <div>
+          <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
+            归属 Story <span class="text-[var(--color-danger)]">*</span>
+          </label>
+          <div class="flex gap-2 items-center">
+            <UiSelect
+              v-if="!isEdit || storyEditUnlocked"
+              v-model.number="form.story_id"
+              :options="stories.map((s) => ({ value: s.id, label: `${s.key} ${s.title}` }))"
+              placeholder="选择 Story"
+              class="flex-1"
+            />
+            <div v-else class="flex-1 flex items-center gap-2 text-sm">
+              <RouterLink
+                v-if="currentStory"
+                :to="{ name: 'work-item-page', params: { id: currentStory.id } }"
+                class="font-mono text-xs px-2 py-0.5 rounded bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:underline"
+              >
+                {{ currentStory.key }}
+              </RouterLink>
+              <span v-if="currentStory">{{ currentStory.title }}</span>
+              <span v-else class="text-[var(--color-text-faint)]">(未知 Story)</span>
+            </div>
+            <UiButton
+              v-if="isEdit && !storyEditUnlocked"
+              size="sm"
+              variant="ghost"
+              @click="storyEditUnlocked = true"
+            >改归属</UiButton>
+          </div>
+          <p v-if="errors.story_id" class="text-xs text-[var(--color-danger)] mt-1">
+            {{ errors.story_id }}
+          </p>
+        </div>
+
         <div>
           <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
             标题 <span class="text-[var(--color-danger)]">*</span>
