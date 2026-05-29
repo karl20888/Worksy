@@ -394,7 +394,7 @@ GET  /api/test-cases/:id/bugs                            该用例发现的 Bug 
 
 ## 9. 实施工作流
 
-预计 **10–12 个 Task，分 5 个 Phase**（参考 iter/4 节奏）：
+预计 **13 个 Task，分 6 个 Phase**（参考 iter/4 节奏）：
 
 | Phase | Task 数 | 内容 |
 |---|---|---|
@@ -402,8 +402,8 @@ GET  /api/test-cases/:id/bugs                            该用例发现的 Bug 
 | B 后端撤 | 3 | 删 test_run / test_case_story_link 实体 + handler/test_runs.rs + main.rs 路由 + audit 常量 + attachments target_type 收窄 + entity::notification 清理 |
 | C 后端加 | 2 | test_case entity 加 story_id + review_status + 常量 + transition；新建 handlers/test_cases_review.rs + 注册路由 + audit 常量；TestCaseView 暴露新字段；create_test_case 校验 story_id；WorkItemView 暴露 origin_test_case_id；create_work_item 校验 origin_test_case_id；GET /test-cases/:id/bugs 实现 |
 | D 前端撤 | 3 | 删 ProjectTestRuns + TestRunDialog + api/testRuns + ProjectLayout Tab/binding + router/index 路由 + WorkItemDialog 关联 runs section + BugTransitionDialog 引导生成 run 分支 + api/attachments 收窄 + api/testCases 删 link 相关 |
-| D 前端加 | 2 | 新建 TestCaseTreeNode + 改 ProjectTestCases 为树形 + 改 TestCaseDetail（归属/评审/Bug 反向） + 改 TestCaseDialog（story_id 必填）+ 改 WorkItemDialog 加 defaultOriginTestCaseId props |
-| E 收尾 | 2 | seed-demo.py 改造 + 11 条手测路径验收 |
+| E 前端加 | 2 | 新建 TestCaseTreeNode + 改 ProjectTestCases 为树形 + 改 TestCaseDetail（归属/评审/Bug 反向） + 改 TestCaseDialog（story_id 必填）+ 改 WorkItemDialog 加 defaultOriginTestCaseId props |
+| F 收尾 | 2 | seed-demo.py 改造 + 11 条手测路径验收 |
 
 合并工作流：1 → 12 顺序跑（Task 间走 spec compliance + code quality 双关 review），最后用 `superpowers:finishing-a-development-branch` 提议合 dev。
 
