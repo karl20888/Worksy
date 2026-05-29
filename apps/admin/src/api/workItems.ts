@@ -188,7 +188,7 @@ export interface BugExtras {
 
 export async function bugTransition(
   wiId: number,
-  payload: { action: BugAction; reason?: string; test_run_id?: number },
+  payload: { action: BugAction; reason?: string },
 ): Promise<{ bug_status: BugStatus; key: string }> {
   const { data } = await client.post(`/work-items/${wiId}/bug/transition`, payload)
   return data

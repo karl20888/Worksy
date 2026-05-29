@@ -1166,32 +1166,6 @@ const openProxy = computed({
           </ul>
         </section>
 
-        <!-- ============ 关联的 test_runs(只读) ============ -->
-        <section
-          v-if="form.type === 'bug' && isEdit && bugExtras && bugExtras.related_runs.length > 0"
-          class="border-t border-[var(--color-border)] pt-4 mt-5"
-        >
-          <h4 class="text-sm text-[var(--color-text-muted)] mb-2">
-            关联 test_runs ({{ bugExtras.related_runs.length }}):
-          </h4>
-          <ul class="space-y-1 list-none p-0 m-0 text-sm">
-            <li v-for="r in bugExtras.related_runs" :key="r.run_id" class="flex items-center gap-2">
-              <span
-                class="px-1.5 py-0.5 rounded text-xs"
-                :class="r.result === 'pass' ? 'bg-emerald-200 text-emerald-800' :
-                       r.result === 'fail' ? 'bg-rose-200 text-rose-800' :
-                       'bg-zinc-200 text-zinc-700'"
-              >
-                {{ r.result }}
-              </span>
-              <span class="text-xs text-[var(--color-text-muted)]">
-                {{ new Date(r.executed_at).toLocaleString('zh-CN') }}
-              </span>
-              <span class="text-xs">→ 用例 #{{ r.test_case_id }}</span>
-            </li>
-          </ul>
-        </section>
-
         <WorkItemLinksSection v-if="isEdit && editingId" :work-item-id="editingId" class="mt-5" />
         <CommentSection v-if="isEdit && editingId" target-type="work_item" :target-id="editingId" class="mt-5" />
       </div>
