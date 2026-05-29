@@ -1,6 +1,6 @@
 import client from './client'
 
-export type AttachmentTarget = 'work_item' | 'document' | 'test_case' | 'test_run'
+export type AttachmentTarget = 'work_item' | 'document' | 'test_case'
 
 export interface Attachment {
   id: number
