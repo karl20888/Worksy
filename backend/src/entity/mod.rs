@@ -10,8 +10,6 @@ pub mod outbound_email;
 pub mod project;
 pub mod project_member;
 pub mod test_case;
-pub mod test_case_story_link;
-pub mod test_run;
 pub mod user;
 pub mod work_item;
 pub mod work_item_link;
