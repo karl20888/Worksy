@@ -21,12 +21,11 @@ use crate::{
     },
     entity::{
         attachment::{
-            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_TEST_CASE, TARGET_TEST_RUN,
-            TARGET_WORK_ITEM,
+            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_TEST_CASE, TARGET_WORK_ITEM,
         },
         document,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_QA},
-        test_case, test_run, work_item,
+        test_case, work_item,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -122,13 +121,6 @@ async fn resolve_project_id(
                 .ok_or(ApiError::NotFound("测试用例"))?;
             Ok(tc.project_id)
         }
-        TARGET_TEST_RUN => {
-            let run = test_run::Entity::find_by_id(target_id)
-                .one(&state.db)
-                .await?
-                .ok_or(ApiError::NotFound("测试执行记录"))?;
-            Ok(run.project_id)
-        }
         _ => Err(ApiError::BadRequest("非法的 target_type".into())),
     }
 }
@@ -179,9 +171,9 @@ pub async fn upload_attachment(
     let project_id = resolve_project_id(&state, &q.target_type, q.target_id).await?;
     ensure_member(&state.db, project_id, &user).await?;
 
-    // 对测试类目(测试用例 / 执行记录)额外做角色门槛
+    // 对测试类目(测试用例)额外做角色门槛
     match q.target_type.as_str() {
-        TARGET_TEST_CASE | TARGET_TEST_RUN => {
+        TARGET_TEST_CASE => {
             ensure_role_in(
                 &state.db,
                 project_id,

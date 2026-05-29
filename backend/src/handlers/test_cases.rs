@@ -8,7 +8,6 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::collections::HashMap;
 
 use crate::{
     auth::{
@@ -19,7 +18,7 @@ use crate::{
         project,
         project_member::{ROLE_OWNER, ROLE_PM, ROLE_QA},
         test_case::{self, is_valid_status, STATUS_ACTIVE, STATUS_ARCHIVED},
-        work_item::{self, is_valid_priority},
+        work_item::is_valid_priority,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
