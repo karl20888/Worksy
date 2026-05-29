@@ -28,7 +28,6 @@ import ProjectWorkItems from '@/views/project/ProjectWorkItems.vue'
 import ProjectIterations from '@/views/project/ProjectIterations.vue'
 import ProjectTestCases from '@/views/project/ProjectTestCases.vue'
 import TestCaseDetail from '@/views/project/TestCaseDetail.vue'
-import ProjectTestRuns from '@/views/project/ProjectTestRuns.vue'
 import ProjectDocs from '@/views/project/ProjectDocs.vue'
 import ProjectGantt from '@/views/project/ProjectGantt.vue'
 import ProjectMembers from '@/views/project/ProjectMembers.vue'
@@ -82,7 +81,6 @@ const routes: RouteRecordRaw[] = [
             component: TestCaseDetail,
             props: true,
           },
-          { path: 'test-runs', name: 'project-test-runs', component: ProjectTestRuns },
           { path: 'docs', name: 'project-docs', component: ProjectDocs },
           { path: 'gantt', name: 'project-gantt', component: ProjectGantt },
           { path: 'members', name: 'project-members', component: ProjectMembers },
