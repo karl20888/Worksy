@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Excalidraw, exportToBlob, CaptureUpdateAction } from '@excalidraw/excalidraw'
+import '@excalidraw/excalidraw/index.css' // 0.18 ESM-only：样式不再自动注入，须显式 import
 import { fetchDrawing, getDrawingId, patchDrawing } from './api'
 
 type ParentToChild =
