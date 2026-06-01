@@ -389,3 +389,20 @@ git commit -m "feat(iter/3:exc-upgrade): build-prod 纳入 self-host assets/字�
 - React 19 连锁不兼容 → 逐个对齐版本；实在卡死可考虑 React 18 + Excalidraw 0.18 是否兼容（spike 验证）。
 - 0.18 字体注册无可行路径（Task 6 发现）→ 停下同步用户，回退 spec 方案1（借位 3 档 CSS fallback，仍能给 2-3 款中文字体）。
 - 旧画板数据不兼容 → 用 drawings/1 回归；必要时写一次性数据迁移。
+
+---
+
+## 执行记录（2026-06-01，inline 执行）
+
+实际执行比预想顺利，关键偏差：
+
+- **T3**：0.18.1 的 `excalidrawAPI` **未改名**（changelog/WebFetch 总结不准，实地查 types.d.ts 才发现），App.tsx 几乎零适配；仅加 `captureUpdate: CaptureUpdateAction.NEVER`（load-revision 不计 undo）。教训：别信二手 changelog，实地查类型。
+- **T4**：0.18 ESM-only **CSS 不再自动注入** → 布局崩；补 `import '@excalidraw/excalidraw/index.css'` 修复。旧画板数据（3 elements）、collaborators 修复在 0.18 均兼容。
+- **T5**：self-host fonts(234 woff2)+locales 到 `public/excalidraw-assets`，`copy-excalidraw-assets.mjs` 挂 predev/prebuild 自动复制（15MB gitignore 不入库）；屏蔽 esm.run 验证断网中文 OK。
+- **T6 spike 关键发现**：0.18 **内置 Xiaolai 中文手写体**作为 CJK fallback（`CJK_HAND_DRAWN_FALLBACK_FONT` + `containsCJK()`），中文开箱即好看（实证截图）；而 `Fonts.register` 是 **private**，无公开 API 往字体选择器加多款。
+- **T7 pivot（用户决策）**：鉴于 Xiaolai 已满足「中文好看」核心诉求、「多款切换」只能脆弱 hack private API（升级易崩），**用户决定止于 Xiaolai、跳过多款注册**。T7 不产出 hack 代码。
+- **T8**：`pnpm build` 通过（37.78s），dist 自带 self-host assets；chunk>500kB 警告（excalidraw 含 mermaid/katex/cytoscape 等大库，非阻塞，后续可 manualChunks 优化）。
+
+**升级达成**：0.18.1 + React 19 全跑通（type-check / dev / prod build），界面中文、断网可用、中文 Xiaolai 手写体好看，画板全功能（渲染/旧数据/collaborators）无回归。**显式未做**：多款中文字体切换（0.18 无公开 API，性价比低，已与用户对齐）。
+
+**待最终人工验收**：快照保存/加载、缩略图回流、DrawingLinkPanel 关联（需鼠标交互，headless 难全覆盖）。
