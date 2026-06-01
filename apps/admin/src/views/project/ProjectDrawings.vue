@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, RefreshCw, Image as ImageIcon, Loader2 } from 'lucide-vue-next'
+import { Plus, RefreshCw, Image as ImageIcon, Loader2, Clock } from 'lucide-vue-next'
 import { toast, confirmDialog, UiButton, UiInput } from '@/ui'
 import { DrawingDialog } from '@/components/drawing'
 import { deleteDrawing, fetchThumbnailObjectUrl, listDrawings, type DrawingListItem } from '@/api/drawings'
@@ -110,46 +110,54 @@ async function onDelete(d: DrawingListItem, ev: MouseEvent) {
     >
       暂无画板,点击右上角新建
     </div>
-    <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+    <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
       <div
         v-for="d in list"
         :key="d.id"
-        class="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] overflow-hidden hover:border-[var(--color-primary)] hover:shadow-[var(--shadow-sm)] cursor-pointer transition-all"
+        class="group bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] overflow-hidden cursor-pointer transition-all duration-200 hover:border-[var(--color-primary)] hover:shadow-[var(--shadow-lg)] hover:-translate-y-1"
         @click="openDetail(d)"
       >
-        <div class="aspect-video bg-[var(--color-surface-soft)] flex items-center justify-center">
+        <!-- 缩略图：浮在浅灰画框里，hover 微放大 -->
+        <div class="aspect-[4/3] bg-[var(--color-surface-soft)] overflow-hidden flex items-center justify-center">
           <img
             v-if="thumbs[d.id]"
             :src="thumbs[d.id]"
-            class="w-full h-full object-contain"
+            class="w-full h-full object-contain p-3 transition-transform duration-300 group-hover:scale-[1.04]"
             :alt="d.title"
           />
-          <ImageIcon v-else :size="40" class="text-[var(--color-text-faint)]" />
+          <ImageIcon v-else :size="32" class="text-[var(--color-text-faint)] opacity-40" />
         </div>
-        <div class="p-3">
-          <div class="font-mono text-xs text-[var(--color-text-muted)] truncate">{{ d.key }}</div>
-          <div class="text-sm font-semibold text-[var(--color-text)] truncate mt-0.5" :title="d.title">
+        <!-- 信息区 -->
+        <div class="p-3.5 border-t border-[var(--color-border)]">
+          <div class="flex items-center justify-between gap-2">
+            <span
+              class="font-mono text-[10px] tracking-wide px-1.5 py-0.5 rounded bg-[var(--color-surface-soft)] text-[var(--color-text-muted)] shrink-0"
+            >{{ d.key }}</span>
+            <div
+              class="flex items-center gap-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+            >
+              <button
+                type="button"
+                class="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-primary)] cursor-pointer"
+                @click="openRename(d, $event)"
+              >
+                重命名
+              </button>
+              <button
+                type="button"
+                class="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-danger)] cursor-pointer"
+                @click="onDelete(d, $event)"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+          <div class="text-sm font-semibold text-[var(--color-text)] truncate mt-2" :title="d.title">
             {{ d.title }}
           </div>
-          <div class="text-xs text-[var(--color-text-faint)] mt-1">
+          <div class="flex items-center gap-1 text-xs text-[var(--color-text-faint)] mt-1.5">
+            <Clock :size="12" />
             {{ new Date(d.updated_at).toLocaleString('zh-CN') }}
-          </div>
-          <div class="flex gap-1.5 mt-2">
-            <button
-              type="button"
-              class="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-primary)] cursor-pointer"
-              @click="openRename(d, $event)"
-            >
-              重命名
-            </button>
-            <span class="text-xs text-[var(--color-text-faint)]">·</span>
-            <button
-              type="button"
-              class="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-danger)] cursor-pointer"
-              @click="onDelete(d, $event)"
-            >
-              删除
-            </button>
           </div>
         </div>
       </div>
