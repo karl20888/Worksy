@@ -4,7 +4,10 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "copy-assets": "node scripts/copy-excalidraw-assets.mjs",
+    "predev": "node scripts/copy-excalidraw-assets.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/copy-excalidraw-assets.mjs",
     "build": "vite build",
     "type-check": "tsc --noEmit",
     "preview": "vite preview"

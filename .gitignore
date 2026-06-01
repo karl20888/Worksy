@@ -16,3 +16,6 @@ storage
 .superpowers/
 
 __pycache__/
+
+# self-host excalidraw assets(Task8 改构建时从 node_modules 复制,不入库)
+apps/excalidraw/public/excalidraw-assets/
