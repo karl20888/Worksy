@@ -49,9 +49,13 @@ export default function App() {
     fetchDrawing(id)
       .then((d) => {
         const c = d.content_json ?? {}
+        // 剔除 collaborators：Excalidraw 运行时它是 Map，被 JSON 持久化后成了普通 {}，
+        // 再喂回 initialData 会让内部 UserList 对非 Map 调 forEach 而崩。删掉即用默认空 Map。
+        const appState = { ...((c.appState as Record<string, unknown> | undefined) ?? {}) }
+        delete appState.collaborators
         setInitialData({
           elements: (c.elements as unknown[] | undefined) ?? [],
-          appState: (c.appState as Record<string, unknown> | undefined) ?? {},
+          appState,
           files: (c.files as Record<string, unknown> | undefined) ?? {},
         })
         postToParent({ type: 'ready' })
@@ -70,7 +74,10 @@ export default function App() {
         window.clearTimeout(saveTimerRef.current)
       }
       saveTimerRef.current = window.setTimeout(() => {
-        const json = { elements, appState, files }
+        // 不持久化运行时协作态 collaborators（Excalidraw 里是 Map，JSON 化会变 {} 污染下次加载）
+        const cleanAppState = { ...appState }
+        delete (cleanAppState as Record<string, unknown>).collaborators
+        const json = { elements, appState: cleanAppState, files }
         postToParent({ type: 'drawing-changed', json })
         patchDrawing(drwIdRef.current, { content_json: json })
           .then(() => postToParent({ type: 'drawing-saved', ok: true }))
@@ -139,6 +146,7 @@ export default function App() {
   return (
     <div style={{ width: '100vw', height: '100vh' }}>
       <Excalidraw
+        langCode="zh-CN"
         excalidrawAPI={(api: unknown) => {
           apiRef.current = api
         }}
