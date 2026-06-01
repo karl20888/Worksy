@@ -11,3 +11,6 @@ storage
 .omc
 .claude/
 .mcp.json
+
+# superpowers visual companion 临时素材
+.superpowers/
