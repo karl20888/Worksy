@@ -33,6 +33,8 @@ import ProjectGantt from '@/views/project/ProjectGantt.vue'
 import ProjectMembers from '@/views/project/ProjectMembers.vue'
 import ProjectActivity from '@/views/project/ProjectActivity.vue'
 import ProjectSettings from '@/views/project/ProjectSettings.vue'
+import ProjectDrawings from '@/views/project/ProjectDrawings.vue'
+import DrawingDetail from '@/views/project/DrawingDetail.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -82,6 +84,12 @@ const routes: RouteRecordRaw[] = [
             props: true,
           },
           { path: 'docs', name: 'project-docs', component: ProjectDocs },
+          { path: 'drawings', name: 'project-drawings', component: ProjectDrawings },
+          {
+            path: 'drawings/:drwId',
+            name: 'project-drawing-detail',
+            component: DrawingDetail,
+          },
           { path: 'gantt', name: 'project-gantt', component: ProjectGantt },
           { path: 'members', name: 'project-members', component: ProjectMembers },
           { path: 'activity', name: 'project-activity', component: ProjectActivity },
