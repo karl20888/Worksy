@@ -183,7 +183,9 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
             deleted_at      TIMESTAMPTZ
         )"#,
         "CREATE INDEX IF NOT EXISTS test_cases_project_status_idx ON test_cases(project_id, status) WHERE deleted_at IS NULL",
-        "CREATE INDEX IF NOT EXISTS test_cases_project_module_idx ON test_cases(project_id, module)",
+        // 注意：不要在此建 module 索引。iter/5 P10（见下文）已删 test_cases.module 列+该索引；
+        // 若在此 CREATE INDEX ... ON test_cases(... module)，module 删除后再次启动会因引用已删列而崩
+        // （"column module does not exist"）。索引本就随 module 一并退场，故此处留空。
 
         // test_case_story_links 多对多
         r#"CREATE TABLE IF NOT EXISTS test_case_story_links (
