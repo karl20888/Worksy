@@ -17,7 +17,6 @@ export interface TestCase {
   key: string
   title: string
   priority: Priority
-  module: string | null
   preconditions: string | null
   steps: TestStep[]
   postconditions: string | null
@@ -35,7 +34,7 @@ export const TEST_CASE_STATUS_META: Record<TestCaseStatus, { label: string; colo
 
 export async function listTestCases(
   projectId: number,
-  query: { status?: TestCaseStatus; priority?: Priority; module?: string; q?: string } = {},
+  query: { status?: TestCaseStatus; priority?: Priority; q?: string } = {},
 ): Promise<TestCase[]> {
   const { data } = await client.get<TestCase[]>(`/projects/${projectId}/test-cases`, { params: query })
   return data
@@ -52,7 +51,6 @@ export async function createTestCase(
     story_id: number
     title: string
     priority: Priority
-    module?: string | null
     preconditions?: string | null
     steps: TestStep[]
     postconditions?: string | null
@@ -68,7 +66,6 @@ export async function updateTestCase(
     story_id: number
     title: string
     priority: Priority
-    module: string | null
     preconditions: string | null
     steps: TestStep[]
     postconditions: string | null

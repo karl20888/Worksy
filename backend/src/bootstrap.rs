@@ -278,6 +278,11 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         // 6) work_items 加 origin_test_case_id + 部分索引
         "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS origin_test_case_id BIGINT",
         "CREATE INDEX IF NOT EXISTS work_items_origin_tc_idx ON work_items(origin_test_case_id) WHERE origin_test_case_id IS NOT NULL",
+
+        // ============ P10 iter/5 polish: 删 test_cases.module ============
+        // module 在 iter/5 引入 Story 1:N 必填后语义重叠（Story 已是第一层分组），做减法
+        "DROP INDEX IF EXISTS test_cases_project_module_idx",
+        "ALTER TABLE test_cases DROP COLUMN IF EXISTS module",
     ];
 
     for sql in migrations {

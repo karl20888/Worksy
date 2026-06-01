@@ -15,7 +15,6 @@ pub struct Model {
     pub title: String,
     /// "p0" | "p1" | "p2" | "p3"
     pub priority: String,
-    pub module: Option<String>,
     /// 归属 Story（iter/5）。FK work_items.id (type='story')，必填。
     pub story_id: i64,
     /// 评审状态（iter/5）。`pending` / `approved` / NULL=未提交。

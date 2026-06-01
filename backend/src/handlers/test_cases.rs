@@ -33,7 +33,6 @@ pub struct CreateTestCasePayload {
     pub title: String,
     pub story_id: i64,
     pub priority: Option<String>,
-    pub module: Option<String>,
     pub preconditions: Option<String>,
     pub steps: Option<JsonValue>,
     pub postconditions: Option<String>,
@@ -44,8 +43,6 @@ pub struct UpdateTestCasePayload {
     pub title: Option<String>,
     pub story_id: Option<i64>,
     pub priority: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_optional_field")]
-    pub module: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_optional_field")]
     pub preconditions: Option<Option<String>>,
     pub steps: Option<JsonValue>,
@@ -66,7 +63,6 @@ where
 pub struct ListTestCasesQuery {
     pub status: Option<String>,
     pub priority: Option<String>,
-    pub module: Option<String>,
     pub q: Option<String>,
 }
 
@@ -77,7 +73,6 @@ pub struct TestCaseView {
     pub key: String,
     pub title: String,
     pub priority: String,
-    pub module: Option<String>,
     pub story_id: i64,
     pub review_status: Option<String>,
     pub preconditions: Option<String>,
@@ -97,7 +92,6 @@ impl From<test_case::Model> for TestCaseView {
             key: m.key,
             title: m.title,
             priority: m.priority,
-            module: m.module,
             story_id: m.story_id,
             review_status: m.review_status,
             preconditions: m.preconditions,
@@ -161,9 +155,6 @@ pub async fn list_test_cases(
             return Err(ApiError::BadRequest("非法的优先级".into()));
         }
         find = find.filter(test_case::Column::Priority.eq(p));
-    }
-    if let Some(m) = query.module.as_ref().filter(|s| !s.trim().is_empty()) {
-        find = find.filter(test_case::Column::Module.eq(m.trim()));
     }
     if let Some(q) = query.q.as_ref().filter(|s| !s.trim().is_empty()) {
         let like = format!("%{}%", q.trim());
@@ -249,7 +240,6 @@ pub async fn create_test_case(
         key: Set(key),
         title: Set(payload.title),
         priority: Set(priority),
-        module: Set(payload.module),
         story_id: Set(payload.story_id),
         review_status: Set(None),
         preconditions: Set(payload.preconditions),
@@ -360,9 +350,6 @@ pub async fn update_test_case(
             ));
         }
         am.story_id = Set(new_story_id);
-    }
-    if let Some(module) = payload.module {
-        am.module = Set(module);
     }
     if let Some(preconditions) = payload.preconditions {
         am.preconditions = Set(preconditions);

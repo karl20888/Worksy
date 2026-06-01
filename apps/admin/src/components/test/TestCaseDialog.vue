@@ -43,7 +43,6 @@ const form = reactive({
   story_id: 0 as number,
   title: '',
   priority: 'p2' as Priority,
-  module: '',
   preconditions: '',
   steps: [] as TestStep[],
   postconditions: '',
@@ -77,7 +76,6 @@ function reset() {
   form.story_id = 0
   form.title = ''
   form.priority = 'p2'
-  form.module = ''
   form.preconditions = ''
   form.postconditions = ''
   form.steps = [{ action: '', expected: '' }]
@@ -95,7 +93,6 @@ async function loadEdit(id: number) {
     form.story_id = t.story_id
     form.title = t.title
     form.priority = t.priority
-    form.module = t.module ?? ''
     form.preconditions = t.preconditions ?? ''
     form.steps = t.steps.length > 0 ? t.steps.map((s) => ({ ...s })) : [{ action: '', expected: '' }]
     form.postconditions = t.postconditions ?? ''
@@ -141,7 +138,6 @@ async function onSave() {
     const payload = {
       title: form.title.trim(),
       priority: form.priority,
-      module: form.module.trim() || undefined,
       preconditions: form.preconditions.trim() || undefined,
       steps: form.steps,
       postconditions: form.postconditions.trim() || undefined,
@@ -151,7 +147,6 @@ async function onSave() {
           ...(storyEditUnlocked.value ? { story_id: form.story_id } : {}),
           title: payload.title,
           priority: payload.priority,
-          module: payload.module ?? null,
           preconditions: payload.preconditions ?? null,
           steps: payload.steps,
           postconditions: payload.postconditions ?? null,
@@ -262,12 +257,6 @@ function closeDrawer() {
               优先级
             </label>
             <UiSelect v-model="form.priority" :options="PRIORITY_OPTIONS" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
-              模块
-            </label>
-            <UiInput v-model="form.module" placeholder="例如：登录 / 结算" />
           </div>
         </div>
 

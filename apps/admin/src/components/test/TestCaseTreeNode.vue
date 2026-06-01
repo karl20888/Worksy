@@ -90,7 +90,6 @@ const reviewSummary = computed(() => {
         <span class="font-mono text-xs text-[var(--color-text-muted)]">{{ tc.key }}</span>
         <span class="text-sm flex-1 truncate">{{ tc.title }}</span>
         <span class="text-xs text-[var(--color-text-muted)]">{{ tc.priority }}</span>
-        <span v-if="tc.module" class="text-xs px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">{{ tc.module }}</span>
         <span v-if="tc.review_status" class="text-xs px-2 py-0.5 rounded"
           :class="REVIEW_STATUS_META[tc.review_status].color">
           {{ REVIEW_STATUS_META[tc.review_status].label }}

@@ -24,7 +24,6 @@ const filter = reactive({
   q: '',
   status: '' as TestCaseStatus | '',
   priority: '' as Priority | '',
-  module: '',
   review: '' as 'pending' | 'approved' | 'none' | '',
 })
 
@@ -87,7 +86,6 @@ const filtered = computed(() => list.value.filter((tc) => {
   if (filter.q.trim() && !tc.title.includes(filter.q.trim()) && !tc.key.includes(filter.q.trim())) return false
   if (filter.status && tc.status !== filter.status) return false
   if (filter.priority && tc.priority !== filter.priority) return false
-  if (filter.module.trim() && tc.module !== filter.module.trim()) return false
   if (filter.review === 'pending' && tc.review_status !== 'pending') return false
   if (filter.review === 'approved' && tc.review_status !== 'approved') return false
   if (filter.review === 'none' && tc.review_status !== null) return false
@@ -119,31 +117,32 @@ function onNew() {
   <div class="flex flex-col gap-3">
     <!-- 筛选 + 工具栏 -->
     <div class="flex flex-wrap gap-2 items-center px-3 py-2 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)]">
-      <div class="relative">
+      <div class="relative w-52">
         <Search :size="14" class="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
         <input
           v-model="filter.q"
           placeholder="搜 key/title"
-          class="pl-7 pr-2 py-1 text-sm rounded border border-[var(--color-border)] bg-transparent w-44"
+          class="w-full h-8 pl-7 pr-2 text-sm rounded-md border border-[var(--color-border)] bg-[var(--color-surface-soft)]"
         />
       </div>
-      <UiSelect
-        v-model="filter.priority"
-        :options="PRIORITY_OPTIONS"
-        placeholder="优先级"
-        class="w-28"
-      />
-      <UiSelect
-        v-model="filter.review"
-        :options="REVIEW_OPTIONS"
-        placeholder="评审"
-        class="w-28"
-      />
-      <input
-        v-model="filter.module"
-        placeholder="module"
-        class="px-2 py-1 text-sm rounded border border-[var(--color-border)] bg-transparent w-32"
-      />
+      <div class="w-[120px]">
+        <UiSelect
+          v-model="filter.priority"
+          :options="PRIORITY_OPTIONS"
+          placeholder="优先级"
+          size="sm"
+          clearable
+        />
+      </div>
+      <div class="w-[120px]">
+        <UiSelect
+          v-model="filter.review"
+          :options="REVIEW_OPTIONS"
+          placeholder="评审"
+          size="sm"
+          clearable
+        />
+      </div>
       <div class="flex-1"></div>
       <UiButton size="sm" variant="ghost" @click="refresh">
         <RefreshCw :size="14" />

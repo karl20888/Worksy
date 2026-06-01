@@ -152,18 +152,18 @@ WORK_ITEM_TEMPLATES = {
 STATUS_DISTRIBUTION = ["done"] * 40 + ["doing"] * 20 + ["reviewing"] * 15 + ["backlog"] * 25
 BUG_SEVERITIES = ["blocker", "critical", "major", "minor", "trivial"]
 
-# 每个项目的 demo 测试用例：(title, priority, module, preconditions, [(action, expected), ...], postconditions, story_hint)
+# 每个项目的 demo 测试用例：(title, priority, preconditions, [(action, expected), ...], postconditions, story_hint)
 # story_hint 用于在主循环里查找对应 Story 的 title 子串
-DEMO_TEST_CASES: dict[str, list[tuple[str, str, str, str, list[tuple[str, str]], str, str]]] = {
+DEMO_TEST_CASES: dict[str, list[tuple[str, str, str, list[tuple[str, str]], str, str]]] = {
     "FE": [
-        ("用户中心改版-登录入口", "p1", "auth",
+        ("用户中心改版-登录入口", "p1",
          "已注册账号 testuser",
          [
              ("访问 /login", "看到 Worksy logo + 登录表单"),
              ("输入正确账号密码", "进入工作台首页"),
          ],
          "退出登录", "用户中心"),
-        ("暗色主题切换", "p2", "theme",
+        ("暗色主题切换", "p2",
          "已登录",
          [
              ("点击右上角主题切换", "界面切换到暗色"),
@@ -172,7 +172,7 @@ DEMO_TEST_CASES: dict[str, list[tuple[str, str, str, str, list[tuple[str, str]],
          "切回浅色主题", "暗色主题"),
     ],
     "BE": [
-        ("审计日志接口", "p1", "audit",
+        ("审计日志接口", "p1",
          "用户已登录,服务正常运行",
          [
              ("调用 GET /audit-logs?actor=1", "返回 actor=1 的所有审计记录"),
@@ -181,7 +181,7 @@ DEMO_TEST_CASES: dict[str, list[tuple[str, str, str, str, list[tuple[str, str]],
          "无", "审计日志"),
     ],
     "MOB": [
-        ("扫码登录", "p1", "auth",
+        ("扫码登录", "p1",
          "Web 端展示二维码,移动端已登录",
          [
              ("移动端扫描二维码", "看到确认对话框"),
@@ -467,7 +467,7 @@ def shift_done_updated_at(project_id: int):
 
 
 def ensure_test_case(token: str, project_id: int, project_key: str,
-                     title: str, priority: str, module: str,
+                     title: str, priority: str,
                      preconditions: str, steps: list[tuple[str, str]],
                      postconditions: str,
                      story_id: int) -> dict | None:
@@ -483,7 +483,6 @@ def ensure_test_case(token: str, project_id: int, project_key: str,
         "story_id": story_id,
         "title": title,
         "priority": priority,
-        "module": module if module else None,
         "preconditions": preconditions if preconditions else None,
         "steps": steps_payload,
         "postconditions": postconditions if postconditions and postconditions != "无" else None,
@@ -562,12 +561,12 @@ def main():
 
         seeded_tcs: list[dict] = []
         for tc_tuple in DEMO_TEST_CASES.get(key, []):
-            title, priority, module, pre, steps, post, story_hint = tc_tuple
+            title, priority, pre, steps, post, story_hint = tc_tuple
             target_story = next((s for s in stories if story_hint in s.get("title", "")), None)
             if not target_story:
                 print(f"  ⚠ 跳过 test_case '{title}'：未找到匹配 '{story_hint}' 的 Story")
                 continue
-            tc = ensure_test_case(admin_token, pid, key, title, priority, module,
+            tc = ensure_test_case(admin_token, pid, key, title, priority,
                                   pre, steps, post, target_story["id"])
             if tc:
                 seeded_tcs.append(tc)
