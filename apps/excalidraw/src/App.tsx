@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Excalidraw, exportToBlob } from '@excalidraw/excalidraw'
+import { Excalidraw, exportToBlob, CaptureUpdateAction } from '@excalidraw/excalidraw'
 import { fetchDrawing, getDrawingId, patchDrawing } from './api'
 
 type ParentToChild =
@@ -128,11 +128,14 @@ export default function App() {
           updateScene?: (data: {
             elements: unknown[]
             appState?: Record<string, unknown>
+            captureUpdate?: unknown
           }) => void
         } | null
         api?.updateScene?.({
           elements: (msg.json.elements as unknown[] | undefined) ?? [],
           appState: msg.json.appState ?? {},
+          // 0.18：加载历史快照属只读查看，不计入 undo 栈
+          captureUpdate: CaptureUpdateAction.NEVER,
         })
       }
     }
