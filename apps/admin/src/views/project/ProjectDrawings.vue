@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Plus, RefreshCw, Image as ImageIcon, Loader2 } from 'lucide-vue-next'
 import { toast, confirmDialog, UiButton, UiInput } from '@/ui'
 import { DrawingDialog } from '@/components/drawing'
-import { deleteDrawing, listDrawings, type DrawingListItem } from '@/api/drawings'
+import { deleteDrawing, fetchThumbnailObjectUrl, listDrawings, type DrawingListItem } from '@/api/drawings'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,18 +15,38 @@ const loading = ref(false)
 const keyword = ref('')
 const showDialog = ref(false)
 const editingId = ref<number | null>(null)
+// 缩略图需鉴权，原生 <img src> 丢 token 会 401 裂开；统一用 axios 拉 blob + objectURL（同 PreviewDialog 模式）
+const thumbs = ref<Record<number, string>>({})
+
+function revokeThumbs() {
+  Object.values(thumbs.value).forEach((u) => URL.revokeObjectURL(u))
+  thumbs.value = {}
+}
 
 async function refresh() {
   loading.value = true
   try {
     const q = keyword.value.trim() ? { q: keyword.value.trim() } : {}
     list.value = await listDrawings(projectId.value, q)
+    revokeThumbs()
+    await Promise.all(
+      list.value
+        .filter((d) => d.thumbnail_url)
+        .map(async (d) => {
+          try {
+            thumbs.value[d.id] = await fetchThumbnailObjectUrl(d.id)
+          } catch {
+            /* 单张失败不影响整列表 */
+          }
+        }),
+    )
   } finally {
     loading.value = false
   }
 }
 
 onMounted(refresh)
+onUnmounted(revokeThumbs)
 
 function openCreate() {
   editingId.value = null
@@ -99,8 +119,8 @@ async function onDelete(d: DrawingListItem, ev: MouseEvent) {
       >
         <div class="aspect-video bg-[var(--color-surface-soft)] flex items-center justify-center">
           <img
-            v-if="d.thumbnail_url"
-            :src="d.thumbnail_url"
+            v-if="thumbs[d.id]"
+            :src="thumbs[d.id]"
             class="w-full h-full object-contain"
             :alt="d.title"
           />

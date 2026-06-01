@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Camera, History, Loader2 } from 'lucide-vue-next'
+import { ArrowLeft, History, Loader2 } from 'lucide-vue-next'
 import { toast, UiButton } from '@/ui'
 import { DrawingSnapshotDialog } from '@/components/drawing'
 import {
@@ -49,8 +49,10 @@ function postToIframe(msg: Record<string, unknown>) {
   iframeRef.value?.contentWindow?.postMessage(msg, window.location.origin)
 }
 
-function onUpdateThumbnail() {
+// 保存版本时自动刷新缩略图：触发 iframe 导出当前画面，onMessage 收到 drawing-thumbnail 后 upload + 刷新
+function onSnapped() {
   postToIframe({ type: 'export-thumbnail' })
+  loadAll()
 }
 
 function onMessage(ev: MessageEvent) {
@@ -119,9 +121,6 @@ function rename() {
       >
         {{ drawing.title }}
       </h1>
-      <UiButton variant="secondary" @click="onUpdateThumbnail">
-        <Camera :size="14" /> 更新缩略图
-      </UiButton>
       <UiButton variant="primary" @click="showSnapshotDialog = true">
         <History :size="14" /> 保存版本
       </UiButton>
@@ -178,7 +177,7 @@ function rename() {
     <DrawingSnapshotDialog
       v-model="showSnapshotDialog"
       :drawing-id="drwId"
-      @snapped="loadAll"
+      @snapped="onSnapped"
     />
   </div>
 </template>

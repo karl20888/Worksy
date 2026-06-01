@@ -136,3 +136,13 @@ export async function uploadThumbnail(id: number, blob: Blob): Promise<void> {
   fd.append('file', blob, `drw-${id}.png`)
   await client.post(`/drawings/${id}/thumbnail`, fd)
 }
+
+/**
+ * 取缩略图：用 axios(带 token) 拉 blob 再 createObjectURL 喂 <img>，
+ * 避开原生 <img src> 丢失 Authorization 导致 401 裂开（与 PreviewDialog/attachments 同模式）。
+ * 调用方负责在合适时机 URL.revokeObjectURL 释放。
+ */
+export async function fetchThumbnailObjectUrl(id: number): Promise<string> {
+  const { data } = await client.get<Blob>(`/drawings/${id}/thumbnail`, { responseType: 'blob' })
+  return URL.createObjectURL(data)
+}
