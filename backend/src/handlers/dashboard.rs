@@ -278,15 +278,18 @@ pub async fn gantt(
         .filter(project::Column::Id.is_in(project_ids))
         .all(&state.db)
         .await?;
-    let proj_map: HashMap<i64, project::Model> =
-        projects.into_iter().map(|p| (p.id, p)).collect();
+    let proj_map: HashMap<i64, project::Model> = projects.into_iter().map(|p| (p.id, p)).collect();
 
     // 3) 按 scope 决定按谁分组
     //    project / org: 行=经办人；user: 行=项目
     let mut min_date: Option<NaiveDate> = None;
     let mut max_date: Option<NaiveDate> = None;
 
-    let bars: Vec<(String /* group_key */, String /* label */, GanttBar)> = items
+    let bars: Vec<(
+        String, /* group_key */
+        String, /* label */
+        GanttBar,
+    )> = items
         .into_iter()
         .filter_map(|it| {
             let start = it.start_date?;
@@ -341,10 +344,8 @@ pub async fn gantt(
             .all(&state.db)
             .await?
     };
-    let user_name: HashMap<i64, String> = users
-        .into_iter()
-        .map(|u| (u.id, u.display_name))
-        .collect();
+    let user_name: HashMap<i64, String> =
+        users.into_iter().map(|u| (u.id, u.display_name)).collect();
 
     // 5) 聚合成行
     let mut row_map: HashMap<String, GanttRow> = HashMap::new();
@@ -612,12 +613,15 @@ pub async fn bug_trend(
 
     let mut created_by: HashMap<NaiveDate, i64> = HashMap::new();
     let mut resolved_by: HashMap<NaiveDate, i64> = HashMap::new();
+    // iter/2 起 Bug 状态读 bug_status（5 态：open/in_progress/fixed/verified/closed）
+    // “已解决”语义 = fixed / verified / closed 三态；NULL 视为 open（未解决）
     for b in &bugs {
         let c = b.created_at.date_naive();
         if c >= start {
             *created_by.entry(c).or_insert(0) += 1;
         }
-        if b.status == "done" {
+        let bs = b.bug_status.as_deref().unwrap_or("open");
+        if matches!(bs, "fixed" | "verified" | "closed") {
             let r = b.updated_at.date_naive();
             if r >= start {
                 *resolved_by.entry(r).or_insert(0) += 1;

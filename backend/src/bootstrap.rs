@@ -81,6 +81,208 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "UPDATE work_items SET parent_id = NULL WHERE type = 'story' AND parent_id IS NOT NULL",
         // 4) 老 epic 工作项软删（数据保留可追溯，但不再出现在业务查询中）
         "UPDATE work_items SET deleted_at = NOW(), updated_at = NOW() WHERE type='epic' AND deleted_at IS NULL",
+        // ============ iter/1 产品文档 ============
+        // projects 增加 next_requirement_seq（对齐 next_work_item_seq 模式）
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_requirement_seq BIGINT NOT NULL DEFAULT 1",
+
+        // requirements 主表
+        r#"CREATE TABLE IF NOT EXISTS requirements (
+            id           BIGSERIAL PRIMARY KEY,
+            org_id       BIGINT      NOT NULL DEFAULT 1,
+            project_id   BIGINT      NOT NULL REFERENCES projects(id),
+            key          VARCHAR(64) NOT NULL UNIQUE,
+            title        VARCHAR(255) NOT NULL,
+            content      TEXT,
+            status       VARCHAR(32) NOT NULL DEFAULT 'draft',
+            priority     VARCHAR(8)  NOT NULL DEFAULT 'p2',
+            author_id    BIGINT      NOT NULL REFERENCES users(id),
+            extras       JSONB       NOT NULL DEFAULT '{}'::jsonb,
+            created_at   TIMESTAMPTZ NOT NULL,
+            updated_at   TIMESTAMPTZ NOT NULL,
+            deleted_at   TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS requirements_project_status_idx ON requirements(project_id, status) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS requirements_author_idx ON requirements(author_id)",
+
+        // requirement_reviews 评审动作时间线
+        r#"CREATE TABLE IF NOT EXISTS requirement_reviews (
+            id              BIGSERIAL PRIMARY KEY,
+            requirement_id  BIGINT      NOT NULL REFERENCES requirements(id),
+            actor_id        BIGINT      NOT NULL REFERENCES users(id),
+            action          VARCHAR(32) NOT NULL,
+            reason          TEXT,
+            created_at      TIMESTAMPTZ NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS req_reviews_req_time_idx ON requirement_reviews(requirement_id, created_at DESC)",
+
+        // requirement_revisions 版本快照（本期建表占位，不强用）
+        r#"CREATE TABLE IF NOT EXISTS requirement_revisions (
+            id              BIGSERIAL PRIMARY KEY,
+            requirement_id  BIGINT      NOT NULL REFERENCES requirements(id),
+            title           VARCHAR(255) NOT NULL,
+            content         TEXT,
+            snapshotted_by  BIGINT      NOT NULL REFERENCES users(id),
+            note            TEXT,
+            created_at      TIMESTAMPTZ NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS req_revisions_req_time_idx ON requirement_revisions(requirement_id, created_at DESC)",
+
+        // requirement_story_links 多对多 ↔ Story
+        r#"CREATE TABLE IF NOT EXISTS requirement_story_links (
+            requirement_id  BIGINT      NOT NULL REFERENCES requirements(id),
+            work_item_id    BIGINT      NOT NULL REFERENCES work_items(id),
+            linked_by       BIGINT      NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (requirement_id, work_item_id)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS req_story_links_wi_idx ON requirement_story_links(work_item_id)",
+
+        // wiki_pages 项目级 Wiki 固定 5 页
+        r#"CREATE TABLE IF NOT EXISTS wiki_pages (
+            id           BIGSERIAL PRIMARY KEY,
+            project_id   BIGINT       NOT NULL REFERENCES projects(id),
+            slug         VARCHAR(64)  NOT NULL,
+            title        VARCHAR(255) NOT NULL,
+            content      TEXT,
+            updated_by   BIGINT       REFERENCES users(id),
+            created_at   TIMESTAMPTZ  NOT NULL,
+            updated_at   TIMESTAMPTZ  NOT NULL
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS wiki_pages_project_slug_uq ON wiki_pages(project_id, slug)",
+        // P5 兜底：补 org_id / deleted_at 以对齐 CLAUDE.md「所有业务表」约定
+        "ALTER TABLE wiki_pages ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+        "ALTER TABLE wiki_pages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
+        "ALTER TABLE requirement_reviews ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+        "ALTER TABLE requirement_revisions ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+        "ALTER TABLE requirement_story_links ADD COLUMN IF NOT EXISTS org_id BIGINT NOT NULL DEFAULT 1",
+
+        // ============ iter/2 测试端 ============
+        // projects 加 next_test_case_seq
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_test_case_seq BIGINT NOT NULL DEFAULT 1",
+
+        // work_items 加 bug_status（Bug 专属 5 态；nullable，仅 type='bug' 使用）
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS bug_status VARCHAR(32)",
+        "CREATE INDEX IF NOT EXISTS work_items_bug_status_idx ON work_items(bug_status) WHERE bug_status IS NOT NULL",
+
+        // test_cases 主表
+        r#"CREATE TABLE IF NOT EXISTS test_cases (
+            id              BIGSERIAL PRIMARY KEY,
+            org_id          BIGINT       NOT NULL DEFAULT 1,
+            project_id      BIGINT       NOT NULL REFERENCES projects(id),
+            key             VARCHAR(64)  NOT NULL UNIQUE,
+            title           VARCHAR(255) NOT NULL,
+            priority        VARCHAR(8)   NOT NULL DEFAULT 'p2',
+            module          VARCHAR(64),
+            preconditions   TEXT,
+            steps           JSONB        NOT NULL DEFAULT '[]'::jsonb,
+            postconditions  TEXT,
+            status          VARCHAR(32)  NOT NULL DEFAULT 'active',
+            author_id       BIGINT       NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ  NOT NULL,
+            updated_at      TIMESTAMPTZ  NOT NULL,
+            deleted_at      TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS test_cases_project_status_idx ON test_cases(project_id, status) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS test_cases_project_module_idx ON test_cases(project_id, module)",
+
+        // test_case_story_links 多对多
+        r#"CREATE TABLE IF NOT EXISTS test_case_story_links (
+            test_case_id BIGINT      NOT NULL REFERENCES test_cases(id),
+            work_item_id BIGINT      NOT NULL REFERENCES work_items(id),
+            org_id       BIGINT      NOT NULL DEFAULT 1,
+            linked_by    BIGINT      NOT NULL REFERENCES users(id),
+            created_at   TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (test_case_id, work_item_id)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS tc_story_links_wi_idx ON test_case_story_links(work_item_id)",
+
+        // test_runs 执行记录
+        r#"CREATE TABLE IF NOT EXISTS test_runs (
+            id            BIGSERIAL PRIMARY KEY,
+            org_id        BIGINT      NOT NULL DEFAULT 1,
+            project_id    BIGINT      NOT NULL REFERENCES projects(id),
+            test_case_id  BIGINT      NOT NULL REFERENCES test_cases(id),
+            iteration_id  BIGINT      REFERENCES iterations(id),
+            result        VARCHAR(32) NOT NULL,
+            runner_id     BIGINT      NOT NULL REFERENCES users(id),
+            executed_at   TIMESTAMPTZ NOT NULL,
+            duration_ms   INTEGER,
+            note          TEXT,
+            bug_id        BIGINT      REFERENCES work_items(id),
+            created_at    TIMESTAMPTZ NOT NULL
+        )"#,
+        "CREATE INDEX IF NOT EXISTS test_runs_case_time_idx ON test_runs(test_case_id, executed_at DESC)",
+        "CREATE INDEX IF NOT EXISTS test_runs_iteration_idx ON test_runs(iteration_id) WHERE iteration_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS test_runs_project_result_idx ON test_runs(project_id, result)",
+        "CREATE INDEX IF NOT EXISTS test_runs_runner_idx ON test_runs(runner_id)",
+        "CREATE INDEX IF NOT EXISTS test_runs_bug_idx ON test_runs(bug_id) WHERE bug_id IS NOT NULL",
+
+        // 收紧/统一 VARCHAR 宽度(对齐其它表 status 列)
+        "ALTER TABLE test_cases ALTER COLUMN status TYPE VARCHAR(32)",
+        "ALTER TABLE test_runs ALTER COLUMN result TYPE VARCHAR(32)",
+
+        // P6 兜底：把老 type='bug' 工作项的 status 映射到 bug_status
+        r#"UPDATE work_items SET bug_status =
+              CASE status
+                WHEN 'backlog'   THEN 'open'
+                WHEN 'doing'     THEN 'in_progress'
+                WHEN 'reviewing' THEN 'fixed'
+                WHEN 'done'      THEN 'closed'
+                ELSE 'open'
+              END
+           WHERE type = 'bug' AND bug_status IS NULL"#,
+
+        // ============ P8 iter/4 撤回 iter/1 + 加 review_status ============
+        // 注意 FK 顺序：先删子表（reviews/revisions/links），再删主表（requirements）
+        "DROP TABLE IF EXISTS requirement_story_links",
+        "DROP TABLE IF EXISTS requirement_reviews",
+        "DROP TABLE IF EXISTS requirement_revisions",
+        "DROP TABLE IF EXISTS requirements",
+        "DROP TABLE IF EXISTS wiki_pages",
+
+        // 删 projects.next_requirement_seq 列
+        "ALTER TABLE projects DROP COLUMN IF EXISTS next_requirement_seq",
+
+        // work_items 加 review_status（pending / approved，NULL=未提交评审）
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS review_status VARCHAR(16)",
+
+        // ============ P9 iter/5 测试端做减法 + 用例评审 ============
+        // 1) test_cases 加 review_status + story_id（先可空）
+        "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS review_status VARCHAR(16)",
+        "ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS story_id BIGINT",
+
+        // 2) backfill story_id：取 link 表第一条（仅在 link 表仍存在时执行——保证 P9 块二次启动安全）
+        //    PostgreSQL parse 时若直接引用 test_case_story_links，删表后 backend 重启会爆 "relation does not exist"，
+        //    所以包到 PL/pgSQL DO 块里走运行时查表存在性。
+        r#"DO $$
+           BEGIN
+             IF to_regclass('public.test_case_story_links') IS NOT NULL THEN
+               UPDATE test_cases tc SET story_id = (
+                 SELECT work_item_id FROM test_case_story_links
+                 WHERE test_case_id = tc.id LIMIT 1
+               ) WHERE tc.story_id IS NULL;
+             END IF;
+           END $$"#,
+
+        // 3) 先 DROP test_runs + link 表（它们对 test_cases 有 FK，挡住后续 DELETE 孤儿用例）
+        "DROP TABLE IF EXISTS test_runs",
+        "DROP TABLE IF EXISTS test_case_story_links",
+
+        // 4) 没挂 Story 的孤儿用例清除（demo seed 可重建）
+        "DELETE FROM test_cases WHERE story_id IS NULL",
+
+        // 5) story_id NOT NULL + 索引
+        "ALTER TABLE test_cases ALTER COLUMN story_id SET NOT NULL",
+        "CREATE INDEX IF NOT EXISTS test_cases_story_id_idx ON test_cases(story_id)",
+
+        // 6) work_items 加 origin_test_case_id + 部分索引
+        "ALTER TABLE work_items ADD COLUMN IF NOT EXISTS origin_test_case_id BIGINT",
+        "CREATE INDEX IF NOT EXISTS work_items_origin_tc_idx ON work_items(origin_test_case_id) WHERE origin_test_case_id IS NOT NULL",
+
+        // ============ P10 iter/5 polish: 删 test_cases.module ============
+        // module 在 iter/5 引入 Story 1:N 必填后语义重叠（Story 已是第一层分组），做减法
+        "DROP INDEX IF EXISTS test_cases_project_module_idx",
+        "ALTER TABLE test_cases DROP COLUMN IF EXISTS module",
     ];
 
     for sql in migrations {
@@ -88,7 +290,10 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         db.execute(stmt).await?;
     }
 
-    tracing::info!("schema migrations applied ({} statements)", migrations.len());
+    tracing::info!(
+        "schema migrations applied ({} statements)",
+        migrations.len()
+    );
     Ok(())
 }
 

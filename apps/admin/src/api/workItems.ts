@@ -36,6 +36,9 @@ export interface WorkItem {
   start_date: string | null
   due_date: string | null
   extras: Record<string, unknown>
+  bug_status: BugStatus | null
+  review_status: ReviewStatus | null
+  origin_test_case_id: number | null
   created_at: string
   updated_at: string
 }
@@ -54,6 +57,7 @@ export interface CreateWorkItemPayload {
   start_date?: string
   due_date?: string
   extras?: Record<string, unknown>
+  origin_test_case_id?: number | null
 }
 
 export interface UpdateWorkItemPayload {
@@ -71,6 +75,7 @@ export interface UpdateWorkItemPayload {
   start_date?: string | null
   due_date?: string | null
   extras?: Record<string, unknown>
+  origin_test_case_id?: number | null
 }
 
 export interface ListWorkItemsQuery {
@@ -142,3 +147,56 @@ export const PRIORITY_META: Record<WorkItemPriority, { label: string; color: str
 }
 
 export const STATUS_ORDER: WorkItemStatus[] = ['backlog', 'doing', 'reviewing', 'done']
+
+// ============ Story 评审状态机（iter/4） ============
+
+export type ReviewStatus = 'pending' | 'approved'
+
+export const REVIEW_STATUS_META: Record<ReviewStatus, { label: string; color: string }> = {
+  pending:  { label: '待审核', color: 'bg-amber-200 text-amber-800' },
+  approved: { label: '已审核', color: 'bg-emerald-200 text-emerald-800' },
+}
+
+export async function submitReview(wiId: number): Promise<{ review_status: ReviewStatus }> {
+  const { data } = await client.post<{ review_status: ReviewStatus }>(`/work-items/${wiId}/review/submit`)
+  return data
+}
+
+export async function approveReview(wiId: number): Promise<{ review_status: ReviewStatus }> {
+  const { data } = await client.post<{ review_status: ReviewStatus }>(`/work-items/${wiId}/review/approve`)
+  return data
+}
+
+// ============ Bug 专属状态机（iter/2） ============
+
+export type BugStatus = 'open' | 'in_progress' | 'fixed' | 'verified' | 'closed'
+export type BugAction = 'assign' | 'fix' | 'verify' | 'close' | 'reopen'
+
+export const BUG_STATUS_META: Record<BugStatus, { label: string; color: string }> = {
+  open: { label: '待处理', color: 'bg-rose-200 text-rose-800' },
+  in_progress: { label: '处理中', color: 'bg-amber-200 text-amber-800' },
+  fixed: { label: '已修复', color: 'bg-sky-200 text-sky-800' },
+  verified: { label: '已验证', color: 'bg-emerald-200 text-emerald-800' },
+  closed: { label: '已关闭', color: 'bg-zinc-300 text-zinc-700' },
+}
+
+export interface BugExtras {
+  id: number
+  key: string
+  title: string
+  bug_status: BugStatus | null
+  extras: Record<string, unknown>
+}
+
+export async function bugTransition(
+  wiId: number,
+  payload: { action: BugAction; reason?: string },
+): Promise<{ bug_status: BugStatus; key: string }> {
+  const { data } = await client.post(`/work-items/${wiId}/bug/transition`, payload)
+  return data
+}
+
+export async function getBugExtras(wiId: number): Promise<BugExtras> {
+  const { data } = await client.get<BugExtras>(`/work-items/${wiId}/bug-extras`)
+  return data
+}

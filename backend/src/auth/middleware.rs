@@ -58,4 +58,3 @@ impl FromRequestParts<AppState> for CurrentUser {
         })
     }
 }
-

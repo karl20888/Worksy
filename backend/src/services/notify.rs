@@ -129,7 +129,6 @@ impl NotifyDispatcher {
 
         Ok(notification_id)
     }
-
 }
 
 impl Default for NotifyDispatcher {

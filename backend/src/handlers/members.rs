@@ -302,7 +302,10 @@ pub async fn remove_member(
             target_type: audit::TARGET_MEMBER,
             target_id: target_user_id,
             project_id: Some(project_id),
-            summary: format!("把 {} (原角色「{}」) 移出了项目", target_label, removed_role),
+            summary: format!(
+                "把 {} (原角色「{}」) 移出了项目",
+                target_label, removed_role
+            ),
             before: Some(serde_json::json!({ "role": removed_role })),
             after: None,
         },

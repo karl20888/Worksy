@@ -76,8 +76,8 @@ pub async fn list_notifications(
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Vec<NotificationView>>> {
     let limit = q.limit.unwrap_or(50).min(200);
-    let mut find = notification::Entity::find()
-        .filter(notification::Column::RecipientId.eq(user.id));
+    let mut find =
+        notification::Entity::find().filter(notification::Column::RecipientId.eq(user.id));
     if q.unread_only.unwrap_or(false) {
         find = find.filter(notification::Column::ReadAt.is_null());
     }

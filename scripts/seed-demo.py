@@ -152,6 +152,45 @@ WORK_ITEM_TEMPLATES = {
 STATUS_DISTRIBUTION = ["done"] * 40 + ["doing"] * 20 + ["reviewing"] * 15 + ["backlog"] * 25
 BUG_SEVERITIES = ["blocker", "critical", "major", "minor", "trivial"]
 
+# 每个项目的 demo 测试用例：(title, priority, preconditions, [(action, expected), ...], postconditions, story_hint)
+# story_hint 用于在主循环里查找对应 Story 的 title 子串
+DEMO_TEST_CASES: dict[str, list[tuple[str, str, str, list[tuple[str, str]], str, str]]] = {
+    "FE": [
+        ("用户中心改版-登录入口", "p1",
+         "已注册账号 testuser",
+         [
+             ("访问 /login", "看到 Worksy logo + 登录表单"),
+             ("输入正确账号密码", "进入工作台首页"),
+         ],
+         "退出登录", "用户中心"),
+        ("暗色主题切换", "p2",
+         "已登录",
+         [
+             ("点击右上角主题切换", "界面切换到暗色"),
+             ("刷新页面", "主题持久化保持暗色"),
+         ],
+         "切回浅色主题", "暗色主题"),
+    ],
+    "BE": [
+        ("审计日志接口", "p1",
+         "用户已登录,服务正常运行",
+         [
+             ("调用 GET /audit-logs?actor=1", "返回 actor=1 的所有审计记录"),
+             ("传入分页参数", "返回分页数据"),
+         ],
+         "无", "审计日志"),
+    ],
+    "MOB": [
+        ("扫码登录", "p1",
+         "Web 端展示二维码,移动端已登录",
+         [
+             ("移动端扫描二维码", "看到确认对话框"),
+             ("点击确认", "Web 端进入登录态"),
+         ],
+         "无", "扫码登录"),
+    ],
+}
+
 
 # ---------- HTTP / DB helpers ----------
 
@@ -427,6 +466,34 @@ def shift_done_updated_at(project_id: int):
     psql(sql)
 
 
+def ensure_test_case(token: str, project_id: int, project_key: str,
+                     title: str, priority: str,
+                     preconditions: str, steps: list[tuple[str, str]],
+                     postconditions: str,
+                     story_id: int) -> dict | None:
+    """创建一条测试用例；同名已存在则跳过并返回 None。"""
+    code, existing = http("GET", f"/projects/{project_id}/test-cases", token=token)
+    if code == 200 and isinstance(existing, list):
+        if any(tc.get("title") == title for tc in existing):
+            print(f"  ⏩ test_case '{title}' 已存在,跳过")
+            return None
+
+    steps_payload = [{"action": a, "expected": e} for (a, e) in steps]
+    code, resp = http("POST", f"/projects/{project_id}/test-cases", token=token, body={
+        "story_id": story_id,
+        "title": title,
+        "priority": priority,
+        "preconditions": preconditions if preconditions else None,
+        "steps": steps_payload,
+        "postconditions": postconditions if postconditions and postconditions != "无" else None,
+    })
+    if code != 200:
+        print(f"  ⚠ test_case '{title}' 创建失败: {code} {resp}")
+        return None
+    print(f"  ✓ test_case {resp['key']} 已创建")
+    return resp
+
+
 def seed_documents(token: str, project_id: int, project_key: str):
     code, existing = http("GET", f"/projects/{project_id}/documents", token=token)
     if existing and len(existing) >= 2:
@@ -486,6 +553,34 @@ def main():
         total_wi += len(created)
         shift_done_updated_at(pid)
         seed_documents(admin_token, pid, key)
+
+        # iter/5 demo: 测试用例（须挂 story_id），并给部分 Bug 挂 origin_test_case_id 演示反向查询
+        stories_resp = http("GET", f"/projects/{pid}/work-items", token=admin_token,
+                            query={"type": "story"})
+        stories = stories_resp[1] if stories_resp[0] == 200 and isinstance(stories_resp[1], list) else []
+
+        seeded_tcs: list[dict] = []
+        for tc_tuple in DEMO_TEST_CASES.get(key, []):
+            title, priority, pre, steps, post, story_hint = tc_tuple
+            target_story = next((s for s in stories if story_hint in s.get("title", "")), None)
+            if not target_story:
+                print(f"  ⚠ 跳过 test_case '{title}'：未找到匹配 '{story_hint}' 的 Story")
+                continue
+            tc = ensure_test_case(admin_token, pid, key, title, priority,
+                                  pre, steps, post, target_story["id"])
+            if tc:
+                seeded_tcs.append(tc)
+
+        # 给几个 Bug 挂上 origin_test_case_id（演示反向查询）
+        bugs_resp = http("GET", f"/projects/{pid}/work-items", token=admin_token,
+                         query={"type": "bug"})
+        if bugs_resp[0] == 200 and isinstance(bugs_resp[1], list) and len(bugs_resp[1]) > 0 and len(seeded_tcs) > 0:
+            for i, bug in enumerate(bugs_resp[1][:3]):  # 最多挂 3 个
+                tc = seeded_tcs[i % len(seeded_tcs)]
+                code, resp = http("PATCH", f"/work-items/{bug['id']}", token=admin_token,
+                                  body={"origin_test_case_id": tc["id"]})
+                if code == 200:
+                    print(f"  ✓ Bug {bug['key']} 挂载 origin_test_case_id={tc['id']}")
         # P3 概念归并后：epic 已不再使用，story 直接归属 iteration（iteration_id）。
         # seed 工作项时若指定 iteration_id 会自动落到对应迭代；这里不再 attach_hierarchy。
         # ensure_epic / attach_hierarchy 函数保留供历史参考，但不再调用。

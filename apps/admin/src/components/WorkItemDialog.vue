@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import { toast, confirmDialog } from '@/ui'
 import {
   Download,
@@ -14,7 +15,7 @@ import {
   X,
 } from 'lucide-vue-next'
 
-const RichEditor = defineAsyncComponent(() => import('@/components/rich/RichEditor.vue'))
+import RichEditor from '@/components/rich/RichEditor.vue'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -26,12 +27,23 @@ import {
   STATUS_META,
   STORY_POINTS,
   TYPE_META,
+  BUG_STATUS_META,
+  REVIEW_STATUS_META,
+  getBugExtras,
+  submitReview,
+  approveReview,
+  type BugAction,
+  type BugExtras,
+  type BugStatus,
   type DodChecklistItem,
+  type ReviewStatus,
   type WorkItem,
   type WorkItemPriority,
   type WorkItemStatus,
   type WorkItemType,
 } from '@/api/workItems'
+import { getTestCase, type TestCase } from '@/api/testCases'
+import { BugTransitionDialog } from '@/components/test'
 import {
   deleteAttachment,
   downloadAttachment,
@@ -52,6 +64,8 @@ const props = defineProps<{
   editingId?: number | null
   /** 新建时挂到这个父工作项下 */
   parentId?: number | null
+  /** 新建 Bug 时预填的源头测试用例 id */
+  defaultOriginTestCaseId?: number | null
   embedded?: boolean
 }>()
 const emit = defineEmits<{
@@ -65,6 +79,7 @@ const emit = defineEmits<{
 
 const store = useProjectStore()
 const auth = useAuthStore()
+const route = useRoute()
 const loading = ref(false)
 const submitting = ref(false)
 const isEdit = computed(() => props.editingId != null)
@@ -72,6 +87,39 @@ const isEdit = computed(() => props.editingId != null)
 const attachments = ref<Attachment[]>([])
 const attachmentsLoading = ref(false)
 const uploading = ref(false)
+
+const bugExtras = ref<BugExtras | null>(null)
+const showBugTransition = ref(false)
+const bugTransitionAction = ref<BugAction | null>(null)
+
+/** 当前编辑的 WorkItem 快照（用于读 review_status / 后续可能扩展的字段） */
+const loadedWi = ref<WorkItem | null>(null)
+
+const currentReviewStatus = computed<ReviewStatus | null>(
+  () => (loadedWi.value?.review_status as ReviewStatus | null) ?? null,
+)
+
+async function onSubmitReview() {
+  if (!props.editingId) return
+  try {
+    const r = await submitReview(props.editingId)
+    toast.success('已提交审核')
+    if (loadedWi.value) loadedWi.value.review_status = r.review_status
+  } catch {
+    toast.error('提交审核失败')
+  }
+}
+
+async function onApproveReview() {
+  if (!props.editingId) return
+  try {
+    const r = await approveReview(props.editingId)
+    toast.success('已审核通过')
+    if (loadedWi.value) loadedWi.value.review_status = r.review_status
+  } catch {
+    toast.error('审核失败(可能权限不足,仅 owner/pm 可批准)')
+  }
+}
 
 const form = reactive({
   type: 'task' as WorkItemType,
@@ -90,7 +138,60 @@ const form = reactive({
   status: 'backlog' as WorkItemStatus,
   severity: '' as string,
   reproduce_steps: '' as string,
+  // Bug 结构化字段
+  environment: '' as string,
+  affected_version: '' as string,
+  fixed_version: '' as string,
+  reproduction_rate: '' as string,
+  device: '' as string,
+  os: '' as string,
+  browser: '' as string,
+  origin_test_case_id: null as number | null,
 })
+
+/** 源自测试用例（仅当 form.origin_test_case_id 非空时加载） */
+const originTc = ref<TestCase | null>(null)
+const originTcLoading = ref(false)
+
+async function loadBugInfo() {
+  if (!props.editingId || form.type !== 'bug') {
+    bugExtras.value = null
+    return
+  }
+  try {
+    bugExtras.value = await getBugExtras(props.editingId)
+  } catch {
+    bugExtras.value = null
+  }
+}
+
+const bugActions = computed<BugAction[]>(() => {
+  const s = bugExtras.value?.bug_status as BugStatus | null | undefined
+  if (!s || s === 'open') return ['assign']
+  if (s === 'in_progress') return ['fix']
+  if (s === 'fixed') return ['verify', 'reopen']
+  if (s === 'verified') return ['close', 'reopen']
+  if (s === 'closed') return ['reopen']
+  return []
+})
+
+const ACTION_LABELS: Record<BugAction, string> = {
+  assign: '指派',
+  fix: '标记修复',
+  verify: '验证',
+  close: '关闭',
+  reopen: '重启',
+}
+
+function openBugTransition(action: BugAction) {
+  bugTransitionAction.value = action
+  showBugTransition.value = true
+}
+
+function onBugTransitioned() {
+  toast.success('Bug 状态已更新')
+  loadBugInfo()
+}
 
 /** 当前选中父项的快照（仅展示用，新建时根据 props.parentId 读取） */
 const parentSnapshot = ref<WorkItem | null>(null)
@@ -128,8 +229,18 @@ async function reset() {
   form.status = props.defaultStatus ?? 'backlog'
   form.severity = ''
   form.reproduce_steps = ''
+  form.environment = ''
+  form.affected_version = ''
+  form.fixed_version = ''
+  form.reproduction_rate = ''
+  form.device = ''
+  form.os = ''
+  form.browser = ''
+  form.origin_test_case_id = props.defaultOriginTestCaseId ?? null
   attachments.value = []
+  bugExtras.value = null
   parentSnapshot.value = null
+  loadedWi.value = null
 
   // 根据父类型推断默认创建类型：story → task；否则跟随 defaultType / 'task'
   let defaultType: WorkItemType = props.defaultType ?? 'task'
@@ -168,10 +279,10 @@ async function loadEdit(id: number) {
   loading.value = true
   parentSnapshot.value = null
   storyChildren.value = []
-  let loadedWi: WorkItem | null = null
+  loadedWi.value = null
   try {
     const wi = await getWorkItem(id)
-    loadedWi = wi
+    loadedWi.value = wi
     currentKey.value = wi.key
     form.type = wi.type
     form.title = wi.title
@@ -189,6 +300,15 @@ async function loadEdit(id: number) {
     form.status = wi.status
     form.severity = (wi.extras as { severity?: string })?.severity ?? ''
     form.reproduce_steps = (wi.extras as { reproduce_steps?: string })?.reproduce_steps ?? ''
+    const ex = (wi.extras ?? {}) as Record<string, unknown>
+    form.environment = (ex.environment as string) ?? ''
+    form.affected_version = (ex.affected_version as string) ?? ''
+    form.fixed_version = (ex.fixed_version as string) ?? ''
+    form.reproduction_rate = (ex.reproduction_rate as string) ?? ''
+    form.device = (ex.device as string) ?? ''
+    form.os = (ex.os as string) ?? ''
+    form.browser = (ex.browser as string) ?? ''
+    form.origin_test_case_id = wi.origin_test_case_id ?? null
     if (wi.parent_id) {
       try {
         parentSnapshot.value = await getWorkItem(wi.parent_id)
@@ -200,9 +320,10 @@ async function loadEdit(id: number) {
     loading.value = false
   }
   await refreshAttachments(id)
-  if (loadedWi && loadedWi.type === 'story') {
-    await loadStoryChildren(loadedWi.id, loadedWi.project_id)
+  if (loadedWi.value && loadedWi.value.type === 'story') {
+    await loadStoryChildren(loadedWi.value.id, loadedWi.value.project_id)
   }
+  await loadBugInfo()
 }
 
 /** 拉某 Story 的直接子 task / bug */
@@ -285,6 +406,25 @@ watch(
   },
 )
 
+watch(
+  () => form.origin_test_case_id,
+  async (id) => {
+    if (!id) {
+      originTc.value = null
+      return
+    }
+    originTcLoading.value = true
+    try {
+      originTc.value = await getTestCase(id)
+    } catch {
+      originTc.value = null
+    } finally {
+      originTcLoading.value = false
+    }
+  },
+  { immediate: true },
+)
+
 const unfinishedDodItems = computed(() =>
   form.dod_checklist.filter((it) => !it.checked).map((it) => it.text),
 )
@@ -312,6 +452,13 @@ async function onSubmit() {
     if (form.type === 'bug') {
       if (form.severity) extras.severity = form.severity
       if (form.reproduce_steps) extras.reproduce_steps = form.reproduce_steps
+      if (form.environment) extras.environment = form.environment
+      if (form.affected_version) extras.affected_version = form.affected_version
+      if (form.fixed_version) extras.fixed_version = form.fixed_version
+      if (form.reproduction_rate) extras.reproduction_rate = form.reproduction_rate
+      if (form.device) extras.device = form.device
+      if (form.os) extras.os = form.os
+      if (form.browser) extras.browser = form.browser
     }
     if (isEdit.value) {
       const updated = await updateWorkItem(props.editingId!, {
@@ -328,6 +475,7 @@ async function onSubmit() {
         due_date: form.due_date || null,
         status: form.status,
         extras,
+        origin_test_case_id: form.origin_test_case_id,
       })
       toast.success('已保存')
       emit('saved', updated)
@@ -346,6 +494,7 @@ async function onSubmit() {
         start_date: form.start_date || undefined,
         due_date: form.due_date || undefined,
         extras,
+        origin_test_case_id: form.origin_test_case_id,
       })
       toast.success(`已创建 ${created.key}`)
       emit('saved', created)
@@ -390,6 +539,19 @@ const STATUS_OPTIONS: SelectOption[] = [
 const SEVERITY_OPTIONS: SelectOption[] = ['blocker', 'critical', 'major', 'minor', 'trivial'].map(
   (s) => ({ value: s, label: s }),
 )
+const ENVIRONMENT_OPTIONS: SelectOption[] = [
+  { value: '', label: '(未指定)' },
+  { value: 'prod', label: '生产' },
+  { value: 'staging', label: '预发' },
+  { value: 'dev', label: '开发' },
+]
+const REPRO_RATE_OPTIONS: SelectOption[] = [
+  { value: '', label: '(未指定)' },
+  { value: 'always', label: '总是' },
+  { value: 'often', label: '经常' },
+  { value: 'sometimes', label: '偶尔' },
+  { value: 'rare', label: '罕见' },
+]
 const ASSIGNEE_OPTIONS = computed<SelectOption[]>(() =>
   store.members.map((m) => ({ value: m.user_id, label: `${m.display_name} @${m.username}` })),
 )
@@ -688,6 +850,43 @@ const openProxy = computed({
           </template>
 
 
+          <!-- Story 专属：评审区段 -->
+          <section
+            v-if="isEdit && form.type === 'story'"
+            class="border-t border-[var(--color-border)] pt-4 mt-1"
+          >
+            <div class="flex items-center gap-2">
+              <h4 class="text-sm font-medium m-0">评审</h4>
+              <span
+                v-if="currentReviewStatus"
+                class="px-2 py-0.5 rounded text-xs"
+                :class="REVIEW_STATUS_META[currentReviewStatus].color"
+              >
+                {{ REVIEW_STATUS_META[currentReviewStatus].label }}
+              </span>
+              <span v-else class="text-xs text-[var(--color-text-faint)]">未提交</span>
+
+              <div class="flex-1" />
+
+              <UiButton
+                v-if="currentReviewStatus !== 'pending'"
+                size="sm"
+                variant="primary"
+                @click="onSubmitReview"
+              >
+                {{ currentReviewStatus === 'approved' ? '重新提交' : '提交审核' }}
+              </UiButton>
+              <UiButton
+                v-if="currentReviewStatus === 'pending'"
+                size="sm"
+                variant="primary"
+                @click="onApproveReview"
+              >
+                标为已审
+              </UiButton>
+            </div>
+          </section>
+
           <!-- Story 专属：子任务 / Bug 清单 -->
           <template v-if="isEdit && form.type === 'story'">
             <div class="flex items-center gap-3 mt-1">
@@ -899,6 +1098,93 @@ const openProxy = computed({
           </template>
         </form>
 
+        <!-- ============ Bug 状态机操作 ============ -->
+        <section
+          v-if="form.type === 'bug' && isEdit && bugExtras"
+          class="border-t border-[var(--color-border)] pt-4 mt-5"
+        >
+          <div class="flex items-center gap-2 mb-3">
+            <h4 class="text-sm font-medium m-0">Bug 状态</h4>
+            <span
+              class="px-2 py-0.5 rounded text-xs"
+              :class="bugExtras.bug_status ? BUG_STATUS_META[bugExtras.bug_status].color : 'bg-zinc-200 text-zinc-700'"
+            >
+              {{ bugExtras.bug_status ? BUG_STATUS_META[bugExtras.bug_status].label : '(未初始化)' }}
+            </span>
+          </div>
+          <div class="flex gap-2 flex-wrap">
+            <UiButton
+              v-for="act in bugActions"
+              :key="act"
+              :variant="act === 'reopen' ? 'secondary' : 'primary'"
+              size="sm"
+              @click="openBugTransition(act)"
+            >
+              {{ ACTION_LABELS[act] }}
+            </UiButton>
+          </div>
+        </section>
+
+        <!-- ============ Bug 结构化字段 ============ -->
+        <section
+          v-if="form.type === 'bug' && isEdit"
+          class="border-t border-[var(--color-border)] pt-4 mt-5 space-y-3"
+        >
+          <h4 class="text-sm font-medium m-0">Bug 字段</h4>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">环境</label>
+              <UiSelect v-model="form.environment" :options="ENVIRONMENT_OPTIONS" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">复现概率</label>
+              <UiSelect v-model="form.reproduction_rate" :options="REPRO_RATE_OPTIONS" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">受影响版本</label>
+              <UiInput v-model="form.affected_version" placeholder="e.g. 1.2.3" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">修复版本</label>
+              <UiInput v-model="form.fixed_version" placeholder="e.g. 1.2.4" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">设备</label>
+              <UiInput v-model="form.device" placeholder="e.g. iPhone 15" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">操作系统</label>
+              <UiInput v-model="form.os" placeholder="e.g. iOS 17" />
+            </div>
+            <div>
+              <label class="block text-xs text-[var(--color-text-muted)] mb-1">浏览器</label>
+              <UiInput v-model="form.browser" placeholder="e.g. Safari 17" />
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 源自测试用例 ============ -->
+        <section
+          v-if="form.type === 'bug' && form.origin_test_case_id"
+          class="border-t border-[var(--color-border)] pt-4 mt-5"
+        >
+          <div class="flex items-center gap-2">
+            <h4 class="text-sm font-medium m-0">源自测试用例</h4>
+            <span v-if="originTcLoading" class="text-xs text-[var(--color-text-muted)]">加载中…</span>
+            <RouterLink
+              v-else-if="originTc"
+              :to="{
+                name: 'project-test-case-detail',
+                params: { id: String(route.params.id), tcId: String(originTc.id) },
+              }"
+              class="text-sm font-mono px-2 py-0.5 rounded bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:underline"
+            >
+              {{ originTc.key }}
+            </RouterLink>
+            <span v-if="originTc" class="text-sm">{{ originTc.title }}</span>
+          </div>
+        </section>
+
         <WorkItemLinksSection v-if="isEdit && editingId" :work-item-id="editingId" class="mt-5" />
         <CommentSection v-if="isEdit && editingId" target-type="work_item" :target-id="editingId" class="mt-5" />
       </div>
@@ -915,6 +1201,13 @@ const openProxy = computed({
       </UiButton>
     </div>
   </UiDrawer>
+
+  <BugTransitionDialog
+    v-model="showBugTransition"
+    :bug-id="props.editingId ?? null"
+    :action="bugTransitionAction"
+    @transitioned="onBugTransitioned"
+  />
 </template>
 
 <style scoped>

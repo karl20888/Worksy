@@ -38,11 +38,7 @@ async fn main() -> anyhow::Result<()> {
         .try_init();
 
     let config = config::Config::from_env()?;
-    tracing::info!(
-        "worksy backend booting on {}:{}",
-        config.host,
-        config.port
-    );
+    tracing::info!("worksy backend booting on {}:{}", config.host, config.port);
 
     let db = db::connect(&config.database_url).await?;
     bootstrap::ensure_schema(&db).await?;
@@ -126,15 +122,63 @@ async fn main() -> anyhow::Result<()> {
                 .patch(handlers::work_items::update_work_item)
                 .delete(handlers::work_items::delete_work_item),
         )
+        // bug state machine
+        .route(
+            "/work-items/:id/bug/transition",
+            post(handlers::bugs::bug_transition),
+        )
+        .route(
+            "/work-items/:id/bug-extras",
+            get(handlers::bugs::get_bug_extras),
+        )
+        // story review state machine
+        .route(
+            "/work-items/:id/review/submit",
+            post(handlers::work_items_review::submit_review),
+        )
+        .route(
+            "/work-items/:id/review/approve",
+            post(handlers::work_items_review::approve_review),
+        )
         // work item links
         .route(
             "/work-items/:id/links",
-            get(handlers::work_item_links::list_links)
-                .post(handlers::work_item_links::add_link),
+            get(handlers::work_item_links::list_links).post(handlers::work_item_links::add_link),
         )
         .route(
             "/work-item-links/:link_id",
             axum::routing::delete(handlers::work_item_links::delete_link),
+        )
+        // test cases
+        .route(
+            "/projects/:id/test-cases",
+            get(handlers::test_cases::list_test_cases).post(handlers::test_cases::create_test_case),
+        )
+        .route(
+            "/test-cases/:id",
+            get(handlers::test_cases::get_test_case)
+                .patch(handlers::test_cases::update_test_case)
+                .delete(handlers::test_cases::delete_test_case),
+        )
+        .route(
+            "/test-cases/:id/archive",
+            post(handlers::test_cases::archive_test_case),
+        )
+        .route(
+            "/test-cases/:id/reactivate",
+            post(handlers::test_cases::reactivate_test_case),
+        )
+        .route(
+            "/test-cases/:id/review/submit",
+            post(handlers::test_cases_review::submit_review),
+        )
+        .route(
+            "/test-cases/:id/review/approve",
+            post(handlers::test_cases_review::approve_review),
+        )
+        .route(
+            "/test-cases/:id/bugs",
+            get(handlers::test_cases::list_test_case_bugs),
         )
         // documents
         .route(
@@ -162,8 +206,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .route(
             "/comments/:id",
-            patch(handlers::comments::update_comment)
-                .delete(handlers::comments::delete_comment),
+            patch(handlers::comments::update_comment).delete(handlers::comments::delete_comment),
         )
         // attachments
         .route(
@@ -187,6 +230,11 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/uploads/inline/*path",
             get(handlers::uploads::serve_inline_image),
+        )
+        // 附件流式预览(供 <img>/<embed>/<video>/<audio> 内联渲染)
+        .route(
+            "/uploads/preview/:attachment_id",
+            get(handlers::uploads::preview_attachment),
         )
         // dashboard
         .route("/dashboard/overview", get(handlers::dashboard::overview))
