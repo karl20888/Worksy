@@ -3,6 +3,14 @@ name = "worksy-backend"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "worksy_backend"
+path = "src/lib.rs"
+
+[[bin]]
+name = "worksy-backend"
+path = "src/main.rs"
+
 [dependencies]
 axum = { version = "0.7", features = ["multipart", "macros"] }
 tokio = { version = "1.0", features = ["full"] }
