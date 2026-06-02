@@ -86,6 +86,13 @@ pub const ACTION_DRAWING_SNAPSHOT: &str = "drawing.snapshot";
 pub const ACTION_DRAWING_LINK: &str = "drawing.link";
 pub const ACTION_DRAWING_UNLINK: &str = "drawing.unlink";
 
+pub const ACTION_REPO_CREATE: &str = "repo.create";
+pub const ACTION_REPO_DELETE: &str = "repo.delete";
+
+pub const ACTION_PR_CREATE: &str = "pr.create";
+pub const ACTION_PR_MERGE: &str = "pr.merge";
+pub const ACTION_PR_CLOSE: &str = "pr.close";
+
 // ============ target_type 常量 ============
 
 pub const TARGET_PROJECT: &str = "project";
@@ -97,3 +104,5 @@ pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
 pub const TARGET_TEST_CASE: &str = "test_case";
 pub const TARGET_DRAWING: &str = "drawing";
+pub const TARGET_REPOSITORY: &str = "repository";
+pub const TARGET_PULL_REQUEST: &str = "pull_request";
