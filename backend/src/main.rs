@@ -236,6 +236,46 @@ async fn main() -> anyhow::Result<()> {
             "/uploads/preview/:attachment_id",
             get(handlers::uploads::preview_attachment),
         )
+        // drawings
+        .route(
+            "/projects/:id/drawings",
+            get(handlers::drawings::list_drawings).post(handlers::drawings::create_drawing),
+        )
+        .route(
+            "/drawings/:id",
+            get(handlers::drawings::get_drawing)
+                .patch(handlers::drawings::update_drawing)
+                .delete(handlers::drawings::delete_drawing),
+        )
+        .route(
+            "/drawings/:id/snapshot",
+            post(handlers::drawings::snapshot_drawing),
+        )
+        .route(
+            "/drawings/:id/revisions",
+            get(handlers::drawings::list_revisions),
+        )
+        .route(
+            "/drawing-revisions/:id",
+            get(handlers::drawings::get_revision),
+        )
+        .route(
+            "/drawings/:id/links",
+            get(handlers::drawings::list_drawing_links)
+                .post(handlers::drawings::add_drawing_link),
+        )
+        .route(
+            "/drawings/:drw_id/links/:target_type/:target_id",
+            axum::routing::delete(handlers::drawings::remove_drawing_link),
+        )
+        .route(
+            "/work-items/:id/drawings",
+            get(handlers::drawings::list_work_item_drawings),
+        )
+        .route(
+            "/drawings/:id/thumbnail",
+            post(handlers::drawings::upload_thumbnail).get(handlers::drawings::get_thumbnail),
+        )
         // dashboard
         .route("/dashboard/overview", get(handlers::dashboard::overview))
         .route("/dashboard/gantt", get(handlers::dashboard::gantt))

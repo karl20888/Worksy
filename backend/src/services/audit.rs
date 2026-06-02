@@ -79,6 +79,13 @@ pub const ACTION_COMMENT_CREATE: &str = "comment.create";
 pub const ACTION_ATTACHMENT_UPLOAD: &str = "attachment.upload";
 pub const ACTION_ATTACHMENT_DELETE: &str = "attachment.delete";
 
+pub const ACTION_DRAWING_CREATE: &str = "drawing.create";
+pub const ACTION_DRAWING_UPDATE: &str = "drawing.update";
+pub const ACTION_DRAWING_DELETE: &str = "drawing.delete";
+pub const ACTION_DRAWING_SNAPSHOT: &str = "drawing.snapshot";
+pub const ACTION_DRAWING_LINK: &str = "drawing.link";
+pub const ACTION_DRAWING_UNLINK: &str = "drawing.unlink";
+
 // ============ target_type 常量 ============
 
 pub const TARGET_PROJECT: &str = "project";
@@ -89,3 +96,4 @@ pub const TARGET_DOCUMENT: &str = "document";
 pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
 pub const TARGET_TEST_CASE: &str = "test_case";
+pub const TARGET_DRAWING: &str = "drawing";

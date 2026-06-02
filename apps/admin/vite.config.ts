@@ -23,6 +23,10 @@ export default defineConfig({
         target: 'http://localhost:18090',
         changeOrigin: true,
       },
+      '/excalidraw': {
+        target: 'http://localhost:5274',
+        changeOrigin: true,
+      },
     },
   },
 })
