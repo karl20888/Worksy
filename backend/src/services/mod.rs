@@ -1,4 +1,5 @@
 pub mod audit;
 pub mod git_pat;
 pub mod git_repo_admin;
+pub mod git_transport;
 pub mod notify;
