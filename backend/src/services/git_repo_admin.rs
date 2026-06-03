@@ -30,9 +30,9 @@ pub fn disk_path_for(upload_dir: &str, project_key: &str, slug: &str) -> PathBuf
         .join(format!("{slug}.git"))
 }
 
-/// 在 disk_path 处执行 `git init --bare`（同步阻塞，调用方包 spawn_blocking）。
-/// 已存在则幂等（git init 对已有裸仓库无害）。
-pub fn init_bare(disk_path: &Path) -> Result<(), ApiError> {
+/// 在 disk_path 处执行 `git init --bare --initial-branch <default_branch>`（同步阻塞，调用方包 spawn_blocking）。
+/// 已存在则幂等。--initial-branch 让裸仓库 HEAD 指向 default_branch（否则默认 master，与 main 不符致 clone 空 working tree）。
+pub fn init_bare(disk_path: &Path, default_branch: &str) -> Result<(), ApiError> {
     if let Some(parent) = disk_path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| ApiError::Internal(anyhow::anyhow!("建仓库父目录失败: {e}")))?;
@@ -40,6 +40,8 @@ pub fn init_bare(disk_path: &Path) -> Result<(), ApiError> {
     let output = std::process::Command::new("git")
         .arg("init")
         .arg("--bare")
+        .arg("--initial-branch")
+        .arg(default_branch)
         .arg(disk_path)
         .output()
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn git init 失败: {e}")))?;
@@ -77,7 +79,9 @@ mod tests {
     fn init_bare_creates_repo() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("FE").join("web.git");
-        init_bare(&path).expect("init ok");
+        init_bare(&path, "main").expect("init ok");
         assert!(path.join("HEAD").exists());
+        let head = std::fs::read_to_string(path.join("HEAD")).unwrap();
+        assert!(head.contains("refs/heads/main"), "HEAD 应指向 main，实际: {head}");
     }
 }

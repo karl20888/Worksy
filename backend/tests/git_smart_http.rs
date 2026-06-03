@@ -5,6 +5,8 @@
 use std::process::Command;
 use std::sync::Arc;
 
+use serial_test::serial;
+
 use worksy_backend::{
     bootstrap, build_app, config::Config, db, services::notify::NotifyDispatcher, state::AppState,
 };
@@ -198,6 +200,7 @@ fn http_status(url: &str, basic: Option<(&str, &str)>) -> u16 {
 }
 
 #[test]
+#[serial]
 fn smart_http_clone_push_clone_roundtrip() {
     let Some(db_url) = test_db_url() else {
         eprintln!("skip: no test DB url");
@@ -261,6 +264,7 @@ fn smart_http_clone_push_clone_roundtrip() {
 }
 
 #[test]
+#[serial]
 fn non_member_push_forbidden() {
     let Some(db_url) = test_db_url() else {
         eprintln!("skip: no test DB url");

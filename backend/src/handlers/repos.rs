@@ -134,7 +134,8 @@ pub async fn create_repo(
 
     // git init --bare（同步阻塞，丢 spawn_blocking）。
     let dp = disk_path.clone();
-    tokio::task::spawn_blocking(move || git_repo_admin::init_bare(&dp))
+    let branch_for_init = default_branch.clone();
+    tokio::task::spawn_blocking(move || git_repo_admin::init_bare(&dp, &branch_for_init))
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))??;
 
