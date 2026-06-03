@@ -14,6 +14,7 @@ const loading = ref(false)
 const newName = ref('')
 const creating = ref(false)
 const justCreated = ref<string | null>(null)
+const deletingId = ref<number | null>(null)
 
 async function load() {
   loading.value = true
@@ -44,20 +45,30 @@ async function onCreate() {
 
 async function onCopy() {
   if (!justCreated.value) return
-  await navigator.clipboard.writeText(justCreated.value)
-  toast.success('已复制到剪贴板')
+  try {
+    await navigator.clipboard.writeText(justCreated.value)
+    toast.success('已复制到剪贴板')
+  } catch {
+    toast.warning('复制失败，请手动选中令牌文本复制')
+  }
 }
 
 async function onDelete(t: GitToken) {
+  if (deletingId.value !== null) return
   const ok = await confirmDialog({
     title: '吊销令牌',
     message: `确定吊销「${t.name}」？使用该令牌的 git 操作将立即失效。`,
     confirmText: '吊销',
   })
   if (!ok) return
-  await deleteGitToken(t.id)
-  await load()
-  toast.success('已吊销')
+  deletingId.value = t.id
+  try {
+    await deleteGitToken(t.id)
+    await load()
+    toast.success('已吊销')
+  } finally {
+    deletingId.value = null
+  }
 }
 
 function fmt(s: string | null): string {
@@ -120,7 +131,7 @@ onMounted(load)
               过期 {{ fmt(t.expires_at) }}
             </div>
           </div>
-          <UiButton size="sm" variant="danger" @click="onDelete(t)">
+          <UiButton size="sm" variant="danger" :loading="deletingId === t.id" @click="onDelete(t)">
             <Trash2 :size="14" /> 吊销
           </UiButton>
         </div>
