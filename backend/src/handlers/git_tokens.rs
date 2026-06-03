@@ -79,7 +79,8 @@ pub async fn create_token(
         return Err(ApiError::BadRequest("令牌名称长度需在 1-255".into()));
     }
     let (plaintext, prefix) = git_pat::generate_token();
-    let token_hash = password::hash_password(&plaintext).map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    let token_hash =
+        password::hash_password(&plaintext).map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
     let now = time::now();
     let am = git_access_token::ActiveModel {
         org_id: Set(user.org_id),

@@ -248,8 +248,7 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route(
             "/drawings/:id/links",
-            get(handlers::drawings::list_drawing_links)
-                .post(handlers::drawings::add_drawing_link),
+            get(handlers::drawings::list_drawing_links).post(handlers::drawings::add_drawing_link),
         )
         .route(
             "/drawings/:drw_id/links/:target_type/:target_id",

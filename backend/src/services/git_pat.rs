@@ -29,8 +29,9 @@ pub fn generate_token() -> (String, String) {
 /// 形如 `wsy_<prefix>_<secret>`；不符则返回 None。
 pub fn prefix_of(plain: &str) -> Option<String> {
     let rest = plain.strip_prefix("wsy_")?;
-    let prefix: String = rest.chars().take(TOKEN_PREFIX_LEN).collect();
-    if prefix.len() == TOKEN_PREFIX_LEN {
+    let mut chars = rest.chars();
+    let prefix: String = chars.by_ref().take(TOKEN_PREFIX_LEN).collect();
+    if prefix.len() == TOKEN_PREFIX_LEN && chars.next() == Some('_') {
         Some(prefix)
     } else {
         None
@@ -112,7 +113,10 @@ mod tests {
         assert!(plain.starts_with("wsy_"));
         assert_eq!(prefix.len(), 12);
         // 明文中段（去掉 "wsy_" 与 12 位 prefix 与其后的 '_'）即 secret。
-        assert_eq!(plain, format!("wsy_{}_{}", prefix, &plain["wsy_".len() + 13..]));
+        assert_eq!(
+            plain,
+            format!("wsy_{}_{}", prefix, &plain["wsy_".len() + 13..])
+        );
         assert_eq!(prefix_of(&plain).as_deref(), Some(prefix.as_str()));
     }
 
@@ -124,8 +128,8 @@ mod tests {
 
     #[test]
     fn parse_basic_token_takes_after_colon() {
-        let raw = base64::engine::general_purpose::STANDARD
-            .encode("git:wsy_abcdef012345_thesecret");
+        let raw =
+            base64::engine::general_purpose::STANDARD.encode("git:wsy_abcdef012345_thesecret");
         let header = format!("Basic {raw}");
         assert_eq!(
             parse_basic_token(&header).as_deref(),

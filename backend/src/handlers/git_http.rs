@@ -29,8 +29,14 @@ const WRITE_ROLES: &[&str] = &[ROLE_OWNER, ROLE_PM, ROLE_DEV];
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/:project_key/:repo_slug/info/refs", get(info_refs))
-        .route("/:project_key/:repo_slug/git-upload-pack", post(upload_pack))
-        .route("/:project_key/:repo_slug/git-receive-pack", post(receive_pack))
+        .route(
+            "/:project_key/:repo_slug/git-upload-pack",
+            post(upload_pack),
+        )
+        .route(
+            "/:project_key/:repo_slug/git-receive-pack",
+            post(receive_pack),
+        )
         .layer(axum::extract::DefaultBodyLimit::disable())
 }
 
@@ -52,9 +58,7 @@ fn snapshot_branch_refs(disk_path: &str) -> Vec<(String, String)> {
     if let Ok(branches) = repo.branches(Some(git2::BranchType::Local)) {
         for b in branches.flatten() {
             let (branch, _) = b;
-            if let (Ok(Some(name)), Some(oid)) =
-                (branch.name(), branch.get().target())
-            {
+            if let (Ok(Some(name)), Some(oid)) = (branch.name(), branch.get().target()) {
                 out.push((name.to_string(), oid.to_string()));
             }
         }
@@ -245,8 +249,10 @@ async fn service_rpc(
         }
 
         let mut resp = Response::new(resp_body);
-        resp.headers_mut()
-            .insert(header::CONTENT_TYPE, HeaderValue::from_str(result_ct).unwrap());
+        resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(result_ct).unwrap(),
+        );
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         Ok::<_, ApiError>(resp)

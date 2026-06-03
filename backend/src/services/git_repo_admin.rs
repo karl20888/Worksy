@@ -15,6 +15,29 @@ pub fn is_valid_slug(s: &str) -> bool {
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// 分支名合法性（简化版 git check-ref-format）：1-255 字符，禁空白/控制字符/
+/// `~^:?*[\`、`..`、`//`，不以 `-` `/` `.` 开头、不以 `/` `.` 结尾。
+pub fn is_valid_branch_name(s: &str) -> bool {
+    let len = s.chars().count();
+    if !(1..=255).contains(&len) {
+        return false;
+    }
+    if s.starts_with('-') || s.starts_with('/') || s.starts_with('.') {
+        return false;
+    }
+    if s.ends_with('/') || s.ends_with('.') {
+        return false;
+    }
+    if s.contains("..") || s.contains("//") {
+        return false;
+    }
+    s.chars().all(|c| {
+        !c.is_whitespace()
+            && !c.is_control()
+            && !matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+    })
+}
+
 /// 算裸仓库根目录：{upload_dir 的父目录}/repos（对齐 bootstrap::ensure_upload_dir）。
 pub fn repos_root(upload_dir: &str) -> PathBuf {
     Path::new(upload_dir)
@@ -51,6 +74,7 @@ pub fn init_bare(disk_path: &Path, default_branch: &str) -> Result<(), ApiError>
         tracing::error!("git init --bare 失败: {snippet}");
         return Err(ApiError::Internal(anyhow::anyhow!("git init --bare 失败")));
     }
+    tracing::info!(path = %disk_path.display(), "git init --bare 完成");
     Ok(())
 }
 
@@ -76,12 +100,27 @@ mod tests {
     }
 
     #[test]
+    fn branch_name_validation() {
+        assert!(is_valid_branch_name("main"));
+        assert!(is_valid_branch_name("feature/x-1"));
+        assert!(!is_valid_branch_name(""));
+        assert!(!is_valid_branch_name("a b")); // 空格
+        assert!(!is_valid_branch_name("-x")); // 连字符开头
+        assert!(!is_valid_branch_name("a..b")); // 双点
+        assert!(!is_valid_branch_name("x/")); // 斜杠结尾
+        assert!(!is_valid_branch_name("a~b")); // 非法字符
+    }
+
+    #[test]
     fn init_bare_creates_repo() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("FE").join("web.git");
         init_bare(&path, "main").expect("init ok");
         assert!(path.join("HEAD").exists());
         let head = std::fs::read_to_string(path.join("HEAD")).unwrap();
-        assert!(head.contains("refs/heads/main"), "HEAD 应指向 main，实际: {head}");
+        assert!(
+            head.contains("refs/heads/main"),
+            "HEAD 应指向 main，实际: {head}"
+        );
     }
 }

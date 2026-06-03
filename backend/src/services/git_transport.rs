@@ -1,6 +1,6 @@
 use std::process::Stdio;
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use flate2::read::GzDecoder;
 use futures::StreamExt;
 use std::io::Read;
@@ -105,7 +105,9 @@ pub async fn run_service(
             .await;
             match decoded {
                 Ok(Ok(bytes)) => {
-                    let _ = stdin.write_all(&bytes).await;
+                    if let Err(e) = stdin.write_all(&bytes).await {
+                        tracing::warn!("gzip 解压后写 stdin 失败: {e}");
+                    }
                 }
                 other => tracing::warn!("gzip 解压失败: {other:?}"),
             }
@@ -127,10 +129,7 @@ pub async fn run_service(
         let _ = stdin.shutdown().await;
     });
 
-    let resp_body = Body::from_stream(ReaderStream::new(stdout).map(|r| {
-        r.map(Bytes::from)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
-    }));
+    let resp_body = Body::from_stream(ReaderStream::new(stdout));
     Ok((resp_body, child))
 }
 

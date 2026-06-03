@@ -119,6 +119,12 @@ pub async fn create_repo(
         .unwrap_or("main")
         .to_string();
 
+    if !git_repo_admin::is_valid_branch_name(&default_branch) {
+        return Err(ApiError::BadRequest(
+            "default_branch 含非法字符或格式".into(),
+        ));
+    }
+
     let dup = repository::Entity::find()
         .filter(repository::Column::ProjectId.eq(project_id))
         .filter(repository::Column::Slug.eq(&payload.slug))
@@ -129,7 +135,8 @@ pub async fn create_repo(
         return Err(ApiError::Conflict("仓库 slug 已存在"));
     }
 
-    let disk_path = git_repo_admin::disk_path_for(&state.config.upload_dir, &proj.key, &payload.slug);
+    let disk_path =
+        git_repo_admin::disk_path_for(&state.config.upload_dir, &proj.key, &payload.slug);
     let disk_path_str = disk_path.to_string_lossy().to_string();
 
     // git init --bare（同步阻塞，丢 spawn_blocking）。
@@ -215,8 +222,10 @@ pub async fn update_repo(
     }
     if let Some(branch) = payload.default_branch {
         let b = branch.trim();
-        if b.is_empty() || b.chars().count() > 255 {
-            return Err(ApiError::BadRequest("default_branch 长度需在 1-255".into()));
+        if !git_repo_admin::is_valid_branch_name(b) {
+            return Err(ApiError::BadRequest(
+                "default_branch 含非法字符或格式".into(),
+            ));
         }
         am.default_branch = Set(b.to_string());
     }
@@ -250,7 +259,7 @@ pub async fn delete_repo(
             target_id: id,
             project_id: Some(project_id),
             summary: format!("删除了仓库「{}」({})", name, slug),
-            before: None,
+            before: Some(serde_json::json!({ "slug": slug, "name": name })),
             after: None,
         },
     )

@@ -47,7 +47,9 @@ impl TestEnv {
         // 同步阻塞地在 rt 上完成：连库 + 建表 + seed + 建 upload/repos 目录 + 起 server。
         let (base_url, state) = rt.block_on(async {
             let conn = db::connect(db_url).await.expect("connect test db");
-            bootstrap::ensure_schema(&conn).await.expect("ensure_schema");
+            bootstrap::ensure_schema(&conn)
+                .await
+                .expect("ensure_schema");
             bootstrap::seed_initial(&conn).await.expect("seed_initial");
             let upload_dir_str = upload_dir.to_string_lossy().to_string();
             bootstrap::ensure_upload_dir(&upload_dir_str).expect("ensure_upload_dir");
@@ -186,7 +188,7 @@ impl TestEnv {
             let _ = tx.send(());
         }
         // 关停 runtime（drop 即可）。
-        let _ = self.rt;
+        drop(self.rt);
     }
 }
 
@@ -216,14 +218,20 @@ fn smart_http_clone_push_clone_roundtrip() {
 
     // (1) 无凭据 info/refs → 401
     let st = http_status(
-        &format!("{}/git/{pk}/{slug}.git/info/refs?service=git-upload-pack", env.base_url),
+        &format!(
+            "{}/git/{pk}/{slug}.git/info/refs?service=git-upload-pack",
+            env.base_url
+        ),
         None,
     );
     assert_eq!(st, 401, "no-auth info/refs must be 401");
 
     // (2) 错误 PAT → 401
     let st = http_status(
-        &format!("{}/git/{pk}/{slug}.git/info/refs?service=git-upload-pack", env.base_url),
+        &format!(
+            "{}/git/{pk}/{slug}.git/info/refs?service=git-upload-pack",
+            env.base_url
+        ),
         Some(("git", "wsy_000000000000_wrong")),
     );
     assert_eq!(st, 401, "bad PAT must be 401");
@@ -243,10 +251,22 @@ fn smart_http_clone_push_clone_roundtrip() {
     std::fs::write(repo_dir.join("README.md"), "hello\n").unwrap();
     for args in [
         vec!["add", "README.md"],
-        vec!["-c", "user.email=a@b.c", "-c", "user.name=tester", "commit", "-m", "init [SMK-1]"],
+        vec![
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=tester",
+            "commit",
+            "-m",
+            "init [SMK-1]",
+        ],
         vec!["push", "origin", "HEAD:main"],
     ] {
-        let s = Command::new("git").args(&args).current_dir(&repo_dir).status().unwrap();
+        let s = Command::new("git")
+            .args(&args)
+            .current_dir(&repo_dir)
+            .status()
+            .unwrap();
         assert!(s.success(), "git {:?} must succeed", args);
     }
 
@@ -289,9 +309,20 @@ fn non_member_push_forbidden() {
     // push 应失败（403）
     let repo_dir = work.path().join("ro");
     std::fs::write(repo_dir.join("x.txt"), "x").unwrap();
-    let _ = Command::new("git").args(["add", "."]).current_dir(&repo_dir).status();
     let _ = Command::new("git")
-        .args(["-c", "user.email=a@b.c", "-c", "user.name=ro", "commit", "-m", "x"])
+        .args(["add", "."])
+        .current_dir(&repo_dir)
+        .status();
+    let _ = Command::new("git")
+        .args([
+            "-c",
+            "user.email=a@b.c",
+            "-c",
+            "user.name=ro",
+            "commit",
+            "-m",
+            "x",
+        ])
         .current_dir(&repo_dir)
         .status();
     let s = Command::new("git")
