@@ -327,6 +327,40 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
             PRIMARY KEY (drawing_id, target_type, target_id)
         )"#,
         "CREATE INDEX IF NOT EXISTS drawing_links_target_idx ON drawing_links(target_type, target_id)",
+
+        // ============ iter/7 内置 git server（M1：2 表）============
+        r#"CREATE TABLE IF NOT EXISTS repositories (
+            id              BIGSERIAL    PRIMARY KEY,
+            org_id          BIGINT       NOT NULL DEFAULT 1,
+            project_id      BIGINT       NOT NULL REFERENCES projects(id),
+            slug            VARCHAR(64)  NOT NULL,
+            name            VARCHAR(255) NOT NULL,
+            description     TEXT,
+            default_branch  VARCHAR(255) NOT NULL DEFAULT 'main',
+            disk_path       VARCHAR(512) NOT NULL,
+            next_pr_number  BIGINT       NOT NULL DEFAULT 1,
+            created_by      BIGINT       NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ  NOT NULL,
+            updated_at      TIMESTAMPTZ  NOT NULL,
+            deleted_at      TIMESTAMPTZ
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS repositories_project_slug_uq ON repositories(project_id, slug) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS repositories_project_idx ON repositories(project_id) WHERE deleted_at IS NULL",
+        r#"CREATE TABLE IF NOT EXISTS git_access_tokens (
+            id            BIGSERIAL    PRIMARY KEY,
+            org_id        BIGINT       NOT NULL DEFAULT 1,
+            user_id       BIGINT       NOT NULL REFERENCES users(id),
+            name          VARCHAR(255) NOT NULL,
+            token_hash    VARCHAR(255) NOT NULL,
+            token_prefix  VARCHAR(32)  NOT NULL,
+            last_used_at  TIMESTAMPTZ,
+            expires_at    TIMESTAMPTZ,
+            created_at    TIMESTAMPTZ  NOT NULL,
+            updated_at    TIMESTAMPTZ  NOT NULL,
+            deleted_at    TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS git_access_tokens_user_idx ON git_access_tokens(user_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS git_access_tokens_prefix_idx ON git_access_tokens(token_prefix) WHERE deleted_at IS NULL",
     ];
 
     for sql in migrations {
@@ -367,5 +401,13 @@ pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     }
     let thumb_dir = std::path::PathBuf::from(upload_dir).join("drawing-thumbnails");
     std::fs::create_dir_all(&thumb_dir)?;
+    // git 裸仓库根目录（与 storage/uploads 同卷管理）。
+    // upload_dir 形如 "./storage/uploads"，其父目录下建 "repos"。
+    let repos_root = Path::new(upload_dir)
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("repos");
+    std::fs::create_dir_all(&repos_root)?;
+    tracing::info!("已确认 git 仓库目录 {}", repos_root.display());
     Ok(())
 }
