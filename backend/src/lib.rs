@@ -37,6 +37,16 @@ pub fn build_app(state: AppState) -> Router {
             "/git-tokens/:id",
             axum::routing::delete(handlers::git_tokens::delete_token),
         )
+        .route(
+            "/projects/:id/repos",
+            get(handlers::repos::list_repos).post(handlers::repos::create_repo),
+        )
+        .route(
+            "/repos/:id",
+            get(handlers::repos::get_repo)
+                .patch(handlers::repos::update_repo)
+                .delete(handlers::repos::delete_repo),
+        )
         // global search
         .route("/search", get(handlers::search::search))
         // audit logs

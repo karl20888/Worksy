@@ -13,6 +13,7 @@ pub mod iterations;
 pub mod members;
 pub mod notifications;
 pub mod projects;
+pub mod repos;
 pub mod search;
 pub mod test_cases;
 pub mod test_cases_review;
