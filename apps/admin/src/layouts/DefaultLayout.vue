@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   LogOut,
   Search,
+  KeyRound,
   type LucideProps,
 } from 'lucide-vue-next'
 import {
@@ -156,6 +157,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
                      bg-[var(--color-surface)] border border-[var(--color-border)]
                      shadow-[var(--shadow-lg)]"
             >
+              <DropdownMenuItem
+                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
+                       cursor-pointer outline-none select-none
+                       data-[highlighted]:bg-[var(--color-surface-soft)]"
+                @select="router.push({ name: 'git-tokens' })"
+              >
+                <KeyRound :size="14" />
+                Git 令牌
+              </DropdownMenuItem>
               <DropdownMenuItem
                 class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
                        cursor-pointer outline-none select-none

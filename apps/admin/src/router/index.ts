@@ -35,6 +35,7 @@ import ProjectActivity from '@/views/project/ProjectActivity.vue'
 import ProjectSettings from '@/views/project/ProjectSettings.vue'
 import ProjectDrawings from '@/views/project/ProjectDrawings.vue'
 import DrawingDetail from '@/views/project/DrawingDetail.vue'
+import GitTokens from '@/views/settings/GitTokens.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -54,6 +55,7 @@ const routes: RouteRecordRaw[] = [
       { path: '', name: 'workspace', component: Workspace },
       { path: 'projects', name: 'projects', component: ProjectList },
       { path: 'work-items/:id', name: 'work-item-page', component: WorkItemPage },
+      { path: 'settings/git-tokens', name: 'git-tokens', component: GitTokens },
       {
         path: 'dashboard',
         component: DashboardLayout,
