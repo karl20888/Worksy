@@ -7,6 +7,7 @@ pub mod comments;
 pub mod dashboard;
 pub mod documents;
 pub mod drawings;
+pub mod git_tokens;
 pub mod health;
 pub mod iterations;
 pub mod members;

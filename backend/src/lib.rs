@@ -29,6 +29,14 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/login", post(handlers::auth::login))
         .route("/auth/me", get(handlers::auth::me))
         .route("/users", get(handlers::members::search_users))
+        .route(
+            "/git-tokens",
+            get(handlers::git_tokens::list_tokens).post(handlers::git_tokens::create_token),
+        )
+        .route(
+            "/git-tokens/:id",
+            axum::routing::delete(handlers::git_tokens::delete_token),
+        )
         // global search
         .route("/search", get(handlers::search::search))
         // audit logs
