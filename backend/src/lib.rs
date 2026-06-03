@@ -289,9 +289,10 @@ pub fn build_app(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(upload_limit))
         .with_state(state.clone());
 
+    let git_router = handlers::git_http::router().with_state(state.clone());
     Router::new()
         .nest("/api", api)
-        // Task 8 会在此插入 .nest("/git", handlers::git_http::router().with_state(state.clone()))
+        .nest("/git", git_router)
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
 }
