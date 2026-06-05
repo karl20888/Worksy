@@ -11,6 +11,7 @@
     "type-check": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@git-diff-view/vue": "^0.1.5",
     "@infectoone/vue-ganttastic": "^2.3.2",
     "@microsoft/fetch-event-source": "^2.0.1",
     "@tiptap/extension-image": "^3.23.6",
@@ -33,6 +34,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dayjs": "^1.11.20",
+    "highlight.js": "^11.11.1",
     "lucide-vue-next": "^0.543.0",
     "pinia": "^2.2.4",
     "reka-ui": "^2.9.7",

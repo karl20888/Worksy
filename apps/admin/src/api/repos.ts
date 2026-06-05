@@ -1,0 +1,157 @@
+import client from './client'
+
+export interface RepoListItem {
+  id: number
+  project_id: number
+  slug: string
+  name: string
+  description: string | null
+  default_branch: string
+  created_by: number
+  created_at: string
+  updated_at: string
+}
+
+export interface BranchItem {
+  name: string
+  is_default: boolean
+  target_sha: string | null
+}
+
+export interface BranchesResp {
+  default_branch: string
+  branches: BranchItem[]
+}
+
+export interface CommitItem {
+  sha: string
+  short_sha: string
+  message: string
+  summary: string
+  author_name: string
+  author_email: string
+  committed_at: string
+  parent_count: number
+}
+
+export interface CommitPage {
+  ref: string
+  page: number
+  per_page: number
+  has_more: boolean
+  commits: CommitItem[]
+}
+
+export interface DiffLine {
+  origin: '+' | '-' | ' '
+  old_lineno: number | null
+  new_lineno: number | null
+  content: string
+}
+
+export interface DiffHunk {
+  header: string
+  lines: DiffLine[]
+}
+
+export interface FileDiff {
+  old_path: string | null
+  new_path: string | null
+  status: 'A' | 'M' | 'D' | 'R' | 'C'
+  is_binary: boolean
+  truncated: boolean
+  hunks: DiffHunk[]
+}
+
+export interface DiffStats {
+  files_changed: number
+  insertions: number
+  deletions: number
+}
+
+export interface CommitDetail {
+  sha: string
+  short_sha: string
+  message: string
+  author_name: string
+  author_email: string
+  committed_at: string
+  parents: string[]
+  stats: DiffStats
+  files: FileDiff[]
+}
+
+export interface TreeEntry {
+  name: string
+  path: string
+  type: 'dir' | 'file'
+  oid: string
+  mode: number
+}
+
+export interface TreeResp {
+  ref: string
+  path: string
+  entries: TreeEntry[]
+}
+
+export interface BlobContent {
+  path: string
+  size: number
+  is_binary: boolean
+  too_large: boolean
+  content: string | null
+}
+
+// 仓库列表（M1 已提供 GET /projects/:id/repos）
+export async function listRepos(projectId: number): Promise<RepoListItem[]> {
+  const { data } = await client.get<RepoListItem[]>(`/projects/${projectId}/repos`)
+  return data
+}
+export async function getRepo(repoId: number): Promise<RepoListItem> {
+  const { data } = await client.get<RepoListItem>(`/repos/${repoId}`)
+  return data
+}
+
+// 浏览（M2）
+export async function listBranches(repoId: number): Promise<BranchesResp> {
+  const { data } = await client.get<BranchesResp>(`/repos/${repoId}/branches`)
+  return data
+}
+export async function listCommits(
+  repoId: number,
+  params: { ref?: string; page?: number } = {},
+): Promise<CommitPage> {
+  const { data } = await client.get<CommitPage>(`/repos/${repoId}/commits`, { params })
+  return data
+}
+export async function getCommit(repoId: number, sha: string): Promise<CommitDetail> {
+  const { data } = await client.get<CommitDetail>(`/repos/${repoId}/commits/${sha}`)
+  return data
+}
+export async function getTree(
+  repoId: number,
+  params: { ref?: string; path?: string } = {},
+): Promise<TreeResp> {
+  const { data } = await client.get<TreeResp>(`/repos/${repoId}/tree`, { params })
+  return data
+}
+export async function getBlob(
+  repoId: number,
+  params: { ref?: string; path: string },
+): Promise<BlobContent> {
+  const { data } = await client.get<BlobContent>(`/repos/${repoId}/blob`, { params })
+  return data
+}
+/** 原始下载链接：经 axios client 拉 blob（自动带 Bearer），转成 object URL 触发下载。 */
+export async function fetchRawBlobObjectUrl(
+  repoId: number,
+  ref: string,
+  path: string,
+): Promise<string> {
+  const { data } = await client.get<Blob>(`/repos/${repoId}/blob`, {
+    params: { ref, path, raw: 1 },
+    responseType: 'blob',
+  })
+  return URL.createObjectURL(data)
+}
