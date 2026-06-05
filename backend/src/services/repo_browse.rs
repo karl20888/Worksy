@@ -186,6 +186,203 @@ pub fn list_commits(disk_path: &str, r#ref: &str, page: usize) -> Result<CommitP
     })
 }
 
+#[derive(Debug, Serialize)]
+pub struct CommitDetail {
+    pub sha: String,
+    pub short_sha: String,
+    pub message: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub committed_at: String,
+    pub parents: Vec<String>,
+    pub stats: DiffStats,
+    pub files: Vec<FileDiff>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BlobContent {
+    pub path: String,
+    pub size: u64,
+    pub is_binary: bool,
+    pub too_large: bool,
+    pub content: Option<String>,
+}
+
+/// 把 git2 Diff 收集为结构化 files[]（hunk/line），含二进制 / 超行截断。
+/// pub：M4 的 PR 累积 diff（merge-base→head）复用本函数。
+pub fn build_file_diffs(diff: &git2::Diff) -> Result<Vec<FileDiff>, git2::Error> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let files: Rc<RefCell<Vec<FileDiff>>> = Rc::new(RefCell::new(Vec::new()));
+    let f_file = files.clone();
+    let f_bin = files.clone();
+    let f_hunk = files.clone();
+    let f_line = files.clone();
+    diff.foreach(
+        &mut |delta, _| {
+            let is_binary = delta.flags().contains(git2::DiffFlags::BINARY);
+            f_file.borrow_mut().push(FileDiff {
+                old_path: delta.old_file().path().map(|p| p.to_string_lossy().into_owned()),
+                new_path: delta.new_file().path().map(|p| p.to_string_lossy().into_owned()),
+                status: delta_status_char(delta.status()).to_string(),
+                is_binary,
+                truncated: false,
+                hunks: Vec::new(),
+            });
+            true
+        },
+        Some(&mut |_delta, _binary| {
+            if let Some(f) = f_bin.borrow_mut().last_mut() {
+                f.is_binary = true;
+            }
+            true
+        }),
+        Some(&mut |_delta, hunk| {
+            if let Some(f) = f_hunk.borrow_mut().last_mut() {
+                if f.is_binary {
+                    return true;
+                }
+                let header = String::from_utf8_lossy(hunk.header()).into_owned();
+                f.hunks.push(DiffHunk { header: header.trim_end().to_string(), lines: Vec::new() });
+            }
+            true
+        }),
+        Some(&mut |_delta, _hunk, line| {
+            let mut guard = f_line.borrow_mut();
+            if let Some(f) = guard.last_mut() {
+                if f.is_binary || f.truncated {
+                    return true;
+                }
+                let total: usize = f.hunks.iter().map(|h| h.lines.len()).sum();
+                if total >= MAX_DIFF_LINES {
+                    f.truncated = true;
+                    return true;
+                }
+                let origin = match line.origin() {
+                    '+' | '>' => "+",
+                    '-' | '<' => "-",
+                    _ => " ",
+                };
+                if let Some(h) = f.hunks.last_mut() {
+                    h.lines.push(DiffLine {
+                        origin: origin.to_string(),
+                        old_lineno: line.old_lineno(),
+                        new_lineno: line.new_lineno(),
+                        content: String::from_utf8_lossy(line.content()).trim_end_matches('\n').to_string(),
+                    });
+                }
+            }
+            true
+        }),
+    )?;
+    // 必须先 drop 四个 clone，Rc 引用计数才能降到 1，try_unwrap 才能成功
+    drop(f_file);
+    drop(f_bin);
+    drop(f_hunk);
+    drop(f_line);
+    Ok(Rc::try_unwrap(files).map(|c| c.into_inner()).unwrap_or_default())
+}
+
+pub fn commit_detail(disk_path: &str, sha: &str) -> Result<CommitDetail, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let oid = git2::Oid::from_str(sha)
+        .or_else(|_| repo.revparse_single(sha).map(|o| o.id()))?;
+    let commit = repo.find_commit(oid)?;
+    let this_tree = commit.tree()?;
+    let parent_tree = if commit.parent_count() > 0 {
+        Some(commit.parent(0)?.tree()?)
+    } else {
+        None
+    };
+    let mut opts = git2::DiffOptions::new();
+    opts.context_lines(3);
+    let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&this_tree), Some(&mut opts))?;
+    let s = diff.stats()?;
+    let files = build_file_diffs(&diff)?;
+    let author = commit.author();
+    let sha_full = commit.id().to_string();
+    Ok(CommitDetail {
+        short_sha: sha_full.chars().take(7).collect(),
+        sha: sha_full,
+        message: commit.message().unwrap_or("").to_string(),
+        author_name: author.name().unwrap_or("").to_string(),
+        author_email: author.email().unwrap_or("").to_string(),
+        committed_at: commit_time_to_shanghai_rfc3339(commit.time().seconds()),
+        parents: commit.parent_ids().map(|o| o.to_string()).collect(),
+        stats: DiffStats {
+            files_changed: s.files_changed(),
+            insertions: s.insertions(),
+            deletions: s.deletions(),
+        },
+        files,
+    })
+}
+
+pub fn get_tree(disk_path: &str, r#ref: &str, path: &str) -> Result<Vec<TreeEntry>, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let commit = repo.revparse_single(r#ref)?.peel_to_commit()?;
+    let root = commit.tree()?;
+    let tree = if path.trim().is_empty() {
+        root
+    } else {
+        let entry = root.get_path(std::path::Path::new(path))?;
+        repo.find_tree(entry.id())?
+    };
+    let prefix = if path.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{}/", path.trim_end_matches('/'))
+    };
+    let mut out = Vec::new();
+    for e in tree.iter() {
+        let name = e.name().unwrap_or("").to_string();
+        let is_dir = matches!(e.kind(), Some(git2::ObjectType::Tree));
+        out.push(TreeEntry {
+            path: format!("{}{}", prefix, name),
+            name,
+            kind: if is_dir { "dir".into() } else { "file".into() },
+            oid: e.id().to_string(),
+            mode: e.filemode(),
+        });
+    }
+    out.sort_by(|a, b| match (a.kind.as_str(), b.kind.as_str()) {
+        ("dir", "file") => std::cmp::Ordering::Less,
+        ("file", "dir") => std::cmp::Ordering::Greater,
+        _ => a.name.cmp(&b.name),
+    });
+    Ok(out)
+}
+
+pub fn get_blob(disk_path: &str, r#ref: &str, path: &str) -> Result<BlobContent, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let commit = repo.revparse_single(r#ref)?.peel_to_commit()?;
+    let entry = commit.tree()?.get_path(std::path::Path::new(path))?;
+    let blob = repo.find_blob(entry.id())?;
+    let size = blob.size() as u64;
+    if blob.is_binary() {
+        return Ok(BlobContent { path: path.to_string(), size, is_binary: true, too_large: false, content: None });
+    }
+    if size > MAX_BLOB_BYTES {
+        return Ok(BlobContent { path: path.to_string(), size, is_binary: false, too_large: true, content: None });
+    }
+    Ok(BlobContent {
+        path: path.to_string(),
+        size,
+        is_binary: false,
+        too_large: false,
+        content: Some(String::from_utf8_lossy(blob.content()).into_owned()),
+    })
+}
+
+/// 原始下载用：直接返回 blob 字节（不受 5MB 文本限制；二进制/超限走流式下载）。
+pub fn raw_blob_bytes(disk_path: &str, r#ref: &str, path: &str) -> Result<Vec<u8>, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let commit = repo.revparse_single(r#ref)?.peel_to_commit()?;
+    let entry = commit.tree()?.get_path(std::path::Path::new(path))?;
+    let blob = repo.find_blob(entry.id())?;
+    Ok(blob.content().to_vec())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +473,52 @@ mod tests {
         assert!(!page.has_more);
         let branches = list_branches(bare.to_str().unwrap(), "main").expect("empty branches");
         assert!(branches.is_empty());
+    }
+
+    #[test]
+    fn commit_detail_has_diff_against_parent() {
+        let (_tmp, bare) = fixture_bare_repo(&["first", "second"]);
+        let page = list_commits(bare.to_str().unwrap(), "main", 1).unwrap();
+        let head_sha = page.commits[0].sha.clone();
+        let detail = commit_detail(bare.to_str().unwrap(), &head_sha).expect("detail");
+        assert_eq!(detail.sha, head_sha);
+        assert_eq!(detail.parents.len(), 1);
+        assert!(detail.files.iter().any(|f| f.new_path.as_deref() == Some("f1.txt") && f.status == "A"));
+        assert!(detail.stats.files_changed >= 1);
+        assert!(detail.stats.insertions >= 1);
+    }
+
+    #[test]
+    fn first_commit_diffs_against_empty_tree() {
+        let (_tmp, bare) = fixture_bare_repo(&["only"]);
+        let page = list_commits(bare.to_str().unwrap(), "main", 1).unwrap();
+        let sha = page.commits[0].sha.clone();
+        let detail = commit_detail(bare.to_str().unwrap(), &sha).expect("first detail");
+        assert!(detail.parents.is_empty());
+        assert!(detail.files.iter().any(|f| f.new_path.as_deref() == Some("f0.txt")));
+    }
+
+    #[test]
+    fn tree_lists_root_entries() {
+        let (_tmp, bare) = fixture_bare_repo(&["a", "b"]);
+        let t = get_tree(bare.to_str().unwrap(), "main", "").expect("tree");
+        assert!(t.iter().any(|e| e.name == "f0.txt" && e.kind == "file"));
+        assert!(t.iter().any(|e| e.name == "f1.txt"));
+    }
+
+    #[test]
+    fn blob_reads_text_content() {
+        let (_tmp, bare) = fixture_bare_repo(&["x"]);
+        let b = get_blob(bare.to_str().unwrap(), "main", "f0.txt").expect("blob");
+        assert!(!b.is_binary);
+        assert!(!b.too_large);
+        assert_eq!(b.content.as_deref(), Some("content 0\n"));
+        assert_eq!(b.size, 10);
+    }
+
+    #[test]
+    fn blob_missing_path_errors() {
+        let (_tmp, bare) = fixture_bare_repo(&["x"]);
+        assert!(get_blob(bare.to_str().unwrap(), "main", "no-such.txt").is_err());
     }
 }
