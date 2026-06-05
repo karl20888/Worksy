@@ -1,4 +1,76 @@
 <script setup lang="ts">
-defineProps<{ repoId: number; currentRef: string }>()
+import { ref, watch } from 'vue'
+import { GitCommit, Loader2 } from 'lucide-vue-next'
+import { UiButton } from '@/ui'
+import { listCommits, type CommitItem } from '@/api/repos'
+import CommitDetail from './CommitDetail.vue'
+
+const props = defineProps<{ repoId: number; currentRef: string }>()
+
+const commits = ref<CommitItem[]>([])
+const page = ref(1)
+const hasMore = ref(false)
+const loading = ref(false)
+const selectedSha = ref<string | null>(null)
+
+async function load(reset = false) {
+  loading.value = true
+  try {
+    if (reset) {
+      page.value = 1
+      commits.value = []
+      selectedSha.value = null
+    }
+    const resp = await listCommits(props.repoId, { ref: props.currentRef, page: page.value })
+    commits.value = reset ? resp.commits : [...commits.value, ...resp.commits]
+    hasMore.value = resp.has_more
+  } finally {
+    loading.value = false
+  }
+}
+
+function loadMore() {
+  page.value += 1
+  load(false)
+}
+
+watch(() => [props.repoId, props.currentRef], () => load(true), { immediate: true })
 </script>
-<template><div class="text-[var(--color-text-muted)] text-sm">提交列表（建设中）</div></template>
+<template>
+  <div class="space-y-3">
+    <CommitDetail
+      v-if="selectedSha"
+      :repo-id="repoId"
+      :sha="selectedSha"
+      @back="selectedSha = null"
+    />
+    <template v-else>
+      <div v-if="loading && commits.length === 0" class="p-8 text-center text-[var(--color-text-faint)]">
+        <Loader2 class="inline-block animate-spin mr-1" :size="16" /> 加载中…
+      </div>
+      <div v-else-if="commits.length === 0" class="p-8 text-center text-[var(--color-text-faint)]">暂无提交</div>
+      <div v-else class="border border-[var(--color-border)] rounded-lg overflow-hidden">
+        <button
+          v-for="c in commits"
+          :key="c.sha"
+          type="button"
+          class="w-full flex items-start gap-3 px-3 py-2.5 border-b last:border-0 border-[var(--color-border)] hover:bg-[var(--color-surface-soft)] text-left"
+          @click="selectedSha = c.sha"
+        >
+          <GitCommit :size="14" class="text-[var(--color-text-muted)] mt-1 shrink-0" />
+          <div class="min-w-0 flex-1">
+            <div class="text-sm text-[var(--color-text)] truncate">{{ c.summary }}</div>
+            <div class="text-xs text-[var(--color-text-faint)] mt-0.5">
+              <span class="font-mono">{{ c.short_sha }}</span>
+              · {{ c.author_name }}
+              · {{ new Date(c.committed_at).toLocaleString('zh-CN') }}
+            </div>
+          </div>
+        </button>
+      </div>
+      <div v-if="hasMore" class="text-center">
+        <UiButton variant="secondary" size="sm" :loading="loading" @click="loadMore">加载更多</UiButton>
+      </div>
+    </template>
+  </div>
+</template>
