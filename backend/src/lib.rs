@@ -47,6 +47,11 @@ pub fn build_app(state: AppState) -> Router {
                 .patch(handlers::repos::update_repo)
                 .delete(handlers::repos::delete_repo),
         )
+        .route("/repos/:id/branches", get(handlers::repos::list_branches))
+        .route("/repos/:id/commits", get(handlers::repos::list_commits))
+        .route("/repos/:id/commits/:sha", get(handlers::repos::get_commit))
+        .route("/repos/:id/tree", get(handlers::repos::get_tree))
+        .route("/repos/:id/blob", get(handlers::repos::get_blob))
         // global search
         .route("/search", get(handlers::search::search))
         // audit logs

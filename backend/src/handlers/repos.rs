@@ -1,5 +1,8 @@
 use axum::{
-    extract::{Path, State},
+    body::Body,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use sea_orm::{
@@ -7,6 +10,7 @@ use sea_orm::{
     QueryOrder,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::{
     auth::{
@@ -22,6 +26,7 @@ use crate::{
     services::{
         audit::{self, AuditEntry},
         git_repo_admin,
+        repo_browse,
     },
     state::AppState,
     utils::time,
@@ -265,4 +270,133 @@ pub async fn delete_repo(
     )
     .await;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ─── 浏览端点（M2-4） ────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct RefQuery {
+    pub r#ref: Option<String>,
+    pub page: Option<usize>,
+    pub path: Option<String>,
+    pub raw: Option<u8>,
+}
+
+/// 取未软删仓库 + 成员鉴权，返回 (disk_path, default_branch)。读权限=任意项目成员。
+async fn load_repo_for_read(
+    state: &AppState,
+    repo_id: i64,
+    user: &CurrentUser,
+) -> ApiResult<(String, String)> {
+    let repo = repository::Entity::find_by_id(repo_id)
+        .filter(repository::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("仓库"))?;
+    ensure_member(&state.db, repo.project_id, user).await?;
+    Ok((repo.disk_path, repo.default_branch))
+}
+
+/// git2 错误 → ApiError：NotFound 路径/对象不存在归 404，其它归 500。
+fn git_err(e: git2::Error) -> ApiError {
+    match e.code() {
+        git2::ErrorCode::NotFound => ApiError::NotFound("git 对象"),
+        _ => ApiError::Internal(anyhow::anyhow!(e.to_string())),
+    }
+}
+
+pub async fn list_branches(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let db_clone = default_branch.clone();
+    let branches = tokio::task::spawn_blocking(move || repo_browse::list_branches(&disk_path, &db_clone))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    Ok(Json(json!({ "default_branch": default_branch, "branches": branches })))
+}
+
+pub async fn list_commits(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<repo_browse::CommitPage>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let page = q.page.unwrap_or(1);
+    let result = tokio::task::spawn_blocking(move || repo_browse::list_commits(&disk_path, &r#ref, page))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    Ok(Json(result))
+}
+
+pub async fn get_commit(
+    State(state): State<AppState>,
+    Path((repo_id, sha)): Path<(i64, String)>,
+    user: CurrentUser,
+) -> ApiResult<Json<repo_browse::CommitDetail>> {
+    let (disk_path, _) = load_repo_for_read(&state, repo_id, &user).await?;
+    let detail = tokio::task::spawn_blocking(move || repo_browse::commit_detail(&disk_path, &sha))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    Ok(Json(detail))
+}
+
+pub async fn get_tree(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let path = q.path.unwrap_or_default();
+    let ref_for_resp = r#ref.clone();
+    let path_for_resp = path.clone();
+    let entries = match tokio::task::spawn_blocking(move || repo_browse::get_tree(&disk_path, &r#ref, &path))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+    {
+        Ok(v) => v,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Vec::new(),
+        Err(e) => return Err(git_err(e)),
+    };
+    Ok(Json(json!({ "ref": ref_for_resp, "path": path_for_resp, "entries": entries })))
+}
+
+pub async fn get_blob(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Response> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let path = q.path.ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
+    if q.raw == Some(1) {
+        let r2 = r#ref.clone();
+        let p2 = path.clone();
+        let bytes = tokio::task::spawn_blocking(move || repo_browse::raw_blob_bytes(&disk_path, &r2, &p2))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
+        let filename = path.rsplit('/').next().unwrap_or("file");
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+        if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", filename)) {
+            headers.insert(header::CONTENT_DISPOSITION, cd);
+        }
+        return Ok((StatusCode::OK, headers, Body::from(bytes)).into_response());
+    }
+    let blob = tokio::task::spawn_blocking(move || repo_browse::get_blob(&disk_path, &r#ref, &path))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    Ok(Json(blob).into_response())
 }
