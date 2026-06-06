@@ -1,4 +1,48 @@
-use sea_orm::DatabaseConnection;
+use chrono::{DateTime, FixedOffset};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+
+use crate::entity::{commit_link, notification, repository, work_item};
+use crate::services::notify::lookup_email;
+use crate::state::AppState;
+use crate::utils::time;
+
+/// receive-pack 钩子传入的单条 ref 更新。old_sha 全 0（40 个 '0'）表示新建分支。
+#[derive(Clone, Debug)]
+pub struct RefUpdate {
+    pub ref_name: String,
+    pub old_sha: String,
+    pub new_sha: String,
+}
+
+const ZERO_SHA: &str = "0000000000000000000000000000000000000000";
+
+/// 同步：用 git2 在裸仓库内 revwalk 出 `old_sha..new_sha` 的新增 commit。
+/// 返回 [(full_sha, message)]。new 分支（old 全 0）则遍历 new 可达全部提交。
+/// git2::Repository 非 Send，本函数务必跑在 spawn_blocking 内。
+pub fn revwalk_new_commits(
+    repo_path: &str,
+    old_sha: &str,
+    new_sha: &str,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let repo = git2::Repository::open(repo_path)?;
+    let new_oid = git2::Oid::from_str(new_sha)?;
+    let mut walk = repo.revwalk()?;
+    walk.push(new_oid)?;
+    if old_sha != ZERO_SHA && !old_sha.is_empty() {
+        if let Ok(old_oid) = git2::Oid::from_str(old_sha) {
+            let _ = walk.hide(old_oid);
+        }
+    }
+    let mut out = Vec::new();
+    for oid_res in walk {
+        let oid = oid_res?;
+        let commit = repo.find_commit(oid)?;
+        let msg = commit.message().unwrap_or("").to_string();
+        out.push((oid.to_string(), msg));
+    }
+    Ok(out)
+}
 
 /// 从一条 commit message 里抽取工作项 key（形如 `ABC-123`）。
 /// 规则：大写字母前缀(2-6) + '-' + 数字。去重保序。M1 即实现并单测；M3/M5 复用。
@@ -17,49 +61,147 @@ pub fn extract_keys(msg: &str) -> Vec<String> {
     seen
 }
 
-/// 关联单条 commit 到其 message 里提到的工作项（写 commit_links 表）。
-/// **契约 C4：签名钉死，org 在前 project 在后。** M1 为骨架（no-op，返回空）；
-/// M3 填实现：解析 key → 校验 key 属于本 repo.project → upsert commit_links → 返回命中的 work_item id 列表。
+/// 解析单条 commit 的 message → 命中工作项 → 写 commit_links（幂等）。
+/// 返回本次命中的 work_item_id 列表（去重，便于上层发通知）。
+/// 失败静默：跨项目 key / 查不到 / 插入冲突均不报错。
+/// 参数序固定 (db, repo_id, repo_org_id, repo_project_id, sha, msg)——M5 复用同序。
 pub async fn link_one_commit(
-    _db: &DatabaseConnection,
-    _repo_id: i64,
-    _repo_org_id: i64,
-    _repo_project_id: i64,
-    _sha: &str,
-    _msg: &str,
-) -> anyhow::Result<Vec<i64>> {
-    // M3 实现：见 commit_links 表写入 + review_status 联动。
-    Ok(Vec::new())
+    db: &DatabaseConnection,
+    repo_id: i64,
+    repo_org_id: i64,
+    repo_project_id: i64,
+    commit_sha: &str,
+    message: &str,
+) -> Vec<i64> {
+    let keys = extract_keys(message);
+    let now: DateTime<FixedOffset> = time::now();
+    let mut hit_ids: Vec<i64> = Vec::new();
+
+    for key in keys {
+        let wi = match work_item::Entity::find()
+            .filter(work_item::Column::Key.eq(key.clone()))
+            .filter(work_item::Column::DeletedAt.is_null())
+            .one(db)
+            .await
+        {
+            Ok(Some(wi)) => wi,
+            _ => continue,
+        };
+        if wi.project_id != repo_project_id {
+            continue;
+        }
+        let am = commit_link::ActiveModel {
+            org_id: Set(repo_org_id),
+            repo_id: Set(repo_id),
+            commit_sha: Set(commit_sha.to_string()),
+            work_item_id: Set(wi.id),
+            created_at: Set(now),
+            ..Default::default()
+        };
+        let _ = commit_link::Entity::insert(am)
+            .on_conflict(
+                OnConflict::columns([
+                    commit_link::Column::RepoId,
+                    commit_link::Column::CommitSha,
+                    commit_link::Column::WorkItemId,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .exec(db)
+            .await;
+        if !hit_ids.contains(&wi.id) {
+            hit_ids.push(wi.id);
+        }
+    }
+    hit_ids
 }
 
-/// push 钩子入口：对比 push 前后受影响分支 ref，对新带入的 commit 逐个调 link_one_commit。
-/// **契约 C7：由 git_http receive-pack 在子进程成功退出后 fire-and-forget 调用。**
-/// M1 为骨架：仅记录前后 ref 差异日志，不解析提交（git2 revwalk + link 由 M3 填）。
+/// push 后处理入口：对每条 ref 更新 revwalk 取新提交、解析写 commit_links、可选通知经办人。
+/// fire-and-forget：任何错误只 tracing，不影响 push 已成功的事实。
 pub async fn link_commits_for_push(
-    _db: &DatabaseConnection,
+    state: AppState,
     repo_id: i64,
-    _repo_org_id: i64,
-    _repo_project_id: i64,
-    old_refs: Vec<(String, String)>,
-    new_refs: Vec<(String, String)>,
-) -> anyhow::Result<()> {
-    // M1：只对比并打日志，证明钩子点已通；M3 在此 revwalk old..new 拿 commit 列表逐个 link_one_commit。
-    let changed: Vec<&(String, String)> = new_refs
-        .iter()
-        .filter(|(name, new_sha)| {
-            old_refs
-                .iter()
-                .find(|(on, _)| on == name)
-                .map(|(_, old_sha)| old_sha != new_sha)
-                .unwrap_or(true) // 新分支
+    ref_updates: Vec<RefUpdate>,
+    pusher_id: i64,
+) {
+    let repo = match repository::Entity::find_by_id(repo_id).one(&state.db).await {
+        Ok(Some(r)) => r,
+        _ => {
+            tracing::warn!(repo_id, "push 钩子：仓库不存在，跳过 commit 解析");
+            return;
+        }
+    };
+    let disk_path = repo.disk_path.clone();
+
+    for ru in ref_updates {
+        if !ru.ref_name.starts_with("refs/heads/") {
+            continue;
+        }
+        let path = disk_path.clone();
+        let old = ru.old_sha.clone();
+        let new = ru.new_sha.clone();
+        let commits = match tokio::task::spawn_blocking(move || {
+            revwalk_new_commits(&path, &old, &new)
         })
-        .collect();
-    tracing::info!(
-        "push 钩子(repo={repo_id})：受影响分支 {} 个 — {:?}（M3 将解析提交）",
-        changed.len(),
-        changed.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>()
-    );
-    Ok(())
+        .await
+        {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, ref_name = %ru.ref_name, "push 钩子：revwalk 失败");
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "push 钩子：spawn_blocking join 失败");
+                continue;
+            }
+        };
+        for (sha, msg) in commits {
+            let hit_ids =
+                link_one_commit(&state.db, repo.id, repo.org_id, repo.project_id, &sha, &msg).await;
+            for wi_id in hit_ids {
+                notify_assignee(&state, repo.id, wi_id, &sha, pusher_id).await;
+            }
+        }
+    }
+}
+
+/// 通知命中工作项的经办人「关联提交已 push」（自己改自己不通知）。fire-and-forget。
+async fn notify_assignee(
+    state: &AppState,
+    repo_id: i64,
+    work_item_id: i64,
+    commit_sha: &str,
+    pusher_id: i64,
+) {
+    let wi = match work_item::Entity::find_by_id(work_item_id).one(&state.db).await {
+        Ok(Some(wi)) => wi,
+        _ => return,
+    };
+    let Some(assignee_id) = wi.assignee_id else {
+        return;
+    };
+    if assignee_id == pusher_id {
+        return;
+    }
+    let email = lookup_email(&state.db, assignee_id).await;
+    let short = &commit_sha[..commit_sha.len().min(8)];
+    let _ = state
+        .notifier
+        .emit(
+            &state.db,
+            assignee_id,
+            notification::KIND_COMMIT_LINKED,
+            &format!("{} 关联了新提交 {}", wi.key, short),
+            Some(&wi.title),
+            serde_json::json!({
+                "repo_id": repo_id,
+                "commit_sha": commit_sha,
+                "work_item_id": work_item_id,
+            }),
+            email.as_deref(),
+        )
+        .await;
 }
 
 #[cfg(test)]

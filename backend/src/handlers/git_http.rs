@@ -188,7 +188,7 @@ async fn service_rpc(
             return Err(ApiError::BadRequest("Content-Type 不符".into()));
         }
         let repo = locate_repo(&state, &project_key, &repo_slug).await?;
-        authn_authz(&state, &headers, &repo, verb).await?;
+        let pusher = authn_authz(&state, &headers, &repo, verb).await?;
         let is_gzip = headers
             .get(header::CONTENT_ENCODING)
             .and_then(|v| v.to_str().ok())
@@ -214,10 +214,9 @@ async fn service_rpc(
         // 子进程 stdout 已被 resp_body(ReaderStream) 拿走流式发往客户端；这里 spawn 一个 task
         // 在「stdout 流被发完 / 子进程结束」后 child.wait()。fire-and-forget，不阻塞响应返回。
         {
-            let db = state.db.clone();
+            let state_hook = state.clone();
             let repo_id = repo.id;
-            let repo_org_id = repo.org_id;
-            let repo_project_id = repo.project_id;
+            let pusher_id = pusher.id;
             let dp_after = disk_path.clone();
             let is_push = verb == "receive-pack";
             tokio::spawn(async move {
@@ -228,19 +227,33 @@ async fn service_rpc(
                             tokio::task::spawn_blocking(move || snapshot_branch_refs(&dp_after))
                                 .await
                                 .unwrap_or_default();
-                        // fire-and-forget push 钩子（M1 骨架记日志；M3 填解析+写库）。
-                        if let Err(e) = commit_link::link_commits_for_push(
-                            &db,
+                        // 把 push 前后快照配对成全名 RefUpdate 列表喂给钩子：
+                        // 遍历 new_refs（短名），在 old_refs 找同名取旧 sha（找不到=新分支，用全 0）。
+                        // snapshot_branch_refs 返回短名（如 "main"），钩子内按 "refs/heads/" 前缀过滤，故补全名。
+                        const ZERO_SHA: &str = "0000000000000000000000000000000000000000";
+                        let ref_updates: Vec<commit_link::RefUpdate> = new_refs
+                            .iter()
+                            .map(|(name, new_sha)| {
+                                let old_sha = old_refs
+                                    .iter()
+                                    .find(|(on, _)| on == name)
+                                    .map(|(_, os)| os.clone())
+                                    .unwrap_or_else(|| ZERO_SHA.to_string());
+                                commit_link::RefUpdate {
+                                    ref_name: format!("refs/heads/{name}"),
+                                    old_sha,
+                                    new_sha: new_sha.clone(),
+                                }
+                            })
+                            .collect();
+                        // fire-and-forget push 钩子（M3：revwalk 取新提交 + 幂等写 commit_links + 通知经办人）。
+                        commit_link::link_commits_for_push(
+                            state_hook,
                             repo_id,
-                            repo_org_id,
-                            repo_project_id,
-                            old_refs,
-                            new_refs,
+                            ref_updates,
+                            pusher_id,
                         )
-                        .await
-                        {
-                            tracing::warn!("push 钩子 link_commits_for_push 失败: {e}");
-                        }
+                        .await;
                     }
                     Ok(_) => {} // upload-pack 或 push 非 0 退出：仅 reap，不触钩子
                     Err(e) => tracing::warn!("子进程 wait 失败: {e}"),
