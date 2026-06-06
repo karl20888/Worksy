@@ -155,3 +155,22 @@ export async function fetchRawBlobObjectUrl(
   })
   return URL.createObjectURL(data)
 }
+
+// ============ 工作项关联提交反查（iter/7 M3） ============
+
+export interface LinkedCommit {
+  repo_id: number
+  repo_slug: string
+  commit_sha: string
+  short_sha: string
+  message: string
+  summary: string
+  author_name: string
+  committed_at: string | null
+  linked_at: string
+}
+
+export async function listWorkItemCommits(workItemId: number): Promise<LinkedCommit[]> {
+  const { data } = await client.get<LinkedCommit[]>(`/work-items/${workItemId}/commits`)
+  return data
+}

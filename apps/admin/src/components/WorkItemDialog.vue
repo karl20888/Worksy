@@ -55,6 +55,7 @@ import {
 import CommentSection from '@/components/CommentSection.vue'
 import WorkItemLinksSection from '@/components/WorkItemLinksSection.vue'
 import { DrawingLinkPanel } from '@/components/drawing'
+import WorkItemLinkedCommits from '@/components/WorkItemLinkedCommits.vue'
 import { UiButton, UiDateRange, UiDrawer, UiInput, UiSelect, UiTextarea, type SelectOption } from '@/ui'
 
 const props = defineProps<{
@@ -1193,6 +1194,12 @@ const openProxy = computed({
           :project-id="Number(route.params.id)"
           target-type="work_item"
           :target-id="editingId"
+          class="mt-5"
+        />
+
+        <WorkItemLinkedCommits
+          v-if="isEdit && editingId"
+          :work-item-id="editingId"
           class="mt-5"
         />
 
