@@ -76,4 +76,28 @@ mod tests {
         assert!(extract_keys("no key here").is_empty());
         assert!(extract_keys("lowercase abc-1 ignored").is_empty());
     }
+
+    #[test]
+    fn parse_commit_keys() {
+        // 基本命中 + 多 key 去重保序
+        assert_eq!(
+            extract_keys("FE-12 fix login; also relates FE-12 and BE-3"),
+            vec!["FE-12".to_string(), "BE-3".to_string()]
+        );
+        // 无 key
+        assert_eq!(extract_keys("just a normal commit"), Vec::<String>::new());
+        // 小写不中
+        assert_eq!(extract_keys("fe-12 lowercase"), Vec::<String>::new());
+        // 1 位字母不中、7 位字母不中
+        assert_eq!(extract_keys("A-1 and ABCDEFG-1 boundary"), Vec::<String>::new());
+        // '-' 后非数字不中
+        assert_eq!(extract_keys("FE-x not a key"), Vec::<String>::new());
+        // 边界：2 位与 6 位字母都中
+        assert_eq!(
+            extract_keys("AB-1 and ABCDEF-99 ok"),
+            vec!["AB-1".to_string(), "ABCDEF-99".to_string()]
+        );
+        // 方括号包裹（GitLab 风格）也能命中
+        assert_eq!(extract_keys("[MSG-1] body"), vec!["MSG-1".to_string()]);
+    }
 }
