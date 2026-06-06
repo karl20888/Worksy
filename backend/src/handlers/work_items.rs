@@ -16,9 +16,9 @@ use crate::{
         project_role::{ensure_member, ensure_role_in},
     },
     entity::{
-        iteration, notification, project,
+        commit_link, iteration, notification, project,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
-        test_case,
+        repository, test_case,
         work_item::{
             self, is_valid_parent_type, is_valid_priority, is_valid_status, is_valid_type,
             TYPE_BUG, TYPE_STORY, TYPE_TASK,
@@ -844,4 +844,110 @@ fn first_unchecked_dod_item(checklist: Option<&JsonValue>) -> Option<String> {
         }
     }
     None
+}
+
+// ============ 关联提交反查（iter/7 M3） ============
+
+#[derive(Debug, Serialize)]
+pub struct LinkedCommitView {
+    pub repo_id: i64,
+    pub repo_slug: String,
+    pub commit_sha: String,
+    pub short_sha: String,
+    pub message: String,
+    pub summary: String,
+    pub author_name: String,
+    /// commit 时间，+08:00 展示（外部既有事实，非业务时间戳）
+    pub committed_at: Option<String>,
+    /// commit_links.created_at（关联建立时间）
+    pub linked_at: String,
+}
+
+/// 同步读取单个 commit 摘要（git2 非 Send，须在 spawn_blocking 内）。
+/// 返回 (message, summary, author_name, committed_at_rfc3339)。commit 不存在 → None。
+fn read_commit_summary(
+    repo_path: &str,
+    sha: &str,
+) -> Option<(String, String, String, Option<String>)> {
+    use chrono::{FixedOffset, TimeZone};
+    let repo = git2::Repository::open(repo_path).ok()?;
+    let oid = git2::Oid::from_str(sha).ok()?;
+    let commit = repo.find_commit(oid).ok()?;
+    let message = commit.message().unwrap_or("").to_string();
+    let summary = commit.summary().unwrap_or("").to_string();
+    let author = commit.author();
+    let author_name = author.name().unwrap_or("(unknown)").to_string();
+    // +08:00 展示
+    let offset = FixedOffset::east_opt(8 * 3600).unwrap();
+    let committed_at = offset
+        .timestamp_opt(commit.time().seconds(), 0)
+        .single()
+        .map(|dt| dt.to_rfc3339());
+    Some((message, summary, author_name, committed_at))
+}
+
+pub async fn list_work_item_commits(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<LinkedCommitView>>> {
+    // 1) 取工作项 + 权限（任意成员）
+    let wi = work_item::Entity::find_by_id(id)
+        .filter(work_item::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("工作项"))?;
+    ensure_member(&state.db, wi.project_id, &user).await?;
+
+    // 2) 反查 commit_links（按建立时间倒序）
+    let links = commit_link::Entity::find()
+        .filter(commit_link::Column::WorkItemId.eq(id))
+        .order_by_desc(commit_link::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    if links.is_empty() {
+        return Ok(Json(vec![]));
+    }
+
+    // 3) 收集涉及的仓库（disk_path + slug），缓存避免重复查
+    let mut repo_cache: std::collections::HashMap<i64, repository::Model> =
+        std::collections::HashMap::new();
+    for l in &links {
+        if !repo_cache.contains_key(&l.repo_id) {
+            if let Some(r) = repository::Entity::find_by_id(l.repo_id).one(&state.db).await? {
+                repo_cache.insert(l.repo_id, r);
+            }
+        }
+    }
+
+    // 4) git2 回填摘要（spawn_blocking）
+    let mut views: Vec<LinkedCommitView> = Vec::with_capacity(links.len());
+    for l in links {
+        let Some(repo) = repo_cache.get(&l.repo_id) else {
+            continue; // 仓库已物理缺失，跳过
+        };
+        let path = repo.disk_path.clone();
+        let sha = l.commit_sha.clone();
+        let summary_opt = tokio::task::spawn_blocking(move || read_commit_summary(&path, &sha))
+            .await
+            .ok()
+            .flatten();
+        let short_sha = l.commit_sha.chars().take(8).collect::<String>();
+        let (message, summary, author_name, committed_at) = match summary_opt {
+            Some(t) => t,
+            None => (String::new(), String::new(), "(unknown)".to_string(), None),
+        };
+        views.push(LinkedCommitView {
+            repo_id: l.repo_id,
+            repo_slug: repo.slug.clone(),
+            commit_sha: l.commit_sha,
+            short_sha,
+            message,
+            summary,
+            author_name,
+            committed_at,
+            linked_at: l.created_at.to_rfc3339(),
+        });
+    }
+    Ok(Json(views))
 }

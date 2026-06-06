@@ -141,6 +141,11 @@ pub fn build_app(state: AppState) -> Router {
             "/work-item-links/:link_id",
             axum::routing::delete(handlers::work_item_links::delete_link),
         )
+        // work item commits (iter/7 M3)
+        .route(
+            "/work-items/:id/commits",
+            get(handlers::work_items::list_work_item_commits),
+        )
         // test cases
         .route(
             "/projects/:id/test-cases",
