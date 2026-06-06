@@ -361,6 +361,19 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         )"#,
         "CREATE INDEX IF NOT EXISTS git_access_tokens_user_idx ON git_access_tokens(user_id) WHERE deleted_at IS NULL",
         "CREATE INDEX IF NOT EXISTS git_access_tokens_prefix_idx ON git_access_tokens(token_prefix) WHERE deleted_at IS NULL",
+
+        // ============ iter/7 内置 git server（M3 commit↔工作项关联） ============
+        r#"CREATE TABLE IF NOT EXISTS commit_links (
+            id            BIGSERIAL    PRIMARY KEY,
+            org_id        BIGINT       NOT NULL DEFAULT 1,
+            repo_id       BIGINT       NOT NULL REFERENCES repositories(id),
+            commit_sha    VARCHAR(64)  NOT NULL,
+            work_item_id  BIGINT       NOT NULL REFERENCES work_items(id),
+            created_at    TIMESTAMPTZ  NOT NULL
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS commit_links_uq ON commit_links(repo_id, commit_sha, work_item_id)",
+        "CREATE INDEX IF NOT EXISTS commit_links_work_item_idx ON commit_links(work_item_id)",
+        "CREATE INDEX IF NOT EXISTS commit_links_repo_sha_idx ON commit_links(repo_id, commit_sha)",
     ];
 
     for sql in migrations {
