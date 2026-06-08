@@ -1,7 +1,7 @@
 use chrono::{DateTime, FixedOffset};
 use git2::Sort;
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 
 use crate::error::{ApiError, ApiResult};
 
@@ -68,8 +68,8 @@ pub fn extract_keys(msg: &str) -> Vec<String> {
 /// 返回本次命中的 work_item_id 列表（去重，便于上层发通知）。
 /// 失败静默：跨项目 key / 查不到 / 插入冲突均不报错。
 /// 参数序固定 (db, repo_id, repo_org_id, repo_project_id, sha, msg)——M5 复用同序。
-pub async fn link_one_commit(
-    db: &DatabaseConnection,
+pub async fn link_one_commit<C: ConnectionTrait>(
+    db: &C,
     repo_id: i64,
     repo_org_id: i64,
     repo_project_id: i64,

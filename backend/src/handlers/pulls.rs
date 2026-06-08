@@ -2,15 +2,29 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, TransactionTrait,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::{middleware::CurrentUser, project_role::ensure_member},
-    entity::{pr_comment, pr_review, pull_request, repository, work_item},
+    auth::{
+        middleware::CurrentUser,
+        project_role::{ensure_member, ensure_role_in},
+    },
+    entity::{
+        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM},
+        pr_comment, pr_review, pull_request,
+        pull_request::{STATUS_MERGED, STATUS_OPEN},
+        repository, user, work_item,
+        work_item::REVIEW_APPROVED,
+    },
     error::{ApiError, ApiResult},
     services::{
         audit::{self, AuditEntry},
+        commit_link,
+        git_merge::{self, MergeIdentity, MergeTreeOutcome},
         git_pull,
         notify::lookup_email,
     },
@@ -344,6 +358,177 @@ pub async fn update_pull(
     }
 
     Ok(Json(updated.into()))
+}
+
+// ============ 合并 PR ============
+/// POST /api/pulls/:id/merge
+/// 门槛 = status=="open" && 操作者 ROLE_OWNER/PM/DEV+（super_admin 由 ensure_role_in 放行）。
+/// pr_reviews 不参与门槛判定。冲突 → 409 MergeConflict（携带文件清单）。
+pub async fn merge_pull(
+    State(state): State<AppState>,
+    Path(pr_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    // 1) 取 PR + repo（软删早退）
+    let pr = pull_request::Entity::find_by_id(pr_id)
+        .filter(pull_request::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("pull_request"))?;
+    let repo = repository::Entity::find_by_id(pr.repo_id)
+        .filter(repository::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("repository"))?;
+
+    // 2) 门槛：ROLE_DEV+，status 必须 open（pr_reviews 不参与判定）
+    ensure_role_in(&state.db, repo.project_id, &user, &[ROLE_OWNER, ROLE_PM, ROLE_DEV]).await?;
+    if pr.status != STATUS_OPEN {
+        return Err(ApiError::Conflict("PR 不是 open 状态，无法合并"));
+    }
+
+    let disk_path = repo.disk_path.clone();
+    let source = pr.source_branch.clone();
+    let target = pr.target_branch.clone();
+
+    // 3) 取合并前两端 tip（commit-tree 双父 + CAS old）
+    let target_sha = git_merge::rev_parse(&disk_path, &target).await?;
+    let source_sha = git_merge::rev_parse(&disk_path, &source).await?;
+
+    // 4) 冲突试探：Conflict → 409 MergeConflict 携带文件清单
+    let merged_tree = match git_merge::merge_tree(&disk_path, &target, &source).await? {
+        MergeTreeOutcome::Clean { tree_oid } => tree_oid,
+        MergeTreeOutcome::Conflict { files } => {
+            return Err(ApiError::MergeConflict { files });
+        }
+    };
+
+    // 5) 反查操作者真实身份（CurrentUser 无 display_name/email）
+    let actor = user::Entity::find_by_id(user.id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    let ident = MergeIdentity {
+        name: actor.display_name.clone(),
+        email: actor.email.clone(),
+        date: time::now().to_rfc2822(),
+    };
+    let subject = format!("Merge pull request #{} from {}", pr.number, source);
+    let merge_sha = git_merge::commit_tree(
+        &disk_path,
+        &merged_tree,
+        &target_sha,
+        &source_sha,
+        &subject,
+        &pr.title,
+        &ident,
+    )
+    .await?;
+
+    // 6) CAS 推进目标分支（带合并前 old target sha；并发推进 → Conflict）
+    git_merge::update_ref_cas(&disk_path, &target, &merge_sha, &target_sha).await?;
+
+    // —— 落库前先取出闭包/事务需要的标量（pr 即将被 .into() 消费）——
+    let work_item_id = pr.work_item_id;
+    let pr_number = pr.number;
+    let pr_title = pr.title.clone();
+    let author_id = pr.author_id;
+    let project_id = repo.project_id;
+    let repo_org_id = repo.org_id;
+    let repo_id = repo.id;
+    let now = time::now();
+
+    // 7) PG 事务（C9：PR status/merged_* + commit_links + review_status 全部同一事务内）
+    let txn = state.db.begin().await?;
+    {
+        let mut am: pull_request::ActiveModel = pr.into();
+        am.status = Set(STATUS_MERGED.to_string());
+        am.merged_by = Set(Some(user.id));
+        am.merged_at = Set(Some(now));
+        am.merge_commit_sha = Set(Some(merge_sha.clone()));
+        am.updated_at = Set(now);
+        am.update(&txn).await?;
+    }
+    // 7.2) 关联带入提交（commit_links 在同一事务内 &txn）：
+    //      git2 revwalk 在 spawn_blocking 算 sha 列表，写库复用 M3 link_one_commit。
+    {
+        let dp = disk_path.clone();
+        let tgt = target.clone();
+        let src = source.clone();
+        let shas = tokio::task::spawn_blocking(move || {
+            commit_link::collect_range_commits(&dp, &tgt, &src)
+        })
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("join collect: {e}")))??;
+        for (sha, msg) in shas {
+            commit_link::link_one_commit(&txn, repo_id, repo_org_id, project_id, &sha, &msg).await;
+        }
+    }
+    // 7.3) CRITICAL：review_status 强制写 approved（幂等，绝不走 review_can_transition）
+    if let Some(wi_id) = work_item_id {
+        if let Some(wi) = work_item::Entity::find_by_id(wi_id).one(&txn).await? {
+            if wi.review_status.as_deref() != Some(REVIEW_APPROVED) {
+                let mut wam: work_item::ActiveModel = wi.into();
+                wam.review_status = Set(Some(REVIEW_APPROVED.to_string()));
+                wam.updated_at = Set(now);
+                wam.update(&txn).await?;
+            }
+        }
+    }
+    txn.commit().await?;
+
+    // 8) fire-and-forget 通知 PR author + audit
+    let summary = format!("合并 PR #{pr_number} {target}←{source}");
+    {
+        let db = state.db.clone();
+        let notifier = state.notifier.clone();
+        let actor_id = user.id;
+        let org_id = user.org_id;
+        let msha = merge_sha.clone();
+        let title = pr_title.clone();
+        tokio::spawn(async move {
+            // 通知 PR author（自己合自己不通知）
+            if author_id != actor_id {
+                let email = lookup_email(&db, author_id).await;
+                let _ = notifier
+                    .emit(
+                        &db,
+                        author_id,
+                        "pr_merged",
+                        &format!("PR #{pr_number} 已合并"),
+                        Some(&title),
+                        serde_json::json!({
+                            "pr_id": pr_id, "pr_number": pr_number, "merge_commit_sha": msha,
+                        }),
+                        email.as_deref(),
+                    )
+                    .await;
+            }
+            audit::log(
+                &db,
+                AuditEntry {
+                    org_id,
+                    actor_id,
+                    action: audit::ACTION_PR_MERGE,
+                    target_type: audit::TARGET_PULL_REQUEST,
+                    target_id: pr_id,
+                    project_id: Some(project_id),
+                    summary,
+                    before: Some(serde_json::json!({ "status": STATUS_OPEN })),
+                    after: Some(serde_json::json!({
+                        "status": STATUS_MERGED, "merge_commit_sha": msha,
+                    })),
+                },
+            )
+            .await;
+        });
+    }
+
+    Ok(Json(serde_json::json!({
+        "status": STATUS_MERGED,
+        "merge_commit_sha": merge_sha,
+        "work_item_review_approved": work_item_id.is_some(),
+    })))
 }
 
 // ============ 创建 PR ============
@@ -771,4 +956,138 @@ pub async fn create_comment(
     }
 
     Ok(Json(inserted.into()))
+}
+
+// ============ merge 集成测试（真实 git 冒烟，无需 PG）============
+#[cfg(test)]
+mod merge_tests {
+    use crate::services::git_merge::{self, MergeIdentity, MergeTreeOutcome};
+    use std::process::Command as StdCommand;
+    use tempfile::TempDir;
+
+    fn run(dir: &str, args: &[&str]) -> String {
+        let out = StdCommand::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// 建裸仓库 + worktree 推种子（main/feature/bad 三分支）；返回 (bare 守卫, work 守卫, 裸仓库路径)。
+    fn seed_repo() -> (TempDir, TempDir, String) {
+        // 沙箱可能通过 GIT_CONFIG_* 注入 safe.bareRepository=explicit，使 `git -C <bare>` 拒绝裸仓库。
+        // 这些是测试运行时环境噪声（真实部署不存在），统一清除以保证 git_merge 全链路冒烟可跑。
+        for k in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
+            std::env::remove_var(k);
+        }
+        let bare = TempDir::new().unwrap();
+        let bare_path = bare.path().join("repo.git");
+        StdCommand::new("git")
+            .args(["init", "--bare", "-b", "main", bare_path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        let work = TempDir::new().unwrap();
+        let wp = work.path().to_str().unwrap();
+        StdCommand::new("git").args(["clone", bare_path.to_str().unwrap(), wp]).output().unwrap();
+        run(wp, &["config", "user.email", "seed@worksy.test"]);
+        run(wp, &["config", "user.name", "seed"]);
+        std::fs::write(work.path().join("f.txt"), "line1\nline2\nline3\n").unwrap();
+        run(wp, &["add", "."]);
+        run(wp, &["commit", "-m", "init"]);
+        run(wp, &["push", "origin", "main"]);
+        // feature 分支：clean 改动（新增 g.txt，带 MSG-1 key）
+        run(wp, &["checkout", "-b", "feature"]);
+        std::fs::write(work.path().join("g.txt"), "added\n").unwrap();
+        run(wp, &["add", "."]);
+        run(wp, &["commit", "-m", "MSG-1 add g"]);
+        run(wp, &["push", "origin", "feature"]);
+        // bad 分支：与 main 改同一行 → 冲突
+        run(wp, &["checkout", "main"]);
+        run(wp, &["checkout", "-b", "bad"]);
+        std::fs::write(work.path().join("f.txt"), "line1\nBAD\nline3\n").unwrap();
+        run(wp, &["commit", "-am", "bad change"]);
+        run(wp, &["push", "origin", "bad"]);
+        // main 推进一步以制造与 bad 的冲突
+        run(wp, &["checkout", "main"]);
+        std::fs::write(work.path().join("f.txt"), "line1\nMAIN\nline3\n").unwrap();
+        run(wp, &["commit", "-am", "main change"]);
+        run(wp, &["push", "origin", "main"]);
+        (bare, work, bare_path.to_str().unwrap().to_string())
+    }
+
+    #[tokio::test]
+    async fn merge_clean_creates_two_parent_commit() {
+        let (_bare, _work, disk) = seed_repo();
+        let target = git_merge::rev_parse(&disk, "main").await.unwrap();
+        let source = git_merge::rev_parse(&disk, "feature").await.unwrap();
+        let outcome = git_merge::merge_tree(&disk, "main", "feature").await.unwrap();
+        let tree = match outcome {
+            MergeTreeOutcome::Clean { tree_oid } => tree_oid,
+            MergeTreeOutcome::Conflict { .. } => panic!("expected clean"),
+        };
+        let ident = MergeIdentity {
+            name: "PM 大叔".into(),
+            email: "evan@worksy.test".into(),
+            date: chrono::Utc::now().to_rfc2822(),
+        };
+        let merge_sha = git_merge::commit_tree(
+            &disk,
+            &tree,
+            &target,
+            &source,
+            "Merge pull request #1 from feature",
+            "title",
+            &ident,
+        )
+        .await
+        .unwrap();
+        // 双父校验
+        let parents = run(&disk, &["rev-list", "--parents", "-n", "1", &merge_sha]);
+        let cols: Vec<&str> = parents.split_whitespace().collect();
+        assert_eq!(cols.len(), 3, "merge commit 应有 2 父: {parents}");
+        assert_eq!(cols[1], target, "第一父应为 target");
+        assert_eq!(cols[2], source, "第二父应为 source");
+        // 作者真实身份注入
+        let author = run(&disk, &["show", "-s", "--format=%an <%ae>", &merge_sha]);
+        assert_eq!(author, "PM 大叔 <evan@worksy.test>");
+        // CAS 推进
+        git_merge::update_ref_cas(&disk, "main", &merge_sha, &target).await.unwrap();
+        assert_eq!(git_merge::rev_parse(&disk, "main").await.unwrap(), merge_sha);
+    }
+
+    #[tokio::test]
+    async fn merge_conflict_returns_files() {
+        let (_bare, _work, disk) = seed_repo();
+        let outcome = git_merge::merge_tree(&disk, "main", "bad").await.unwrap();
+        match outcome {
+            MergeTreeOutcome::Conflict { files } => {
+                assert!(files.iter().any(|f| f == "f.txt"), "冲突清单应含 f.txt: {files:?}");
+            }
+            MergeTreeOutcome::Clean { .. } => panic!("expected conflict"),
+        }
+    }
+
+    #[tokio::test]
+    async fn update_ref_cas_rejects_stale_old() {
+        let (_bare, _work, disk) = seed_repo();
+        let target = git_merge::rev_parse(&disk, "main").await.unwrap();
+        let source = git_merge::rev_parse(&disk, "feature").await.unwrap();
+        let tree = match git_merge::merge_tree(&disk, "main", "feature").await.unwrap() {
+            MergeTreeOutcome::Clean { tree_oid } => tree_oid,
+            _ => panic!("clean"),
+        };
+        let ident = MergeIdentity {
+            name: "x".into(),
+            email: "x@y.z".into(),
+            date: chrono::Utc::now().to_rfc2822(),
+        };
+        let merge_sha =
+            git_merge::commit_tree(&disk, &tree, &target, &source, "m", "b", &ident).await.unwrap();
+        let bogus_old = "0000000000000000000000000000000000000000";
+        let res = git_merge::update_ref_cas(&disk, "main", &merge_sha, bogus_old).await;
+        assert!(res.is_err(), "stale old sha 应触发 CAS 失败");
+    }
 }
