@@ -37,6 +37,8 @@ import ProjectDrawings from '@/views/project/ProjectDrawings.vue'
 import DrawingDetail from '@/views/project/DrawingDetail.vue'
 import ProjectCode from '@/views/project/ProjectCode.vue'
 import RepoDetail from '@/views/project/RepoDetail.vue'
+import PrList from '@/views/project/PrList.vue'
+import PrDetail from '@/views/project/PrDetail.vue'
 import GitTokens from '@/views/settings/GitTokens.vue'
 
 const routes: RouteRecordRaw[] = [
@@ -96,6 +98,8 @@ const routes: RouteRecordRaw[] = [
           },
           { path: 'code', name: 'project-code', component: ProjectCode },
           { path: 'code/:repoId', name: 'project-repo-detail', component: RepoDetail },
+          { path: 'code/:repoId/pulls', name: 'project-repo-pulls', component: PrList },
+          { path: 'code/:repoId/pulls/:prId', name: 'project-pr-detail', component: PrDetail },
           { path: 'gantt', name: 'project-gantt', component: ProjectGantt },
           { path: 'members', name: 'project-members', component: ProjectMembers },
           { path: 'activity', name: 'project-activity', component: ProjectActivity },
