@@ -40,6 +40,8 @@ import RepoDetail from '@/views/project/RepoDetail.vue'
 import PrList from '@/views/project/PrList.vue'
 import PrDetail from '@/views/project/PrDetail.vue'
 import GitTokens from '@/views/settings/GitTokens.vue'
+import LlmProviders from '@/views/settings/LlmProviders.vue'
+import ModelConfigs from '@/views/settings/ModelConfigs.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -60,6 +62,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'projects', name: 'projects', component: ProjectList },
       { path: 'work-items/:id', name: 'work-item-page', component: WorkItemPage },
       { path: 'settings/git-tokens', name: 'git-tokens', component: GitTokens },
+      { path: 'settings/llm-providers', name: 'llm-providers', component: LlmProviders, meta: { requiresSuperAdmin: true } },
+      { path: 'settings/llm-models', name: 'llm-models', component: ModelConfigs, meta: { requiresSuperAdmin: true } },
       {
         path: 'dashboard',
         component: DashboardLayout,
@@ -127,6 +131,9 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   if (isPublic && auth.isAuthenticated && to.name !== undefined) {
+    return { name: 'workspace' }
+  }
+  if (to.meta?.requiresSuperAdmin && auth.user?.system_role !== 'super_admin') {
     return { name: 'workspace' }
   }
   return true
