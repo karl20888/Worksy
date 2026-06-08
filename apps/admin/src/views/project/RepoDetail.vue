@@ -52,7 +52,24 @@ onMounted(init)
         />
       </div>
 
-      <UiTabs v-model="subTab" :items="SUB_TABS" />
+      <div class="flex items-end gap-0 border-b border-[var(--color-border)]">
+        <UiTabs v-model="subTab" :items="SUB_TABS" class="border-b-0" />
+        <RouterLink
+          :to="{ name: 'project-repo-pulls', params: { id: route.params.id, repoId } }"
+          class="relative px-4 py-2 text-sm font-medium cursor-pointer outline-none transition-colors -mb-px"
+          :class="$route.name?.toString().startsWith('project-repo-pulls') || $route.name === 'project-pr-detail'
+            ? 'text-[var(--color-primary)]'
+            : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'"
+        >
+          PR
+          <span
+            class="absolute left-2 right-2 -bottom-px h-0.5 rounded-t transition-colors"
+            :class="$route.name?.toString().startsWith('project-repo-pulls') || $route.name === 'project-pr-detail'
+              ? 'bg-[var(--color-primary)]'
+              : 'bg-transparent'"
+          />
+        </RouterLink>
+      </div>
 
       <div v-if="!branches.length" class="p-12 text-center text-[var(--color-text-faint)] border border-dashed border-[var(--color-border)] rounded-lg">
         空仓库：还没有任何分支。push 第一个提交后再来浏览。
