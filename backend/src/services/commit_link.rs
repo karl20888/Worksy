@@ -1,6 +1,9 @@
 use chrono::{DateTime, FixedOffset};
+use git2::Sort;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+
+use crate::error::{ApiError, ApiResult};
 
 use crate::entity::{commit_link, notification, repository, work_item};
 use crate::services::notify::lookup_email;
@@ -204,6 +207,69 @@ async fn notify_assignee(
         .await;
 }
 
+/// 枚举 target..source 的新提交（三点语义 source 侧增量），
+/// 返回 [(full_sha, message)]。git2 非 Send，调用方需在同步上下文或 spawn_blocking 内使用。
+pub fn collect_range_commits(
+    disk_path: &str,
+    target_branch: &str,
+    source_branch: &str,
+) -> ApiResult<Vec<(String, String)>> {
+    let repo = git2::Repository::open(disk_path)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("open repo: {e}")))?;
+    let source_oid = repo
+        .revparse_single(&format!("refs/heads/{source_branch}"))
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("revparse source: {e}")))?
+        .id();
+    let target_oid = repo
+        .revparse_single(&format!("refs/heads/{target_branch}"))
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("revparse target: {e}")))?
+        .id();
+    let mut walk = repo
+        .revwalk()
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("revwalk: {e}")))?;
+    walk.set_sorting(Sort::TIME | Sort::TOPOLOGICAL).ok();
+    walk.push(source_oid)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("push: {e}")))?;
+    walk.hide(target_oid)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("hide: {e}")))?;
+    let mut out = Vec::new();
+    for oid in walk {
+        let oid = oid.map_err(|e| ApiError::Internal(anyhow::anyhow!("walk item: {e}")))?;
+        let commit = repo
+            .find_commit(oid)
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("find_commit: {e}")))?;
+        let msg = commit.message().unwrap_or("").to_string();
+        out.push((oid.to_string(), msg));
+    }
+    Ok(out)
+}
+
+/// 合并后：枚举 target..source 新提交，逐条解析 key 写 commit_links（幂等）。
+/// git2 在 spawn_blocking 内枚举 sha 列表，DB 写入复用 M3 `link_one_commit`。
+/// 参数序：link_one_commit(db, repo_id, repo_org_id, repo_project_id, sha, msg)，org 在前 project 在后。
+pub async fn parse_and_link_range(
+    db: &DatabaseConnection,
+    repo_id: i64,
+    repo_org_id: i64,
+    repo_project_id: i64,
+    disk_path: &str,
+    target_branch: &str,
+    source_branch: &str,
+) -> ApiResult<()> {
+    let dp = disk_path.to_string();
+    let tgt = target_branch.to_string();
+    let src = source_branch.to_string();
+    let commits = tokio::task::spawn_blocking(move || collect_range_commits(&dp, &tgt, &src))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("join: {e}")))??;
+    for (sha, msg) in commits {
+        // 复用 M3：解析 msg 中 key → 按 work_items.key 等值查 + 校验 project_id → 写 commit_links 幂等
+        // link_one_commit 返回 Vec<i64>（非 Result），直接 await 即可
+        let _ = link_one_commit(db, repo_id, repo_org_id, repo_project_id, &sha, &msg).await;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +307,47 @@ mod tests {
         );
         // 方括号包裹（GitLab 风格）也能命中
         assert_eq!(extract_keys("[MSG-1] body"), vec!["MSG-1".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+    use std::process::Command as StdCommand;
+    use tempfile::TempDir;
+
+    fn run(dir: &str, args: &[&str]) -> String {
+        let out = StdCommand::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn revwalk_target_to_source_lists_only_new_commits() {
+        let bare = TempDir::new().unwrap();
+        let bp = bare.path().join("r.git");
+        StdCommand::new("git")
+            .args(["init", "--bare", "-b", "main", bp.to_str().unwrap()])
+            .output()
+            .unwrap();
+        let work = TempDir::new().unwrap();
+        let wp = work.path().to_str().unwrap();
+        StdCommand::new("git").args(["clone", bp.to_str().unwrap(), wp]).output().unwrap();
+        run(wp, &["config", "user.email", "t@t.t"]);
+        run(wp, &["config", "user.name", "t"]);
+        std::fs::write(work.path().join("a"), "1").unwrap();
+        run(wp, &["add", "."]);
+        run(wp, &["commit", "-m", "base"]);
+        run(wp, &["push", "origin", "main"]);
+        run(wp, &["checkout", "-b", "feature"]);
+        std::fs::write(work.path().join("b"), "2").unwrap();
+        run(wp, &["add", "."]);
+        run(wp, &["commit", "-m", "MSG-1 feature work"]);
+        run(wp, &["push", "origin", "feature"]);
+        // 枚举 main..feature 的新提交：应恰好 1 条，message 含 MSG-1
+        let shas = collect_range_commits(bp.to_str().unwrap(), "main", "feature").unwrap();
+        assert_eq!(shas.len(), 1);
+        let keys = extract_keys(&shas[0].1);
+        assert_eq!(keys, vec!["MSG-1".to_string()]);
     }
 }
