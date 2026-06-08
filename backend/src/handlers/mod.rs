@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod admin;
 pub mod attachments;
 pub mod audit;
