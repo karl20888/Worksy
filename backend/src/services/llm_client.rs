@@ -105,6 +105,36 @@ pub async fn stream_chat(
     Ok(())
 }
 
+/// 探活：发一个最小非流式请求，2xx 即通；否则返回状态+截断的错误体。
+pub async fn probe(
+    http: &reqwest::Client,
+    base_url: &str,
+    api_key: &str,
+    protocol: &str,
+    model: &str,
+) -> Result<(), String> {
+    let url = request_url(protocol, base_url);
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [{ "role": "user", "content": "ping" }],
+        "max_tokens": 1,
+        "stream": false,
+    });
+    let req = http.post(&url).json(&body);
+    let req = match protocol {
+        PROTOCOL_ANTHROPIC => req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01"),
+        _ => req.header("authorization", format!("Bearer {api_key}")),
+    };
+    let resp = req.send().await.map_err(|e| format!("连接失败: {e}"))?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        let st = resp.status();
+        let t = resp.text().await.unwrap_or_default();
+        Err(format!("{st}: {}", t.chars().take(200).collect::<String>()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

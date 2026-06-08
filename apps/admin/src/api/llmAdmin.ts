@@ -58,3 +58,6 @@ export async function updateModel(id: number, input: ModelInput): Promise<ModelC
 export async function deleteModel(id: number): Promise<void> {
   await client.delete(`/llm/models/${id}`)
 }
+export async function testProvider(id: number, model: string): Promise<{ ok: boolean; message?: string }> {
+  return (await client.post(`/llm/providers/${id}/test`, { model })).data
+}

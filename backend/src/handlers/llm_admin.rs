@@ -156,3 +156,27 @@ pub async fn delete_model(State(state): State<AppState>, user: CurrentUser, Path
     am.update(&state.db).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
+
+#[derive(Deserialize)]
+pub struct TestInput {
+    pub model: String,
+}
+
+pub async fn test_provider(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(body): Json<TestInput>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    ensure_admin(&user)?;
+    let p = llm_provider::Entity::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .filter(|p| p.deleted_at.is_none())
+        .ok_or_else(|| ApiError::NotFound("供应商不存在".into()))?;
+    let http = reqwest::Client::new();
+    match crate::services::llm_client::probe(&http, &p.base_url, &p.api_key, &p.protocol, &body.model).await {
+        Ok(()) => Ok(Json(serde_json::json!({ "ok": true }))),
+        Err(e) => Ok(Json(serde_json::json!({ "ok": false, "message": e }))),
+    }
+}

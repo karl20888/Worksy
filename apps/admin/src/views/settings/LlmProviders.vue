@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Plus, Trash2, Pencil, Cpu } from 'lucide-vue-next'
+import { Plus, Trash2, Pencil, Cpu, Plug } from 'lucide-vue-next'
 import {
   UiButton, UiInput, UiCard, UiBadge, UiSelect, UiDialog,
-  toast, confirmDialog, type SelectOption,
+  toast, confirmDialog, promptDialog, type SelectOption,
 } from '@/ui'
 import {
-  listProviders, createProvider, updateProvider, deleteProvider,
+  listProviders, createProvider, updateProvider, deleteProvider, testProvider,
   type LlmProvider, type ProviderInput,
 } from '@/api/llmAdmin'
 
@@ -59,6 +59,14 @@ async function onDelete(p: LlmProvider) {
   toast.success('已删除')
 }
 
+async function onTest(p: LlmProvider) {
+  const model = await promptDialog({ title: '测试连接', message: `用哪个模型测试「${p.name}」？`, placeholder: '如 deepseek-chat' })
+  if (!model) return
+  const r = await testProvider(p.id, model)
+  if (r.ok) toast.success('连接成功')
+  else toast.error(`失败：${r.message ?? '未知错误'}`)
+}
+
 onMounted(load)
 </script>
 
@@ -89,6 +97,7 @@ onMounted(load)
             <div class="text-xs text-[var(--color-text-faint)]">{{ p.base_url }}</div>
           </div>
           <div class="flex items-center gap-2">
+            <UiButton size="sm" variant="outline" @click="onTest(p)"><Plug :size="14" /> 测试</UiButton>
             <UiButton size="sm" variant="outline" @click="openEdit(p)"><Pencil :size="14" /> 编辑</UiButton>
             <UiButton size="sm" variant="danger" @click="onDelete(p)"><Trash2 :size="14" /> 删除</UiButton>
           </div>
