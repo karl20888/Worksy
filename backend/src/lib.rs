@@ -73,6 +73,8 @@ pub fn build_app(state: AppState) -> Router {
             "/llm/models/:id",
             patch(handlers::llm_admin::update_model).delete(handlers::llm_admin::delete_model),
         )
+        .route("/llm/providers/:id/test", post(handlers::llm_admin::test_provider))
+        .route("/ai/work-item-draft", post(handlers::ai::work_item_draft))
         // admin: outbound emails
         .route(
             "/admin/outbound-emails",
