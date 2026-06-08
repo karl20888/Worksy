@@ -14,6 +14,7 @@ pub mod iterations;
 pub mod members;
 pub mod notifications;
 pub mod projects;
+pub mod pulls;
 pub mod repos;
 pub mod search;
 pub mod test_cases;
