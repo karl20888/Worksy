@@ -488,6 +488,7 @@ async fn notify_reviewers_pr_created(
 #[cfg(test)]
 mod tests {
     use super::latest_review_per_reviewer;
+    use super::normalize_comment_anchor;
 
     #[test]
     fn reviews_keep_latest_per_reviewer() {
@@ -503,6 +504,21 @@ mod tests {
         let r20 = agg.iter().find(|r| r.reviewer_id == 20).unwrap();
         assert_eq!(r20.state, "changes_requested");
         assert_eq!(agg.len(), 2);
+    }
+
+    #[test]
+    fn comment_anchor_rules() {
+        // 概览评论：都为空 → Ok(None)
+        assert!(matches!(normalize_comment_anchor(None, None), Ok(None)));
+        // 行内：file_path + line_number 齐 → Ok(Some)
+        assert!(matches!(
+            normalize_comment_anchor(Some("a.rs".into()), Some(3)),
+            Ok(Some((_, 3)))
+        ));
+        // 只给 file_path 缺 line → Err
+        assert!(normalize_comment_anchor(Some("a.rs".into()), None).is_err());
+        // 只给 line 缺 file_path → Err
+        assert!(normalize_comment_anchor(None, Some(3)).is_err());
     }
 }
 
@@ -593,4 +609,166 @@ pub async fn list_pulls(
         has_more,
         items,
     }))
+}
+
+// ===== normalize_comment_anchor =====
+
+/// 行内锚点规则：file_path 与 line_number 必须同时给或同时不给。
+/// 返回 Ok(None)=概览评论；Ok(Some((file_path,line)))=行内；Err=非法组合。
+pub(crate) fn normalize_comment_anchor(
+    file_path: Option<String>,
+    line_number: Option<i32>,
+) -> ApiResult<Option<(String, i32)>> {
+    match (file_path, line_number) {
+        (None, None) => Ok(None),
+        (Some(f), Some(l)) => Ok(Some((f, l))),
+        _ => Err(ApiError::BadRequest(
+            "行内评论须同时提供 file_path 与 line_number".into(),
+        )),
+    }
+}
+
+// ===== reviews =====
+
+#[derive(Debug, Deserialize)]
+pub struct CreateReviewPayload {
+    pub state: String,
+    pub body: Option<String>,
+}
+
+// POST /api/pulls/:id/reviews
+pub async fn create_review(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(pr_id): Path<i64>,
+    Json(payload): Json<CreateReviewPayload>,
+) -> ApiResult<Json<ReviewSummaryItem>> {
+    let (pr, repo) = load_pr_as_member(&state, pr_id, &user).await?;
+    if !pr_review::is_valid_state(&payload.state) {
+        return Err(ApiError::BadRequest("审批态非法".into()));
+    }
+    // merged/closed 的 PR 不可再审批。
+    if pr.status != pull_request::STATUS_OPEN {
+        return Err(ApiError::Conflict("PR 非 open 态，不能提交审批"));
+    }
+    let now = time::now();
+    let am = pr_review::ActiveModel {
+        org_id: Set(user.org_id),
+        pr_id: Set(pr.id),
+        reviewer_id: Set(user.id),
+        state: Set(payload.state.clone()),
+        body: Set(payload.body.clone()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    };
+    let inserted = am.insert(&state.db).await?;
+
+    // 通知 PR author（自己审自己不通知）。fire-and-forget。
+    if pr.author_id != user.id {
+        let email = lookup_email(&state.db, pr.author_id).await;
+        let _ = state
+            .notifier
+            .emit(
+                &state.db,
+                pr.author_id,
+                "pr_reviewed",
+                &format!("PR #{} 收到审批: {}", pr.number, payload.state),
+                payload.body.as_deref(),
+                serde_json::json!({
+                    "repo_id": repo.id, "pr_id": pr.id, "pr_number": pr.number,
+                    "state": payload.state,
+                }),
+                email.as_deref(),
+            )
+            .await;
+    }
+
+    Ok(Json(ReviewSummaryItem {
+        reviewer_id: inserted.reviewer_id,
+        state: inserted.state,
+        created_at: inserted.created_at.to_rfc3339(),
+    }))
+}
+
+// ===== comments =====
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCommentPayload {
+    pub body: String,
+    pub file_path: Option<String>,
+    pub line_number: Option<i32>,
+    pub commit_sha: Option<String>,
+}
+
+// GET /api/pulls/:id/comments
+pub async fn list_comments(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(pr_id): Path<i64>,
+) -> ApiResult<Json<Vec<PrCommentView>>> {
+    let (pr, _repo) = load_pr_as_member(&state, pr_id, &user).await?;
+    let rows = pr_comment::Entity::find()
+        .filter(pr_comment::Column::PrId.eq(pr.id))
+        .filter(pr_comment::Column::DeletedAt.is_null())
+        .order_by_asc(pr_comment::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(Into::into).collect()))
+}
+
+// POST /api/pulls/:id/comments
+pub async fn create_comment(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(pr_id): Path<i64>,
+    Json(payload): Json<CreateCommentPayload>,
+) -> ApiResult<Json<PrCommentView>> {
+    let (pr, repo) = load_pr_as_member(&state, pr_id, &user).await?;
+    let body = payload.body.trim().to_string();
+    if body.is_empty() {
+        return Err(ApiError::BadRequest("评论内容不能为空".into()));
+    }
+    let anchor = normalize_comment_anchor(payload.file_path, payload.line_number)?;
+    let (file_path, line_number) = match anchor {
+        Some((f, l)) => (Some(f), Some(l)),
+        None => (None, None),
+    };
+    let now = time::now();
+    let am = pr_comment::ActiveModel {
+        org_id: Set(user.org_id),
+        pr_id: Set(pr.id),
+        author_id: Set(user.id),
+        file_path: Set(file_path),
+        line_number: Set(line_number),
+        commit_sha: Set(payload.commit_sha),
+        body: Set(body.clone()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    };
+    let inserted = am.insert(&state.db).await?;
+
+    // 通知 PR author（自己评论自己不通知）。fire-and-forget。
+    if pr.author_id != user.id {
+        let email = lookup_email(&state.db, pr.author_id).await;
+        let _ = state
+            .notifier
+            .emit(
+                &state.db,
+                pr.author_id,
+                "pr_commented",
+                &format!("PR #{} 有新评论", pr.number),
+                Some(&body),
+                serde_json::json!({
+                    "repo_id": repo.id, "pr_id": pr.id, "pr_number": pr.number,
+                }),
+                email.as_deref(),
+            )
+            .await;
+    }
+
+    Ok(Json(inserted.into()))
 }
