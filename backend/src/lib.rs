@@ -146,6 +146,22 @@ pub fn build_app(state: AppState) -> Router {
             "/work-items/:id/commits",
             get(handlers::work_items::list_work_item_commits),
         )
+        // ===== Pull Requests (M4) =====
+        .route(
+            "/repos/:id/pulls",
+            get(handlers::pulls::list_pulls).post(handlers::pulls::create_pull),
+        )
+        .route(
+            "/pulls/:id",
+            get(handlers::pulls::get_pull).patch(handlers::pulls::update_pull),
+        )
+        .route("/pulls/:id/commits", get(handlers::pulls::pull_commits))
+        .route("/pulls/:id/diff", get(handlers::pulls::pull_diff))
+        .route("/pulls/:id/reviews", post(handlers::pulls::create_review))
+        .route(
+            "/pulls/:id/comments",
+            get(handlers::pulls::list_comments).post(handlers::pulls::create_comment),
+        )
         // test cases
         .route(
             "/projects/:id/test-cases",
