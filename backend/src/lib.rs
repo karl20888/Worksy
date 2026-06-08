@@ -1,0 +1,324 @@
+//! Worksy backend library crate：供 bin（main.rs）与集成测试（tests/）共用。
+pub mod auth;
+pub mod bootstrap;
+pub mod config;
+pub mod db;
+pub mod entity;
+pub mod error;
+pub mod handlers;
+pub mod services;
+pub mod state;
+pub mod utils;
+pub mod workers;
+
+use axum::{
+    extract::DefaultBodyLimit,
+    routing::{get, patch, post},
+    Router,
+};
+use tower_http::{cors::CorsLayer, trace::TraceLayer};
+
+use crate::state::AppState;
+
+/// 装配整个应用（main 与集成测试共用）。传入已构造好的 AppState。
+pub fn build_app(state: AppState) -> Router {
+    let upload_limit = state.config.max_upload_bytes + 1024 * 1024;
+    let api = Router::new()
+        .route("/health", get(handlers::health::ping))
+        .route("/auth/register", post(handlers::auth::register))
+        .route("/auth/login", post(handlers::auth::login))
+        .route("/auth/me", get(handlers::auth::me))
+        .route("/users", get(handlers::members::search_users))
+        .route(
+            "/git-tokens",
+            get(handlers::git_tokens::list_tokens).post(handlers::git_tokens::create_token),
+        )
+        .route(
+            "/git-tokens/:id",
+            axum::routing::delete(handlers::git_tokens::delete_token),
+        )
+        .route(
+            "/projects/:id/repos",
+            get(handlers::repos::list_repos).post(handlers::repos::create_repo),
+        )
+        .route(
+            "/repos/:id",
+            get(handlers::repos::get_repo)
+                .patch(handlers::repos::update_repo)
+                .delete(handlers::repos::delete_repo),
+        )
+        .route("/repos/:id/branches", get(handlers::repos::list_branches))
+        .route("/repos/:id/commits", get(handlers::repos::list_commits))
+        .route("/repos/:id/commits/:sha", get(handlers::repos::get_commit))
+        .route("/repos/:id/tree", get(handlers::repos::get_tree))
+        .route("/repos/:id/blob", get(handlers::repos::get_blob))
+        // global search
+        .route("/search", get(handlers::search::search))
+        // audit logs
+        .route("/audit-logs", get(handlers::audit::list_audit_logs))
+        // admin: outbound emails
+        .route(
+            "/admin/outbound-emails",
+            get(handlers::admin::list_outbound_emails),
+        )
+        .route(
+            "/admin/outbound-emails/summary",
+            get(handlers::admin::outbound_email_summary),
+        )
+        // projects
+        .route(
+            "/projects",
+            get(handlers::projects::list_projects).post(handlers::projects::create_project),
+        )
+        .route(
+            "/projects/:id",
+            get(handlers::projects::get_project)
+                .patch(handlers::projects::update_project)
+                .delete(handlers::projects::delete_project),
+        )
+        .route(
+            "/projects/:id/members",
+            get(handlers::members::list_members).post(handlers::members::add_member),
+        )
+        .route(
+            "/projects/:id/members/:user_id",
+            patch(handlers::members::update_member).delete(handlers::members::remove_member),
+        )
+        // iterations
+        .route(
+            "/projects/:id/iterations",
+            get(handlers::iterations::list_iterations).post(handlers::iterations::create_iteration),
+        )
+        .route(
+            "/iterations/:id",
+            get(handlers::iterations::get_iteration)
+                .patch(handlers::iterations::update_iteration)
+                .delete(handlers::iterations::delete_iteration),
+        )
+        .route(
+            "/iterations/:id/start",
+            post(handlers::iterations::start_iteration),
+        )
+        .route(
+            "/iterations/:id/close",
+            post(handlers::iterations::close_iteration),
+        )
+        // work items
+        .route(
+            "/projects/:id/work-items",
+            get(handlers::work_items::list_work_items).post(handlers::work_items::create_work_item),
+        )
+        .route(
+            "/work-items/:id",
+            get(handlers::work_items::get_work_item)
+                .patch(handlers::work_items::update_work_item)
+                .delete(handlers::work_items::delete_work_item),
+        )
+        // bug state machine
+        .route(
+            "/work-items/:id/bug/transition",
+            post(handlers::bugs::bug_transition),
+        )
+        .route(
+            "/work-items/:id/bug-extras",
+            get(handlers::bugs::get_bug_extras),
+        )
+        // story review state machine
+        .route(
+            "/work-items/:id/review/submit",
+            post(handlers::work_items_review::submit_review),
+        )
+        .route(
+            "/work-items/:id/review/approve",
+            post(handlers::work_items_review::approve_review),
+        )
+        // work item links
+        .route(
+            "/work-items/:id/links",
+            get(handlers::work_item_links::list_links).post(handlers::work_item_links::add_link),
+        )
+        .route(
+            "/work-item-links/:link_id",
+            axum::routing::delete(handlers::work_item_links::delete_link),
+        )
+        // work item commits (iter/7 M3)
+        .route(
+            "/work-items/:id/commits",
+            get(handlers::work_items::list_work_item_commits),
+        )
+        // ===== Pull Requests (M4) =====
+        .route(
+            "/repos/:id/pulls",
+            get(handlers::pulls::list_pulls).post(handlers::pulls::create_pull),
+        )
+        .route(
+            "/pulls/:id",
+            get(handlers::pulls::get_pull).patch(handlers::pulls::update_pull),
+        )
+        .route("/pulls/:id/commits", get(handlers::pulls::pull_commits))
+        .route("/pulls/:id/diff", get(handlers::pulls::pull_diff))
+        .route("/pulls/:id/reviews", post(handlers::pulls::create_review))
+        .route(
+            "/pulls/:id/comments",
+            get(handlers::pulls::list_comments).post(handlers::pulls::create_comment),
+        )
+        .route("/pulls/:id/merge", post(handlers::pulls::merge_pull))
+        // test cases
+        .route(
+            "/projects/:id/test-cases",
+            get(handlers::test_cases::list_test_cases).post(handlers::test_cases::create_test_case),
+        )
+        .route(
+            "/test-cases/:id",
+            get(handlers::test_cases::get_test_case)
+                .patch(handlers::test_cases::update_test_case)
+                .delete(handlers::test_cases::delete_test_case),
+        )
+        .route(
+            "/test-cases/:id/archive",
+            post(handlers::test_cases::archive_test_case),
+        )
+        .route(
+            "/test-cases/:id/reactivate",
+            post(handlers::test_cases::reactivate_test_case),
+        )
+        .route(
+            "/test-cases/:id/review/submit",
+            post(handlers::test_cases_review::submit_review),
+        )
+        .route(
+            "/test-cases/:id/review/approve",
+            post(handlers::test_cases_review::approve_review),
+        )
+        .route(
+            "/test-cases/:id/bugs",
+            get(handlers::test_cases::list_test_case_bugs),
+        )
+        // documents
+        .route(
+            "/projects/:id/documents",
+            get(handlers::documents::list_documents).post(handlers::documents::create_document),
+        )
+        .route(
+            "/documents/:id",
+            get(handlers::documents::get_document)
+                .patch(handlers::documents::update_document)
+                .delete(handlers::documents::delete_document),
+        )
+        .route(
+            "/documents/:id/revisions",
+            get(handlers::documents::list_revisions),
+        )
+        .route(
+            "/document-revisions/:id",
+            get(handlers::documents::get_revision),
+        )
+        // comments
+        .route(
+            "/comments",
+            get(handlers::comments::list_comments).post(handlers::comments::create_comment),
+        )
+        .route(
+            "/comments/:id",
+            patch(handlers::comments::update_comment).delete(handlers::comments::delete_comment),
+        )
+        // attachments
+        .route(
+            "/attachments",
+            get(handlers::attachments::list_attachments)
+                .post(handlers::attachments::upload_attachment),
+        )
+        .route(
+            "/attachments/:id",
+            axum::routing::delete(handlers::attachments::delete_attachment),
+        )
+        .route(
+            "/attachments/:id/download",
+            get(handlers::attachments::download_attachment),
+        )
+        // inline image uploads (Markdown 编辑器 / 文档)
+        .route(
+            "/uploads/image",
+            post(handlers::uploads::upload_inline_image),
+        )
+        .route(
+            "/uploads/inline/*path",
+            get(handlers::uploads::serve_inline_image),
+        )
+        // 附件流式预览(供 <img>/<embed>/<video>/<audio> 内联渲染)
+        .route(
+            "/uploads/preview/:attachment_id",
+            get(handlers::uploads::preview_attachment),
+        )
+        // drawings
+        .route(
+            "/projects/:id/drawings",
+            get(handlers::drawings::list_drawings).post(handlers::drawings::create_drawing),
+        )
+        .route(
+            "/drawings/:id",
+            get(handlers::drawings::get_drawing)
+                .patch(handlers::drawings::update_drawing)
+                .delete(handlers::drawings::delete_drawing),
+        )
+        .route(
+            "/drawings/:id/snapshot",
+            post(handlers::drawings::snapshot_drawing),
+        )
+        .route(
+            "/drawings/:id/revisions",
+            get(handlers::drawings::list_revisions),
+        )
+        .route(
+            "/drawing-revisions/:id",
+            get(handlers::drawings::get_revision),
+        )
+        .route(
+            "/drawings/:id/links",
+            get(handlers::drawings::list_drawing_links).post(handlers::drawings::add_drawing_link),
+        )
+        .route(
+            "/drawings/:drw_id/links/:target_type/:target_id",
+            axum::routing::delete(handlers::drawings::remove_drawing_link),
+        )
+        .route(
+            "/work-items/:id/drawings",
+            get(handlers::drawings::list_work_item_drawings),
+        )
+        .route(
+            "/drawings/:id/thumbnail",
+            post(handlers::drawings::upload_thumbnail).get(handlers::drawings::get_thumbnail),
+        )
+        // dashboard
+        .route("/dashboard/overview", get(handlers::dashboard::overview))
+        .route("/dashboard/gantt", get(handlers::dashboard::gantt))
+        .route("/dashboard/burndown", get(handlers::dashboard::burndown))
+        .route("/dashboard/bug-trend", get(handlers::dashboard::bug_trend))
+        .route("/dashboard/velocity", get(handlers::dashboard::velocity))
+        // notifications
+        .route(
+            "/notifications",
+            get(handlers::notifications::list_notifications),
+        )
+        .route(
+            "/notifications/unread-count",
+            get(handlers::notifications::unread_count),
+        )
+        .route(
+            "/notifications/read",
+            post(handlers::notifications::mark_read),
+        )
+        .route(
+            "/notifications/stream",
+            get(handlers::notifications::stream),
+        )
+        .layer(DefaultBodyLimit::max(upload_limit))
+        .with_state(state.clone());
+
+    let git_router = handlers::git_http::router().with_state(state.clone());
+    Router::new()
+        .nest("/api", api)
+        .nest("/git", git_router)
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+}

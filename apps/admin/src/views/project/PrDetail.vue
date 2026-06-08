@@ -1,0 +1,342 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle } from 'lucide-vue-next'
+import { DiffView, DiffModeEnum } from '@git-diff-view/vue'
+import '@git-diff-view/vue/styles/diff-view.css'
+import { UiButton, UiTextarea, UiDialog, UiBadge, toast } from '@/ui'
+import {
+  getPull, listPullCommits, getPullDiff, createReview, listPullComments, createComment,
+  mergePull, type MergeConflictError,
+  type PrDetail as PrDetailDto, type PrComment, type ReviewState,
+} from '@/api/pulls'
+import type { CommitItem, FileDiff } from '@/api/repos'
+import { useProjectStore } from '@/stores/project'
+import { useAuthStore } from '@/stores/auth'
+
+const route = useRoute()
+const prId = computed(() => Number(route.params.prId))
+
+const projectStore = useProjectStore()
+const authStore = useAuthStore()
+
+const tab = ref<'overview' | 'commits' | 'changes' | 'review'>('overview')
+const pull = ref<PrDetailDto | null>(null)
+const commits = ref<CommitItem[]>([])
+const files = ref<FileDiff[]>([])
+const comments = ref<PrComment[]>([])
+
+const newOverviewComment = ref('')
+const reviewState = ref<ReviewState>('approved')
+const reviewBody = ref('')
+const submitting = ref(false)
+
+// 当前用户在该项目的角色 ≥ ROLE_DEV 才可写（审批/评论/合并）。
+// 复用 projectStore.memberOf(userId) 取当前用户成员行 + authStore.isSuperAdmin。
+const ROLE_RANK: Record<string, number> = {
+  owner: 5, pm: 4, dev: 3, qa: 3, po: 2, guest: 1,
+}
+const canWrite = computed(() => {
+  if (authStore.isSuperAdmin) return true
+  const m = projectStore.memberOf(authStore.user?.id)
+  return !!m && (ROLE_RANK[m.role] ?? 0) >= ROLE_RANK.dev
+})
+
+const hasChangesRequested = computed(() =>
+  (pull.value?.reviews ?? []).some((r) => r.state === 'changes_requested'),
+)
+const overviewComments = computed(() => comments.value.filter((c) => !c.file_path))
+
+// 行内评论按 file_path 聚合，供 Changes 视图展示。
+const inlineByFile = computed(() => {
+  const map: Record<string, PrComment[]> = {}
+  for (const c of comments.value) {
+    if (c.file_path) (map[c.file_path] ??= []).push(c)
+  }
+  return map
+})
+
+// 重新拉取详情 + 评论（M5 合并后也复用此函数刷新状态）。
+async function reload() {
+  pull.value = await getPull(prId.value)
+  comments.value = await listPullComments(prId.value)
+  // 确保当前项目上下文（含成员）已进，供 canWrite 计算。enter 内部按 current.id 幂等。
+  if (pull.value) {
+    await projectStore.enter(pull.value.project_id)
+  }
+}
+async function loadCommits() {
+  commits.value = (await listPullCommits(prId.value)).commits
+}
+async function loadDiff() {
+  files.value = (await getPullDiff(prId.value)).files
+}
+
+function switchTab(t: typeof tab.value) {
+  tab.value = t
+  if (t === 'commits' && !commits.value.length) loadCommits()
+  if (t === 'changes' && !files.value.length) loadDiff()
+}
+
+async function submitOverviewComment() {
+  if (!newOverviewComment.value.trim()) return
+  submitting.value = true
+  try {
+    await createComment(prId.value, { body: newOverviewComment.value.trim() })
+    newOverviewComment.value = ''
+    comments.value = await listPullComments(prId.value)
+    toast.success('已评论')
+  } catch (e: any) {
+    toast.error(e?.response?.data?.message ?? '评论失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function submitReview() {
+  submitting.value = true
+  try {
+    await createReview(prId.value, {
+      state: reviewState.value,
+      body: reviewBody.value.trim() || undefined,
+    })
+    reviewBody.value = ''
+    await reload()
+    toast.success('已提交审批')
+    tab.value = 'overview'
+  } catch (e: any) {
+    toast.error(e?.response?.data?.message ?? '提交失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+// 把后端 FileDiff 转成 @git-diff-view 的 data 入参（unified hunks 字符串模式）。
+// diffData 形如 { oldFile:{fileName,content}, newFile:{fileName,content}, hunks: string[] }。
+function toDiffData(f: FileDiff) {
+  const hunkStrs = f.hunks.map((h) => {
+    const lines = h.lines.map((l) => `${l.origin}${l.content}`).join('\n')
+    return `${h.header}\n${lines}`
+  })
+  return {
+    oldFile: { fileName: f.old_path, content: '' },
+    newFile: { fileName: f.new_path, content: '' },
+    hunks: hunkStrs,
+  }
+}
+
+onMounted(reload)
+
+// ── 合并区交互态（M5）────────────────────────────────────────
+const merging = ref(false)
+const conflictFiles = ref<string[]>([])
+const showConflict = ref(false)
+
+async function onMerge() {
+  merging.value = true
+  try {
+    const res = await mergePull(pull.value!.id)
+    toast.success('合并成功')
+    if (res.work_item_review_approved) {
+      toast.success('关联工作项已标记代码评审通过')
+    }
+    await reload()
+  } catch (e) {
+    const conflict = e as MergeConflictError
+    if (conflict && conflict.kind === 'conflict') {
+      conflictFiles.value = conflict.files
+      showConflict.value = true
+    }
+    // 其它错误已由 client 拦截器 toast，无需重复
+  } finally {
+    merging.value = false
+  }
+}
+</script>
+
+<template>
+  <div v-if="pull" class="space-y-4">
+    <div class="flex items-center gap-2">
+      <GitPullRequest
+        class="w-5 h-5"
+        :class="pull.status === 'open' ? 'text-green-600' : pull.status === 'merged' ? 'text-purple-600' : 'text-gray-400'"
+      />
+      <h2 class="text-lg font-medium">
+        <span class="text-gray-400 mr-1">#{{ pull.number }}</span>{{ pull.title }}
+      </h2>
+      <span class="text-xs px-2 py-0.5 rounded bg-gray-100">{{ pull.status }}</span>
+    </div>
+    <div class="text-sm text-gray-500">{{ pull.source_branch }} → {{ pull.target_branch }}</div>
+
+    <div class="flex gap-1 border-b">
+      <button
+        v-for="t in (['overview','commits','changes','review'] as const)"
+        :key="t"
+        class="px-3 py-2 text-sm -mb-px border-b-2"
+        :class="tab === t ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500'"
+        @click="switchTab(t)"
+      >
+        {{ { overview: '概览', commits: 'Commits', changes: 'Changes', review: '评审' }[t] }}
+      </button>
+    </div>
+
+    <!-- 概览 -->
+    <section v-if="tab === 'overview'" class="space-y-4">
+      <p v-if="pull.description" class="whitespace-pre-wrap text-sm text-gray-700">{{ pull.description }}</p>
+      <RouterLink
+        v-if="pull.work_item_key"
+        :to="{ name: 'work-item-page', params: { id: pull.work_item_id } }"
+        class="text-sm text-indigo-600"
+      >
+        关联工作项：{{ pull.work_item_key }}
+      </RouterLink>
+
+      <div>
+        <h4 class="text-sm font-medium mb-1">审批汇总</h4>
+        <div v-if="!pull.reviews.length" class="text-xs text-gray-400">暂无审批</div>
+        <ul v-else class="space-y-1">
+          <li v-for="r in pull.reviews" :key="r.reviewer_id" class="text-sm flex items-center gap-2">
+            <Check v-if="r.state === 'approved'" class="w-4 h-4 text-green-600" />
+            <span :class="r.state === 'changes_requested' ? 'text-amber-600' : 'text-gray-600'">
+              用户#{{ r.reviewer_id }}：{{ r.state }}
+            </span>
+          </li>
+        </ul>
+        <p v-if="hasChangesRequested" class="text-xs text-amber-600 mt-1">存在「请求修改」，合并需谨慎</p>
+      </div>
+
+      <div>
+        <h4 class="text-sm font-medium mb-1 flex items-center gap-1">
+          <MessageSquare class="w-4 h-4" /> 概览评论
+        </h4>
+        <ul class="space-y-2">
+          <li v-for="c in overviewComments" :key="c.id" class="text-sm bg-gray-50 rounded px-3 py-2">
+            <div class="text-xs text-gray-400">用户#{{ c.author_id }} · {{ c.created_at }}</div>
+            <div class="whitespace-pre-wrap">{{ c.body }}</div>
+          </li>
+        </ul>
+        <div v-if="canWrite" class="mt-2 space-y-2">
+          <UiTextarea v-model="newOverviewComment" placeholder="写下评论…" :rows="2" />
+          <div class="text-right">
+            <UiButton size="sm" :disabled="submitting" @click="submitOverviewComment">评论</UiButton>
+          </div>
+        </div>
+      </div>
+
+      <!-- 合并区（M5） -->
+      <div class="mt-4 rounded-lg border border-slate-200 p-4">
+        <template v-if="pull.status === 'open'">
+          <div v-if="hasChangesRequested" class="mb-2 flex items-center gap-1 text-sm text-amber-600">
+            <AlertTriangle :size="16" />
+            <span>有评审要求修改，请确认后再合并</span>
+          </div>
+          <UiButton
+            v-if="canWrite"
+            variant="primary"
+            :loading="merging"
+            @click="onMerge"
+          >
+            <GitMerge :size="16" class="mr-1" />
+            合并 PR
+          </UiButton>
+          <p v-else class="text-sm text-slate-500">仅开发及以上角色可合并</p>
+        </template>
+        <template v-else-if="pull.status === 'merged'">
+          <div class="flex items-center gap-2 text-sm text-violet-600">
+            <GitMerge :size="16" />
+            <span>已合并</span>
+            <code v-if="pull.merge_commit_sha" class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+              {{ pull.merge_commit_sha.slice(0, 8) }}
+            </code>
+          </div>
+        </template>
+        <template v-else>
+          <UiBadge variant="ghost">已关闭</UiBadge>
+        </template>
+      </div>
+
+      <!-- 冲突对话框 -->
+      <UiDialog
+        :open="showConflict"
+        title="存在合并冲突"
+        @update:open="showConflict = $event"
+      >
+        <div class="space-y-3 text-sm">
+          <p class="text-slate-600">以下文件存在冲突，请在本地解决后 push 到源分支再合并：</p>
+          <ul class="max-h-48 overflow-auto rounded bg-slate-50 p-2 font-mono text-xs">
+            <li v-for="f in conflictFiles" :key="f" class="text-rose-600">{{ f }}</li>
+          </ul>
+          <pre class="rounded bg-slate-900 p-3 text-xs text-slate-100">git fetch origin
+git checkout {{ pull.source_branch }}
+git merge origin/{{ pull.target_branch }}
+# 解决冲突后
+git push origin {{ pull.source_branch }}</pre>
+        </div>
+        <template #footer>
+          <UiButton variant="ghost" @click="showConflict = false">知道了</UiButton>
+        </template>
+      </UiDialog>
+    </section>
+
+    <!-- Commits -->
+    <section v-else-if="tab === 'commits'" class="space-y-1">
+      <div v-if="!commits.length" class="text-sm text-gray-400">无提交</div>
+      <ul v-else class="divide-y border rounded">
+        <li v-for="c in commits" :key="c.sha" class="px-3 py-2 text-sm">
+          <span class="font-mono text-xs text-gray-400 mr-2">{{ c.short_sha }}</span>{{ c.summary }}
+          <span class="text-xs text-gray-400 ml-2">{{ c.author_name }}</span>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Changes -->
+    <section v-else-if="tab === 'changes'" class="space-y-4">
+      <div v-if="!files.length" class="text-sm text-gray-400">无变更</div>
+      <div v-for="f in files" :key="f.new_path ?? f.old_path ?? ''" class="border rounded">
+        <div class="px-3 py-1.5 bg-gray-50 text-xs font-mono flex items-center justify-between">
+          <span>{{ f.new_path ?? f.old_path }}</span>
+          <span class="text-gray-400">{{ f.status }}</span>
+        </div>
+        <div v-if="f.is_binary" class="px-3 py-4 text-xs text-gray-400">二进制文件已变更</div>
+        <div v-else-if="f.truncated" class="px-3 py-4 text-xs text-gray-400">diff 过大已截断</div>
+        <DiffView
+          v-else
+          :data="toDiffData(f)"
+          :diff-view-mode="DiffModeEnum.Unified"
+          :diff-view-highlight="true"
+        />
+        <!-- 行内评论（已有）展示 -->
+        <ul v-if="inlineByFile[f.new_path ?? '']?.length" class="px-3 py-2 space-y-1 border-t">
+          <li
+            v-for="c in inlineByFile[f.new_path ?? '']"
+            :key="c.id"
+            class="text-xs bg-amber-50 rounded px-2 py-1"
+          >
+            <span class="text-gray-400">L{{ c.line_number }} 用户#{{ c.author_id }}：</span>{{ c.body }}
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 评审区 -->
+    <section v-else class="space-y-3 max-w-md">
+      <div v-if="!canWrite" class="text-sm text-gray-400">你在本项目无写权限，无法审批</div>
+      <template v-else>
+        <div class="flex gap-3 text-sm">
+          <label class="flex items-center gap-1">
+            <input type="radio" value="approved" v-model="reviewState" /> 批准
+          </label>
+          <label class="flex items-center gap-1">
+            <input type="radio" value="changes_requested" v-model="reviewState" /> 请求修改
+          </label>
+          <label class="flex items-center gap-1">
+            <input type="radio" value="commented" v-model="reviewState" /> 仅评论
+          </label>
+        </div>
+        <UiTextarea v-model="reviewBody" placeholder="审批意见（可选）" :rows="3" />
+        <UiButton :disabled="submitting" @click="submitReview">提交审批</UiButton>
+      </template>
+    </section>
+  </div>
+  <div v-else class="text-sm text-gray-400 py-8 text-center">加载中…</div>
+</template>

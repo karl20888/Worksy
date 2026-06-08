@@ -26,6 +26,9 @@ pub enum ApiError {
     #[error("请求错误: {0}")]
     BadRequest(String),
 
+    #[error("合并冲突")]
+    MergeConflict { files: Vec<String> },
+
     #[error("内部错误")]
     Internal(#[from] anyhow::Error),
 }
@@ -60,6 +63,10 @@ impl ApiError {
                 )
             }
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", None),
+            ApiError::MergeConflict { files } => {
+                let details = serde_json::json!({ "conflict_files": files });
+                (StatusCode::CONFLICT, "MERGE_CONFLICT", Some(details))
+            }
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", None),
         }
     }
@@ -90,3 +97,21 @@ impl From<sea_orm::DbErr> for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_conflict_maps_to_409_with_files() {
+        let err = ApiError::MergeConflict {
+            files: vec!["src/a.rs".into(), "src/b.rs".into()],
+        };
+        let (status, code, details) = err.parts();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(code, "MERGE_CONFLICT");
+        let v = details.expect("details present");
+        assert_eq!(v["conflict_files"][0], "src/a.rs");
+        assert_eq!(v["conflict_files"][1], "src/b.rs");
+    }
+}

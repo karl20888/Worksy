@@ -45,3 +45,4 @@ pub const KIND_BUG_FIXED: &str = "bug.fixed";
 pub const KIND_BUG_VERIFIED: &str = "bug.verified";
 pub const KIND_BUG_CLOSED: &str = "bug.closed";
 pub const KIND_DRAWING_SNAPSHOT_CREATED: &str = "drawing.snapshot.created";
+pub const KIND_COMMIT_LINKED: &str = "commit.linked";

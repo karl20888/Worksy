@@ -1,6 +1,6 @@
 # Worksy
 
-> 给小团队的敏捷协作工作台 · 项目 / 迭代 / 需求 / 任务 / Bug / 知识库 / 通知 / 甘特图 一站搞定
+> 给小团队的敏捷协作工作台 · 项目 / 迭代 / 需求 / 任务 / Bug / 知识库 / 通知 / 甘特图 / 代码托管 一站搞定
 
 零外部中间件依赖：单 Rust 进程 + 单 PostgreSQL 即可跑通。
 
@@ -19,7 +19,7 @@
 | SSE 客户端 | @microsoft/fetch-event-source（支持 Bearer 头） |
 | 拖拽看板 | vuedraggable 4 |
 
-## 功能模块（5 大块全部完成）
+## 功能模块
 
 | 模块 | 主要能力 |
 |---|---|
@@ -27,7 +27,8 @@
 | 📋 项目管理 | 项目 CRUD（key 唯一）/ 成员管理 / 迭代 CRUD / 工作项（需求/任务/Bug）/ 拖拽看板 / 列表筛选 |
 | 📚 文档与附件 | 文档目录树 + Markdown 编辑 / 显式版本快照 / 历史预览与回灌 / 工作项与文档附件上传下载 |
 | 🔔 通知与邮件 | SSE 实时推送 / 站内通知中心 / 出站邮件队列（pending / sent / failed / dead）/ 指数退避重试 |
-| 📊 老板驾驶舱 | 跨项目卡片 / 全公司或个人甘特图 / 迭代燃尽 / 30 天 Bug 趋势 / 项目内甘特 Tab |
+| 📊 老板驾驶舱 | 跨项目卡片 / 全公司或个人甘特图 / 迭代燃尽 / 30 天 Bug 趋势 / 项目内甘特 Tab / 审计时间线 |
+| 🔀 代码托管 | 内置 Git 仓库（HTTP smart protocol + PAT 鉴权）/ 代码浏览（分支·提交·diff）/ 提交关联工作项 / Pull Request 评审与合并 |
 
 ## 快速开始
 
@@ -144,6 +145,10 @@ working/
 | M3 通知 + 邮件 | ✅ | NotifyDispatcher + SSE + outbound_emails + mailer worker |
 | M4 甘特图 + 驾驶舱 | ✅ | vue-ganttastic + 老板视图 + 燃尽图 + 项目甘特 |
 | M5 打磨 + 端到端验证 | ✅ | 11 条必测路径全过 + 文档收口 |
+| **v0.1.0 封版** | ✅ | 以上 M0~M5 构成首个正式版本 |
+| v0.2.0 | ✅ | 测试端建设 + 轻量评审流 + 工作流层级化（iter/1~5） |
+| v0.3.0 | ✅ | Excalidraw 画板集成（iter/6） |
+| v0.4.0 | ✅ | 内置 Git Server：仓库托管 + 提交关联 + PR 评审合并（iter/7） |
 
 详细设计：`/home/karl/.claude/plans/bug-toasty-iverson.md`
 
@@ -157,7 +162,6 @@ working/
 - 移动端 App（仅响应式 Web）
 - 报表导出（Excel / PDF）
 - SSO / LDAP
-- audit_logs 审计界面（DB 模型也未建）
 - 文档评论 / @ 提及通知
 
 ## 设计要点 cheatsheet

@@ -44,6 +44,66 @@ pub async fn ensure_schema(db: &DatabaseConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// PR 三表（pull_requests / pr_reviews / pr_comments）建表与索引。
+/// 单独小常量便于单测断言；由 apply_migrations 串入主 migrations 顺序执行。
+pub(crate) const PR_MIGRATIONS: &[&str] = &[
+    r#"CREATE TABLE IF NOT EXISTS pull_requests (
+    id                BIGSERIAL    PRIMARY KEY,
+    org_id            BIGINT       NOT NULL DEFAULT 1,
+    repo_id           BIGINT       NOT NULL REFERENCES repositories(id),
+    number            BIGINT       NOT NULL,
+    title             VARCHAR(255) NOT NULL,
+    description       TEXT,
+    source_branch     VARCHAR(255) NOT NULL,
+    target_branch     VARCHAR(255) NOT NULL,
+    status            VARCHAR(16)  NOT NULL DEFAULT 'open',
+    author_id         BIGINT       NOT NULL REFERENCES users(id),
+    work_item_id      BIGINT       REFERENCES work_items(id),
+    merged_by         BIGINT       REFERENCES users(id),
+    merged_at         TIMESTAMPTZ,
+    merge_commit_sha  VARCHAR(64),
+    created_at        TIMESTAMPTZ  NOT NULL,
+    updated_at        TIMESTAMPTZ  NOT NULL,
+    deleted_at        TIMESTAMPTZ
+)"#,
+    r#"CREATE UNIQUE INDEX IF NOT EXISTS pull_requests_repo_number_uq
+    ON pull_requests(repo_id, number)"#,
+    r#"CREATE INDEX IF NOT EXISTS pull_requests_repo_status_idx
+    ON pull_requests(repo_id, status) WHERE deleted_at IS NULL"#,
+    r#"CREATE INDEX IF NOT EXISTS pull_requests_work_item_idx
+    ON pull_requests(work_item_id) WHERE work_item_id IS NOT NULL"#,
+    r#"CREATE TABLE IF NOT EXISTS pr_reviews (
+    id           BIGSERIAL    PRIMARY KEY,
+    org_id       BIGINT       NOT NULL DEFAULT 1,
+    pr_id        BIGINT       NOT NULL REFERENCES pull_requests(id),
+    reviewer_id  BIGINT       NOT NULL REFERENCES users(id),
+    state        VARCHAR(32)  NOT NULL,
+    body         TEXT,
+    created_at   TIMESTAMPTZ  NOT NULL,
+    updated_at   TIMESTAMPTZ  NOT NULL,
+    deleted_at   TIMESTAMPTZ
+)"#,
+    r#"CREATE INDEX IF NOT EXISTS pr_reviews_pr_time_idx
+    ON pr_reviews(pr_id, created_at DESC)"#,
+    r#"CREATE TABLE IF NOT EXISTS pr_comments (
+    id           BIGSERIAL    PRIMARY KEY,
+    org_id       BIGINT       NOT NULL DEFAULT 1,
+    pr_id        BIGINT       NOT NULL REFERENCES pull_requests(id),
+    author_id    BIGINT       NOT NULL REFERENCES users(id),
+    file_path    VARCHAR(1024),
+    line_number  INTEGER,
+    commit_sha   VARCHAR(64),
+    body         TEXT         NOT NULL,
+    created_at   TIMESTAMPTZ  NOT NULL,
+    updated_at   TIMESTAMPTZ  NOT NULL,
+    deleted_at   TIMESTAMPTZ
+)"#,
+    r#"CREATE INDEX IF NOT EXISTS pr_comments_pr_time_idx
+    ON pr_comments(pr_id, created_at) WHERE deleted_at IS NULL"#,
+    r#"CREATE INDEX IF NOT EXISTS pr_comments_pr_file_idx
+    ON pr_comments(pr_id, file_path) WHERE file_path IS NOT NULL AND deleted_at IS NULL"#,
+];
+
 /// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，
 /// 老库可平滑升级，全部幂等。
 async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
@@ -327,16 +387,63 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
             PRIMARY KEY (drawing_id, target_type, target_id)
         )"#,
         "CREATE INDEX IF NOT EXISTS drawing_links_target_idx ON drawing_links(target_type, target_id)",
+
+        // ============ iter/7 内置 git server（M1：2 表）============
+        r#"CREATE TABLE IF NOT EXISTS repositories (
+            id              BIGSERIAL    PRIMARY KEY,
+            org_id          BIGINT       NOT NULL DEFAULT 1,
+            project_id      BIGINT       NOT NULL REFERENCES projects(id),
+            slug            VARCHAR(64)  NOT NULL,
+            name            VARCHAR(255) NOT NULL,
+            description     TEXT,
+            default_branch  VARCHAR(255) NOT NULL DEFAULT 'main',
+            disk_path       VARCHAR(512) NOT NULL,
+            next_pr_number  BIGINT       NOT NULL DEFAULT 1,
+            created_by      BIGINT       NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ  NOT NULL,
+            updated_at      TIMESTAMPTZ  NOT NULL,
+            deleted_at      TIMESTAMPTZ
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS repositories_project_slug_uq ON repositories(project_id, slug) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS repositories_project_idx ON repositories(project_id) WHERE deleted_at IS NULL",
+        r#"CREATE TABLE IF NOT EXISTS git_access_tokens (
+            id            BIGSERIAL    PRIMARY KEY,
+            org_id        BIGINT       NOT NULL DEFAULT 1,
+            user_id       BIGINT       NOT NULL REFERENCES users(id),
+            name          VARCHAR(255) NOT NULL,
+            token_hash    VARCHAR(255) NOT NULL,
+            token_prefix  VARCHAR(32)  NOT NULL,
+            last_used_at  TIMESTAMPTZ,
+            expires_at    TIMESTAMPTZ,
+            created_at    TIMESTAMPTZ  NOT NULL,
+            updated_at    TIMESTAMPTZ  NOT NULL,
+            deleted_at    TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS git_access_tokens_user_idx ON git_access_tokens(user_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS git_access_tokens_prefix_idx ON git_access_tokens(token_prefix) WHERE deleted_at IS NULL",
+
+        // ============ iter/7 内置 git server（M3 commit↔工作项关联） ============
+        r#"CREATE TABLE IF NOT EXISTS commit_links (
+            id            BIGSERIAL    PRIMARY KEY,
+            org_id        BIGINT       NOT NULL DEFAULT 1,
+            repo_id       BIGINT       NOT NULL REFERENCES repositories(id),
+            commit_sha    VARCHAR(64)  NOT NULL,
+            work_item_id  BIGINT       NOT NULL REFERENCES work_items(id),
+            created_at    TIMESTAMPTZ  NOT NULL
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS commit_links_uq ON commit_links(repo_id, commit_sha, work_item_id)",
+        "CREATE INDEX IF NOT EXISTS commit_links_work_item_idx ON commit_links(work_item_id)",
+        "CREATE INDEX IF NOT EXISTS commit_links_repo_sha_idx ON commit_links(repo_id, commit_sha)",
     ];
 
-    for sql in migrations {
+    for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {
         let stmt = Statement::from_string(backend, sql.to_string());
         db.execute(stmt).await?;
     }
 
     tracing::info!(
         "schema migrations applied ({} statements)",
-        migrations.len()
+        migrations.len() + PR_MIGRATIONS.len()
     );
     Ok(())
 }
@@ -358,6 +465,20 @@ pub async fn seed_initial(db: &DatabaseConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::PR_MIGRATIONS;
+
+    #[test]
+    fn pr_tables_present_in_migrations() {
+        let all = PR_MIGRATIONS.join("\n");
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pull_requests"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_reviews"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_comments"));
+        assert!(all.contains("pull_requests_repo_number_uq"));
+    }
+}
+
 /// 启动时确认上传目录存在。
 pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     let p = Path::new(upload_dir);
@@ -367,5 +488,13 @@ pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     }
     let thumb_dir = std::path::PathBuf::from(upload_dir).join("drawing-thumbnails");
     std::fs::create_dir_all(&thumb_dir)?;
+    // git 裸仓库根目录（与 storage/uploads 同卷管理）。
+    // upload_dir 形如 "./storage/uploads"，其父目录下建 "repos"。
+    let repos_root = Path::new(upload_dir)
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("repos");
+    std::fs::create_dir_all(&repos_root)?;
+    tracing::info!("已确认 git 仓库目录 {}", repos_root.display());
     Ok(())
 }
