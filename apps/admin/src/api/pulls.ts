@@ -1,0 +1,132 @@
+import client from './client'
+import type { FileDiff, CommitItem } from './repos'
+
+export type PrStatus = 'open' | 'merged' | 'closed'
+export type ReviewState = 'approved' | 'changes_requested' | 'commented'
+
+export interface PrListItem {
+  id: number
+  number: number
+  title: string
+  status: PrStatus
+  source_branch: string
+  target_branch: string
+  author_id: number
+  work_item_id: number | null
+  created_at: string
+  updated_at: string
+}
+
+export interface PrListResponse {
+  page: number
+  per_page: number
+  has_more: boolean
+  items: PrListItem[]
+}
+
+export interface ReviewSummaryItem {
+  reviewer_id: number
+  state: ReviewState
+  created_at: string
+}
+
+export interface PrComment {
+  id: number
+  author_id: number
+  file_path: string | null
+  line_number: number | null
+  commit_sha: string | null
+  body: string
+  created_at: string
+}
+
+export interface PrDetail {
+  id: number
+  repo_id: number
+  project_id: number
+  number: number
+  title: string
+  description: string | null
+  source_branch: string
+  target_branch: string
+  status: PrStatus
+  author_id: number
+  work_item_id: number | null
+  work_item_key: string | null
+  merged_by: number | null
+  merged_at: string | null
+  merge_commit_sha: string | null
+  created_at: string
+  updated_at: string
+  reviews: ReviewSummaryItem[]
+  overview_comments: PrComment[]
+}
+
+export interface CreatePrPayload {
+  title: string
+  description?: string
+  source_branch: string
+  target_branch?: string
+  work_item_id?: number
+}
+
+export async function listPulls(
+  repoId: number,
+  q: { status?: PrStatus; page?: number } = {},
+): Promise<PrListResponse> {
+  const { data } = await client.get<PrListResponse>(`/repos/${repoId}/pulls`, { params: q })
+  return data
+}
+
+export async function createPull(repoId: number, payload: CreatePrPayload): Promise<PrListItem> {
+  const { data } = await client.post<PrListItem>(`/repos/${repoId}/pulls`, payload)
+  return data
+}
+
+export async function getPull(prId: number): Promise<PrDetail> {
+  const { data } = await client.get<PrDetail>(`/pulls/${prId}`)
+  return data
+}
+
+export async function updatePull(
+  prId: number,
+  payload: Partial<{ title: string; description: string | null; target_branch: string; status: 'closed' }>,
+): Promise<PrListItem> {
+  const { data } = await client.patch<PrListItem>(`/pulls/${prId}`, payload)
+  return data
+}
+
+export async function listPullCommits(prId: number): Promise<{ commits: CommitItem[] }> {
+  const { data } = await client.get<{ commits: CommitItem[] }>(`/pulls/${prId}/commits`)
+  return data
+}
+
+export async function getPullDiff(
+  prId: number,
+): Promise<{ source_branch: string; target_branch: string; files: FileDiff[] }> {
+  const { data } = await client.get<{ source_branch: string; target_branch: string; files: FileDiff[] }>(
+    `/pulls/${prId}/diff`,
+  )
+  return data
+}
+
+export async function createReview(
+  prId: number,
+  payload: { state: ReviewState; body?: string },
+): Promise<ReviewSummaryItem> {
+  const { data } = await client.post<ReviewSummaryItem>(`/pulls/${prId}/reviews`, payload)
+  return data
+}
+
+export async function listPullComments(prId: number): Promise<PrComment[]> {
+  const { data } = await client.get<PrComment[]>(`/pulls/${prId}/comments`)
+  return data
+}
+
+export async function createComment(
+  prId: number,
+  payload: { body: string; file_path?: string; line_number?: number; commit_sha?: string },
+): Promise<PrComment> {
+  const { data } = await client.post<PrComment>(`/pulls/${prId}/comments`, payload)
+  return data
+}
