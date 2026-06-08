@@ -17,7 +17,7 @@ Worksy AI 首版 = 两块：
 
 - **"零外部依赖"定位的取舍**：Worksy 招牌是「单 Rust 进程 + 单 PG，零外部中间件」。AI 通过 **opt-in 外接** LLM 服务实现，不破坏定位：没配 provider 就禁用「AI 起草」（像 SMTP 没配就停邮件）；可纯本地 Ollama，数据不出内网。核心工作台仍零中间件。
 - **技术底座现成**：后端已有 `reqwest 0.12`（json/rustls）调 LLM；SSE 流式（M3 通知 + 前端 `@microsoft/fetch-event-source`）现成；tokio 异步现成。
-- **同栈借用**：amis-ai 后端也是 Rust + SeaORM，provider/model 配置代码可高度借用；前端 React/TSX 需重写为 Vue3 + Element Plus。
+- **同栈借用**：amis-ai 后端也是 Rust + SeaORM，provider/model 配置代码可高度借用；前端 React/TSX 需重写为 Vue3 + `@/ui`(reka-ui + Tailwind v4，项目自封装组件库，非 Element Plus)。
 
 ## 3. 整体架构与数据流
 
@@ -136,7 +136,7 @@ bootstrap 建这 2 表；不种子数据（由 super_admin 在 UI 配置）。
 
 ## 6. 前端设计（`apps/admin/src/`）
 
-### 6.1 系统设置页（Vue3 + Element Plus 重写 amis-ai 的 React 版）
+### 6.1 系统设置页（Vue3 + `@/ui` 重写 amis-ai 的 React 版，列表用 UiCard 循环）
 - `views/settings/LlmProviders.vue`：供应商表格 + 新建/编辑对话框（name / protocol 单选 / base_url / api_key / is_active）+ 「测试连接」按钮。
 - `views/settings/ModelConfigs.vue`：模型配置表格 + 新建/编辑（task_type / provider 下拉 / model_name / temperature / max_tokens / is_active）。
 - 路由：系统设置区新增「LLM 配置」入口，`super_admin` 可见。
