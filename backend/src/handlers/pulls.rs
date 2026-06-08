@@ -211,6 +211,25 @@ pub(crate) fn latest_review_per_reviewer(
     out
 }
 
+/// 对账判定：source 是否已并入 target（merge_base(target_tip, source_tip) == source_tip）。
+/// 任一分支不存在 / git2 异常 → false（保守不回填）。
+pub fn source_merged_into_target(disk_path: &str, target: &str, source: &str) -> bool {
+    let repo = match git2::Repository::open(disk_path) {
+        Ok(r) => r,
+        Err(_) => return false,
+    };
+    let resolve = |b: &str| -> Option<git2::Oid> {
+        repo.revparse_single(&format!("refs/heads/{b}")).ok().map(|o| o.id())
+    };
+    let (Some(target_oid), Some(source_oid)) = (resolve(target), resolve(source)) else {
+        return false;
+    };
+    match repo.merge_base(target_oid, source_oid) {
+        Ok(base) => base == source_oid,
+        Err(_) => false,
+    }
+}
+
 // ============ 详情 ============
 // GET /api/pulls/:id
 pub async fn get_pull(
@@ -254,6 +273,64 @@ pub async fn get_pull(
         .into_iter()
         .map(Into::into)
         .collect();
+
+    // —— 落库失败对账（spec 5.4.1）：git 已合并但 DB 仍 open 时就地回填 ——
+    let mut pr = pr;
+    if pr.status == STATUS_OPEN {
+        let dp = repo.disk_path.clone();
+        let t2 = pr.target_branch.clone();
+        let s2 = pr.source_branch.clone();
+        let merged = tokio::task::spawn_blocking(move || source_merged_into_target(&dp, &t2, &s2))
+            .await
+            .unwrap_or(false);
+        if merged {
+            // 取 target 当前 tip 作 merge_commit_sha（5.4.1：允许取 target tip）
+            let target_tip = git_merge::rev_parse(&repo.disk_path, &pr.target_branch)
+                .await
+                .unwrap_or_default();
+            let now = crate::utils::time::now();
+            let work_item_id = pr.work_item_id;
+            let mut am: pull_request::ActiveModel = pr.clone().into();
+            am.status = Set(STATUS_MERGED.to_string());
+            if !target_tip.is_empty() {
+                am.merge_commit_sha = Set(Some(target_tip.clone()));
+            }
+            am.merged_at = Set(Some(now));
+            am.updated_at = Set(now);
+            if let Ok(updated) = am.update(&state.db).await {
+                pr = updated;
+            }
+            // 补 review_status 强制写 + commit_links 回填（fire-and-forget，不阻断读详情）
+            let db = state.db.clone();
+            let repo_id = repo.id;
+            let repo_org_id = repo.org_id;
+            let project_id = repo.project_id;
+            let dp2 = repo.disk_path.clone();
+            let target = pr.target_branch.clone();
+            let source = pr.source_branch.clone();
+            tokio::spawn(async move {
+                // review_status 强制写 approved（幂等，绝不走 review_can_transition）
+                if let Some(wi_id) = work_item_id {
+                    if let Ok(Some(wi)) = work_item::Entity::find_by_id(wi_id).one(&db).await {
+                        if wi.review_status.as_deref() != Some(REVIEW_APPROVED) {
+                            let mut wam: work_item::ActiveModel = wi.into();
+                            wam.review_status = Set(Some(REVIEW_APPROVED.to_string()));
+                            wam.updated_at = Set(crate::utils::time::now());
+                            let _ = wam.update(&db).await;
+                        }
+                    }
+                }
+                // commit_links 回填（C9：对账不只补 review_status，也补 commit_links）
+                if let Err(e) = commit_link::parse_and_link_range(
+                    &db, repo_id, repo_org_id, project_id, &dp2, &target, &source,
+                )
+                .await
+                {
+                    tracing::warn!("对账回填 commit_links 失败(忽略): {e}");
+                }
+            });
+        }
+    }
 
     Ok(Json(PrDetail {
         id: pr.id,
@@ -961,6 +1038,7 @@ pub async fn create_comment(
 // ============ merge 集成测试（真实 git 冒烟，无需 PG）============
 #[cfg(test)]
 mod merge_tests {
+    use super::source_merged_into_target;
     use crate::services::git_merge::{self, MergeIdentity, MergeTreeOutcome};
     use std::process::Command as StdCommand;
     use tempfile::TempDir;
@@ -1089,5 +1167,27 @@ mod merge_tests {
         let bogus_old = "0000000000000000000000000000000000000000";
         let res = git_merge::update_ref_cas(&disk, "main", &merge_sha, bogus_old).await;
         assert!(res.is_err(), "stale old sha 应触发 CAS 失败");
+    }
+
+    #[tokio::test]
+    async fn reconcile_detects_merged_via_merge_base() {
+        let (_bare, _work, disk) = seed_repo();
+        let target = git_merge::rev_parse(&disk, "main").await.unwrap();
+        let source = git_merge::rev_parse(&disk, "feature").await.unwrap();
+        let tree = match git_merge::merge_tree(&disk, "main", "feature").await.unwrap() {
+            MergeTreeOutcome::Clean { tree_oid } => tree_oid,
+            _ => panic!("clean"),
+        };
+        let ident = MergeIdentity {
+            name: "x".into(),
+            email: "x@y.z".into(),
+            date: chrono::Utc::now().to_rfc2822(),
+        };
+        let merge_sha =
+            git_merge::commit_tree(&disk, &tree, &target, &source, "m", "b", &ident).await.unwrap();
+        git_merge::update_ref_cas(&disk, "main", &merge_sha, &target).await.unwrap();
+        // 对账判定：source 是否已并入 target
+        assert!(source_merged_into_target(&disk, "main", "feature"), "feature 已并入 main");
+        assert!(!source_merged_into_target(&disk, "main", "bad"), "bad 未并入 main");
     }
 }
