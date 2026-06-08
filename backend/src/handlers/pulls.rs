@@ -2,12 +2,12 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::{middleware::CurrentUser, project_role::ensure_member},
-    entity::{pull_request, repository, work_item},
+    entity::{pr_comment, pr_review, pull_request, repository, work_item},
     error::{ApiError, ApiResult},
     services::{
         audit::{self, AuditEntry},
@@ -15,6 +15,7 @@ use crate::{
         notify::lookup_email,
     },
     state::AppState,
+    utils::time,
 };
 
 const PER_PAGE: u64 = 30;
@@ -110,6 +111,239 @@ pub(crate) async fn load_pr_as_member(
         .ok_or(ApiError::NotFound("repository"))?;
     ensure_member(&state.db, repo.project_id, user).await?;
     Ok((pr, repo))
+}
+
+// ============ 详情 DTO ============
+
+#[derive(Debug, Serialize)]
+pub struct ReviewSummaryItem {
+    pub reviewer_id: i64,
+    pub state: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrCommentView {
+    pub id: i64,
+    pub author_id: i64,
+    pub file_path: Option<String>,
+    pub line_number: Option<i32>,
+    pub commit_sha: Option<String>,
+    pub body: String,
+    pub created_at: String,
+}
+
+impl From<pr_comment::Model> for PrCommentView {
+    fn from(m: pr_comment::Model) -> Self {
+        Self {
+            id: m.id,
+            author_id: m.author_id,
+            file_path: m.file_path,
+            line_number: m.line_number,
+            commit_sha: m.commit_sha,
+            body: m.body,
+            created_at: m.created_at.to_rfc3339(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrDetail {
+    pub id: i64,
+    pub repo_id: i64,
+    pub project_id: i64,
+    pub number: i64,
+    pub title: String,
+    pub description: Option<String>,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub status: String,
+    pub author_id: i64,
+    pub work_item_id: Option<i64>,
+    pub work_item_key: Option<String>,
+    pub merged_by: Option<i64>,
+    pub merged_at: Option<String>,
+    pub merge_commit_sha: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub reviews: Vec<ReviewSummaryItem>,
+    pub overview_comments: Vec<PrCommentView>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdatePrPayload {
+    pub title: Option<String>,
+    pub description: Option<Option<String>>,
+    pub target_branch: Option<String>,
+    pub status: Option<String>,
+}
+
+/// 纯逻辑：输入按 created_at DESC 排好的 (reviewer_id, state, created_at_rfc3339)，
+/// 每个 reviewer 仅保留首次出现（即最新）。保留遇到顺序。
+pub(crate) fn latest_review_per_reviewer(
+    rows: Vec<(i64, String, String)>,
+) -> Vec<ReviewSummaryItem> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (reviewer_id, state, created_at) in rows {
+        if seen.insert(reviewer_id) {
+            out.push(ReviewSummaryItem {
+                reviewer_id,
+                state,
+                created_at,
+            });
+        }
+    }
+    out
+}
+
+// ============ 详情 ============
+// GET /api/pulls/:id
+pub async fn get_pull(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(pr_id): Path<i64>,
+) -> ApiResult<Json<PrDetail>> {
+    let (pr, repo) = load_pr_as_member(&state, pr_id, &user).await?;
+
+    // 关联工作项 key（若有）。
+    let work_item_key = match pr.work_item_id {
+        Some(wid) => work_item::Entity::find_by_id(wid)
+            .one(&state.db)
+            .await?
+            .map(|w| w.key),
+        None => None,
+    };
+
+    // 审批聚合：按 created_at DESC 查，纯函数取每 reviewer 最新。
+    let review_rows = pr_review::Entity::find()
+        .filter(pr_review::Column::PrId.eq(pr.id))
+        .filter(pr_review::Column::DeletedAt.is_null())
+        .order_by_desc(pr_review::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    let reviews = latest_review_per_reviewer(
+        review_rows
+            .into_iter()
+            .map(|r| (r.reviewer_id, r.state, r.created_at.to_rfc3339()))
+            .collect(),
+    );
+
+    // 概览评论：file_path IS NULL。
+    let overview_comments: Vec<PrCommentView> = pr_comment::Entity::find()
+        .filter(pr_comment::Column::PrId.eq(pr.id))
+        .filter(pr_comment::Column::DeletedAt.is_null())
+        .filter(pr_comment::Column::FilePath.is_null())
+        .order_by_asc(pr_comment::Column::CreatedAt)
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect();
+
+    Ok(Json(PrDetail {
+        id: pr.id,
+        repo_id: pr.repo_id,
+        project_id: repo.project_id,
+        number: pr.number,
+        title: pr.title,
+        description: pr.description,
+        source_branch: pr.source_branch,
+        target_branch: pr.target_branch,
+        status: pr.status,
+        author_id: pr.author_id,
+        work_item_id: pr.work_item_id,
+        work_item_key,
+        merged_by: pr.merged_by,
+        merged_at: pr.merged_at.map(|t| t.to_rfc3339()),
+        merge_commit_sha: pr.merge_commit_sha,
+        created_at: pr.created_at.to_rfc3339(),
+        updated_at: pr.updated_at.to_rfc3339(),
+        reviews,
+        overview_comments,
+    }))
+}
+
+// ============ 更新 / 关闭 ============
+// PATCH /api/pulls/:id
+pub async fn update_pull(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(pr_id): Path<i64>,
+    Json(payload): Json<UpdatePrPayload>,
+) -> ApiResult<Json<PrListItem>> {
+    use crate::entity::project_member::{ROLE_OWNER, ROLE_PM};
+    let (pr, repo) = load_pr_as_member(&state, pr_id, &user).await?;
+
+    // 关闭走特殊权限/状态校验。
+    let closing = matches!(payload.status.as_deref(), Some(pull_request::STATUS_CLOSED));
+    if let Some(st) = payload.status.as_deref() {
+        if st != pull_request::STATUS_CLOSED {
+            return Err(ApiError::BadRequest("仅支持把 status 改为 closed".into()));
+        }
+        if pr.status != pull_request::STATUS_OPEN {
+            return Err(ApiError::Conflict("PR 非 open 态，不能关闭"));
+        }
+        // 关闭权限：作者本人 或 ROLE_OWNER/PM，super_admin 放行。
+        let is_author = pr.author_id == user.id;
+        if !is_author && !user.is_super_admin() {
+            crate::auth::project_role::ensure_role_in(
+                &state.db,
+                repo.project_id,
+                &user,
+                &[ROLE_OWNER, ROLE_PM],
+            )
+            .await?;
+        }
+    }
+
+    let now = time::now();
+    let pr_id_v = pr.id;
+    let pr_number = pr.number;
+    let project_id = repo.project_id;
+    let mut am: pull_request::ActiveModel = pr.into();
+    if let Some(t) = payload.title {
+        let t = t.trim().to_string();
+        if t.is_empty() {
+            return Err(ApiError::BadRequest("标题不能为空".into()));
+        }
+        am.title = Set(t);
+    }
+    if let Some(d) = payload.description {
+        am.description = Set(d);
+    }
+    if let Some(tb) = payload.target_branch {
+        let tb = tb.trim().to_string();
+        if tb.is_empty() {
+            return Err(ApiError::BadRequest("目标分支不能为空".into()));
+        }
+        am.target_branch = Set(tb);
+    }
+    if closing {
+        am.status = Set(pull_request::STATUS_CLOSED.to_string());
+    }
+    am.updated_at = Set(now);
+    let updated = am.update(&state.db).await?;
+
+    if closing {
+        audit::log(
+            &state.db,
+            AuditEntry {
+                org_id: user.org_id,
+                actor_id: user.id,
+                action: audit::ACTION_PR_CLOSE,
+                target_type: audit::TARGET_PULL_REQUEST,
+                target_id: pr_id_v,
+                project_id: Some(project_id),
+                summary: format!("关闭 PR #{pr_number}"),
+                before: None,
+                after: None,
+            },
+        )
+        .await;
+    }
+
+    Ok(Json(updated.into()))
 }
 
 // ============ 创建 PR ============
@@ -251,6 +485,27 @@ async fn notify_reviewers_pr_created(
 
 // ============ PR 列表 ============
 // GET /api/repos/:id/pulls?status=&page=
+#[cfg(test)]
+mod tests {
+    use super::latest_review_per_reviewer;
+
+    #[test]
+    fn reviews_keep_latest_per_reviewer() {
+        // 入参按 created_at DESC 排好（handler 用 order_by_desc 查出）。
+        let rows = vec![
+            (10_i64, "approved".to_string(), "2026-06-02T12:00:00+08:00".to_string()),
+            (10, "commented".to_string(), "2026-06-02T11:00:00+08:00".to_string()),
+            (20, "changes_requested".to_string(), "2026-06-02T10:30:00+08:00".to_string()),
+        ];
+        let agg = latest_review_per_reviewer(rows);
+        let r10 = agg.iter().find(|r| r.reviewer_id == 10).unwrap();
+        assert_eq!(r10.state, "approved");
+        let r20 = agg.iter().find(|r| r.reviewer_id == 20).unwrap();
+        assert_eq!(r20.state, "changes_requested");
+        assert_eq!(agg.len(), 2);
+    }
+}
+
 pub async fn list_pulls(
     State(state): State<AppState>,
     user: CurrentUser,
