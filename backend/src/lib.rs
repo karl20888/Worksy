@@ -56,6 +56,23 @@ pub fn build_app(state: AppState) -> Router {
         .route("/search", get(handlers::search::search))
         // audit logs
         .route("/audit-logs", get(handlers::audit::list_audit_logs))
+        // LLM 配置（super_admin）
+        .route(
+            "/llm/providers",
+            get(handlers::llm_admin::list_providers).post(handlers::llm_admin::create_provider),
+        )
+        .route(
+            "/llm/providers/:id",
+            patch(handlers::llm_admin::update_provider).delete(handlers::llm_admin::delete_provider),
+        )
+        .route(
+            "/llm/models",
+            get(handlers::llm_admin::list_models).post(handlers::llm_admin::create_model),
+        )
+        .route(
+            "/llm/models/:id",
+            patch(handlers::llm_admin::update_model).delete(handlers::llm_admin::delete_model),
+        )
         // admin: outbound emails
         .route(
             "/admin/outbound-emails",
