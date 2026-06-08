@@ -506,6 +506,57 @@ mod tests {
     }
 }
 
+// ===== commits / diff =====
+
+#[derive(Debug, Serialize)]
+pub struct PrCommitsResponse {
+    pub commits: Vec<crate::services::repo_browse::CommitSummary>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrDiffResponse {
+    pub source_branch: String,
+    pub target_branch: String,
+    pub files: Vec<crate::services::repo_browse::FileDiff>,
+}
+
+// GET /api/pulls/:id/commits
+pub async fn pull_commits(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(pr_id): Path<i64>,
+) -> ApiResult<Json<PrCommitsResponse>> {
+    let (pr, repo) = load_pr_as_member(&state, pr_id, &user).await?;
+    let disk = repo.disk_path.clone();
+    let (s, t) = (pr.source_branch.clone(), pr.target_branch.clone());
+    let commits = tokio::task::spawn_blocking(move || git_pull::pr_commits(&disk, &s, &t))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(ApiError::Internal)?;
+    Ok(Json(PrCommitsResponse { commits }))
+}
+
+// GET /api/pulls/:id/diff
+pub async fn pull_diff(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(pr_id): Path<i64>,
+) -> ApiResult<Json<PrDiffResponse>> {
+    let (pr, repo) = load_pr_as_member(&state, pr_id, &user).await?;
+    let disk = repo.disk_path.clone();
+    let (s, t) = (pr.source_branch.clone(), pr.target_branch.clone());
+    let (s2, t2) = (s.clone(), t.clone());
+    let files = tokio::task::spawn_blocking(move || git_pull::pr_cumulative_diff(&disk, &s2, &t2))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(ApiError::Internal)?;
+    Ok(Json(PrDiffResponse {
+        source_branch: s,
+        target_branch: t,
+        files,
+    }))
+}
+
 pub async fn list_pulls(
     State(state): State<AppState>,
     user: CurrentUser,

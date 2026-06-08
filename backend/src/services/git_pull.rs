@@ -6,6 +6,7 @@ use sea_orm::{
 use crate::{
     entity::{pull_request, repository},
     error::{ApiError, ApiResult},
+    services::repo_browse::{build_file_diffs, CommitSummary, FileDiff},
     utils::time,
 };
 
@@ -64,6 +65,56 @@ pub async fn create_pull_request(
     let inserted = am.insert(&txn).await?;
     txn.commit().await?;
     Ok(inserted)
+}
+
+/// PR 的提交列表 = `git log target..source`（source 上 target 还没有的提交，拓扑+时间倒序）。
+pub fn pr_commits(
+    disk_path: &str,
+    source_branch: &str,
+    target_branch: &str,
+) -> anyhow::Result<Vec<CommitSummary>> {
+    let repo = git2::Repository::open(disk_path)?;
+    let source_oid = repo
+        .revparse_single(&format!("refs/heads/{source_branch}"))?
+        .peel_to_commit()?
+        .id();
+    let target_oid = repo
+        .revparse_single(&format!("refs/heads/{target_branch}"))?
+        .peel_to_commit()?
+        .id();
+    let mut walk = repo.revwalk()?;
+    walk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL)?;
+    walk.push(source_oid)?;
+    walk.hide(target_oid)?;
+    let mut out = Vec::new();
+    for oid in walk {
+        let oid = oid?;
+        let c = repo.find_commit(oid)?;
+        out.push(CommitSummary::from_commit(&c));
+    }
+    Ok(out)
+}
+
+/// PR 累积 diff = `git diff merge_base(target,source)..source`。
+pub fn pr_cumulative_diff(
+    disk_path: &str,
+    source_branch: &str,
+    target_branch: &str,
+) -> anyhow::Result<Vec<FileDiff>> {
+    let repo = git2::Repository::open(disk_path)?;
+    let source_commit = repo
+        .revparse_single(&format!("refs/heads/{source_branch}"))?
+        .peel_to_commit()?;
+    let target_commit = repo
+        .revparse_single(&format!("refs/heads/{target_branch}"))?
+        .peel_to_commit()?;
+    let base_oid = repo.merge_base(target_commit.id(), source_commit.id())?;
+    let base_tree = repo.find_commit(base_oid)?.tree()?;
+    let source_tree = source_commit.tree()?;
+    let mut opts = git2::DiffOptions::new();
+    opts.context_lines(3);
+    let diff = repo.diff_tree_to_tree(Some(&base_tree), Some(&source_tree), Some(&mut opts))?;
+    Ok(build_file_diffs(&diff)?)
 }
 
 #[cfg(test)]
@@ -127,6 +178,45 @@ mod tests {
         for h in handles { nums.push(h.await.unwrap()); }
         nums.sort();
         assert_eq!(nums, vec![3, 4, 5, 6, 7, 8, 9, 10]);
+    }
+
+    /// 真 git：source 比 target 多 2 个 commit，断言 pr_commits=2、diff 非空。
+    /// 跑：cargo test --lib services::git_pull::tests::pr_commits_and_diff -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn pr_commits_and_diff() {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("r.git");
+        let work = dir.path().join("w");
+        let bs = bare.to_str().unwrap();
+        let ws = work.to_str().unwrap();
+        let run = |args: &[&str], cwd: &str| {
+            let st = Command::new("git").args(args).current_dir(cwd).status().unwrap();
+            assert!(st.success(), "git {:?} 失败", args);
+        };
+        Command::new("git").args(["init", "--bare", bs]).status().unwrap();
+        Command::new("git").args(["clone", bs, ws]).status().unwrap();
+        run(&["config", "user.email", "t@e.com"], ws);
+        run(&["config", "user.name", "t"], ws);
+        std::fs::write(work.join("a.txt"), "base\n").unwrap();
+        run(&["add", "."], ws);
+        run(&["commit", "-m", "base"], ws);
+        run(&["branch", "-M", "main"], ws);
+        run(&["push", "origin", "main"], ws);
+        run(&["checkout", "-b", "feature"], ws);
+        std::fs::write(work.join("b.txt"), "f1\n").unwrap();
+        run(&["add", "."], ws);
+        run(&["commit", "-m", "BE-1 feat1"], ws);
+        std::fs::write(work.join("c.txt"), "f2\n").unwrap();
+        run(&["add", "."], ws);
+        run(&["commit", "-m", "feat2"], ws);
+        run(&["push", "origin", "feature"], ws);
+
+        let commits = super::pr_commits(bs, "feature", "main").unwrap();
+        assert_eq!(commits.len(), 2, "source 相对 target 应有 2 个提交");
+        let diff = super::pr_cumulative_diff(bs, "feature", "main").unwrap();
+        assert!(!diff.is_empty(), "累积 diff 不应为空");
     }
 
     /// 造一个 project，owner_id 用传入 user。字段对齐 entity/project.rs（owner_id NOT NULL、
