@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { GitPullRequest, MessageSquare, Check } from 'lucide-vue-next'
+import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle } from 'lucide-vue-next'
 import { DiffView, DiffModeEnum } from '@git-diff-view/vue'
 import '@git-diff-view/vue/styles/diff-view.css'
-import { UiButton, UiTextarea, toast } from '@/ui'
+import { UiButton, UiTextarea, UiDialog, UiBadge, toast } from '@/ui'
 import {
   getPull, listPullCommits, getPullDiff, createReview, listPullComments, createComment,
+  mergePull, type MergeConflictError,
   type PrDetail as PrDetailDto, type PrComment, type ReviewState,
 } from '@/api/pulls'
 import type { CommitItem, FileDiff } from '@/api/repos'
@@ -125,6 +126,32 @@ function toDiffData(f: FileDiff) {
 }
 
 onMounted(reload)
+
+// ── 合并区交互态（M5）────────────────────────────────────────
+const merging = ref(false)
+const conflictFiles = ref<string[]>([])
+const showConflict = ref(false)
+
+async function onMerge() {
+  merging.value = true
+  try {
+    const res = await mergePull(pull.value!.id)
+    toast.success('合并成功')
+    if (res.work_item_review_approved) {
+      toast.success('关联工作项已标记代码评审通过')
+    }
+    await reload()
+  } catch (e) {
+    const conflict = e as MergeConflictError
+    if (conflict && conflict.kind === 'conflict') {
+      conflictFiles.value = conflict.files
+      showConflict.value = true
+    }
+    // 其它错误已由 client 拦截器 toast，无需重复
+  } finally {
+    merging.value = false
+  }
+}
 </script>
 
 <template>
@@ -196,8 +223,59 @@ onMounted(reload)
         </div>
       </div>
 
-      <!-- 合并按钮：M5 接入，本期占位 disabled -->
-      <UiButton disabled title="合并功能见 M5">合并（M5）</UiButton>
+      <!-- 合并区（M5） -->
+      <div class="mt-4 rounded-lg border border-slate-200 p-4">
+        <template v-if="pull.status === 'open'">
+          <div v-if="hasChangesRequested" class="mb-2 flex items-center gap-1 text-sm text-amber-600">
+            <AlertTriangle :size="16" />
+            <span>有评审要求修改，请确认后再合并</span>
+          </div>
+          <UiButton
+            v-if="canWrite"
+            variant="primary"
+            :loading="merging"
+            @click="onMerge"
+          >
+            <GitMerge :size="16" class="mr-1" />
+            合并 PR
+          </UiButton>
+          <p v-else class="text-sm text-slate-500">仅开发及以上角色可合并</p>
+        </template>
+        <template v-else-if="pull.status === 'merged'">
+          <div class="flex items-center gap-2 text-sm text-violet-600">
+            <GitMerge :size="16" />
+            <span>已合并</span>
+            <code v-if="pull.merge_commit_sha" class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+              {{ pull.merge_commit_sha.slice(0, 8) }}
+            </code>
+          </div>
+        </template>
+        <template v-else>
+          <UiBadge variant="ghost">已关闭</UiBadge>
+        </template>
+      </div>
+
+      <!-- 冲突对话框 -->
+      <UiDialog
+        :open="showConflict"
+        title="存在合并冲突"
+        @update:open="showConflict = $event"
+      >
+        <div class="space-y-3 text-sm">
+          <p class="text-slate-600">以下文件存在冲突，请在本地解决后 push 到源分支再合并：</p>
+          <ul class="max-h-48 overflow-auto rounded bg-slate-50 p-2 font-mono text-xs">
+            <li v-for="f in conflictFiles" :key="f" class="text-rose-600">{{ f }}</li>
+          </ul>
+          <pre class="rounded bg-slate-900 p-3 text-xs text-slate-100">git fetch origin
+git checkout {{ pull.source_branch }}
+git merge origin/{{ pull.target_branch }}
+# 解决冲突后
+git push origin {{ pull.source_branch }}</pre>
+        </div>
+        <template #footer>
+          <UiButton variant="ghost" @click="showConflict = false">知道了</UiButton>
+        </template>
+      </UiDialog>
     </section>
 
     <!-- Commits -->

@@ -1,4 +1,5 @@
 import client from './client'
+import type { AxiosError } from 'axios'
 import type { FileDiff, CommitItem } from './repos'
 
 export type PrStatus = 'open' | 'merged' | 'closed'
@@ -129,4 +130,33 @@ export async function createComment(
 ): Promise<PrComment> {
   const { data } = await client.post<PrComment>(`/pulls/${prId}/comments`, payload)
   return data
+}
+
+export interface MergeResult {
+  status: 'merged'
+  merge_commit_sha: string
+  work_item_review_approved: boolean
+}
+
+export interface MergeConflictError {
+  kind: 'conflict'
+  files: string[]
+}
+
+/** 合并 PR。冲突时抛 { kind:'conflict', files } 供调用方弹专门对话框。 */
+export async function mergePull(prId: number): Promise<MergeResult> {
+  try {
+    const { data } = await client.post<MergeResult>(`/pulls/${prId}/merge`)
+    return data
+  } catch (e) {
+    const err = e as AxiosError<{ code?: string; details?: { conflict_files?: string[] } }>
+    if (err.response?.status === 409 && err.response.data?.code === 'MERGE_CONFLICT') {
+      const conflict: MergeConflictError = {
+        kind: 'conflict',
+        files: err.response.data.details?.conflict_files ?? [],
+      }
+      throw conflict
+    }
+    throw e
+  }
 }
