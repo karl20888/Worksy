@@ -47,12 +47,34 @@ pub struct WorkItemDraft {
     pub description: Option<String>,
     #[serde(default)]
     pub priority: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_string_or_array")]
     pub acceptance_criteria: Option<String>,
     #[serde(default)]
     pub story_point: Option<serde_json::Value>,
     #[serde(default)]
     pub extras: Option<serde_json::Value>,
+}
+
+/// acceptance_criteria 等字段可能被模型输出成数组(多条 Given-When-Then)或字符串，统一成字符串。
+fn de_string_or_array<'de, D>(d: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|val| match val {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Array(arr) => {
+            let joined = arr
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            (!joined.is_empty()).then_some(joined)
+        }
+        serde_json::Value::Null => None,
+        other => Some(other.to_string()),
+    }))
 }
 
 /// 抠出 ```json ... ``` 之间内容。
@@ -165,5 +187,21 @@ mod tests {
         let d: WorkItemDraft = serde_json::from_str(j).unwrap();
         assert_eq!(d.item_type, "bug");
         assert_eq!(d.priority.as_deref(), Some("p1"));
+    }
+
+    #[test]
+    fn acceptance_criteria_accepts_array_and_string() {
+        // 真实 qwen3 会把 acceptance_criteria 输出成数组(多条 GWT)，应被拼成字符串
+        let j = r#"{"type":"story","title":"登录","acceptance_criteria":["Given A\nWhen B\nThen C","Given D\nWhen E\nThen F"]}"#;
+        let d: WorkItemDraft = serde_json::from_str(j).unwrap();
+        let ac = d.acceptance_criteria.as_deref().unwrap();
+        assert!(ac.contains("Given A") && ac.contains("Given D"));
+        // 字符串形式也正常
+        let d2: WorkItemDraft =
+            serde_json::from_str(r#"{"type":"story","title":"x","acceptance_criteria":"Given X"}"#).unwrap();
+        assert_eq!(d2.acceptance_criteria.as_deref(), Some("Given X"));
+        // 缺省也正常
+        let d3: WorkItemDraft = serde_json::from_str(r#"{"type":"task","title":"y"}"#).unwrap();
+        assert_eq!(d3.acceptance_criteria, None);
     }
 }
