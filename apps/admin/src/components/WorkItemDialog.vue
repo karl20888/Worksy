@@ -10,10 +10,12 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  Sparkles,
   Trash2,
   UploadCloud,
   X,
 } from 'lucide-vue-next'
+import { streamWorkItemDraft, type DraftResult } from '@/api/ai'
 
 import RichEditor from '@/components/rich/RichEditor.vue'
 import { useProjectStore } from '@/stores/project'
@@ -150,6 +152,46 @@ const form = reactive({
   browser: '' as string,
   origin_test_case_id: null as number | null,
 })
+
+const aiInput = ref('')
+const aiPreview = ref('')
+const aiLoading = ref(false)
+
+function applyDraft(d: DraftResult) {
+  if (d.type && ['story', 'task', 'bug'].includes(d.type)) form.type = d.type as WorkItemType
+  if (d.title) form.title = d.title
+  form.description = d.description ?? ''
+  if (d.priority && ['p0', 'p1', 'p2', 'p3'].includes(d.priority)) form.priority = d.priority as WorkItemPriority
+  form.acceptance_criteria = d.acceptance_criteria ?? ''
+  if (d.story_point != null) {
+    const sp = Number(d.story_point)
+    if ([1, 2, 3, 5, 8, 13, 21].includes(sp)) form.story_point = sp
+  }
+  if (d.type === 'bug' && d.extras) {
+    form.severity = d.extras.severity ?? ''
+    form.reproduce_steps = d.extras.reproduce_steps ?? ''
+  }
+}
+
+async function onAiDraft() {
+  const input = aiInput.value.trim()
+  if (!input) { toast.warning('先用一句话描述你想做什么'); return }
+  const projectId = Number(route.params.id)
+  aiLoading.value = true
+  aiPreview.value = ''
+  try {
+    await streamWorkItemDraft(
+      { input, project_id: projectId, type: form.type },
+      {
+        onDelta: (t) => { aiPreview.value += t },
+        onResult: (d) => { applyDraft(d); toast.success('已生成草稿，请审阅后保存') },
+        onError: (m) => toast.error(`起草失败：${m}`),
+      },
+    )
+  } finally {
+    aiLoading.value = false
+  }
+}
 
 /** 源自测试用例（仅当 form.origin_test_case_id 非空时加载） */
 const originTc = ref<TestCase | null>(null)
@@ -739,6 +781,26 @@ const openProxy = computed({
             <span class="truncate flex-1 text-[var(--color-text)]" :title="parentSnapshot.title">
               {{ parentSnapshot.title }}
             </span>
+          </div>
+
+          <div
+            v-if="!isEdit"
+            class="mb-4 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-3 space-y-2"
+          >
+            <div class="flex items-center gap-2 text-sm font-medium text-[var(--color-text)]">
+              <Sparkles :size="15" class="text-[var(--color-primary)]" /> AI 起草
+            </div>
+            <UiTextarea v-model="aiInput" :rows="2" placeholder="用一句话描述需求，AI 帮你补全标题/描述/验收标准…" />
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-[var(--color-text-faint)]">生成后可自由修改再保存</span>
+              <UiButton size="sm" variant="primary" :loading="aiLoading" @click="onAiDraft">
+                <Sparkles :size="13" /> 生成草稿
+              </UiButton>
+            </div>
+            <div
+              v-if="aiPreview"
+              class="text-xs text-[var(--color-text-faint)] whitespace-pre-wrap border-t border-[var(--color-border)] pt-2"
+            >{{ aiPreview }}</div>
           </div>
 
           <div class="grid gap-3 grid-cols-3">
