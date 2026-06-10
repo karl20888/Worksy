@@ -104,7 +104,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `projects` — `key (unique 2-6 大写字母) / next_work_item_seq`（事务原子 +1）
 - `project_members` — 复合主键 `(project_id, user_id)`，6 种项目角色
 - `iterations` — 项目下的迭代/Sprint
-- `work_items` — 单表 + `type (requirement/task/bug)` + `extras` JSONB（Bug 装 severity 等）
+- `work_items` — 单表 + `type (story/task/bug)` + `extras` JSONB（Bug 装 severity 等）；父子层级 Epic→Story→Task/Bug
 - `documents` / `document_revisions` — 目录树 + Markdown（`kind: doc | folder`）+ 显式版本快照
 - `attachments` — 工作项 / 文档附件，本地文件存储
 - `notifications` — 站内通知，`payload` JSONB
@@ -151,7 +151,7 @@ Git Server（iter/7，v0.4.0）：
 
 ### Admin Dashboard
 
-- `src/main.ts` — 挂载 Element Plus（含 zh-CN 语言包）+ Pinia + router
+- `src/main.ts` — 挂载 `@/ui`(reka-ui + Tailwind v4 自封装组件库) + Pinia + router
 - `src/router/index.ts` — `/auth/*` 公开，其余强制登录；项目内嵌 7 个子路由
 - `src/stores/auth.ts` — token 持久化 localStorage(`worksy_token`)
 - `src/stores/project.ts` — 当前项目 + 成员 + 迭代缓存

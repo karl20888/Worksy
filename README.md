@@ -12,7 +12,7 @@
 | 后台任务 | Tokio（无独立 worker 进程） |
 | 通知 | SSE 长连接 + DB 持久化（`broadcast::Sender` 内存广播） |
 | 邮件 | `outbound_emails` 出站表 + Tokio 扫表 worker + lettre SMTP + 指数退避 |
-| 前端 | Vue 3.5 · Vite 5 · Element Plus 2 · Pinia 2 · vue-router 4 · TypeScript 5 |
+| 前端 | Vue 3.5 · Vite 5 · reka-ui + Tailwind v4（@/ui 自封装） · Pinia 2 · vue-router 4 · TypeScript 5 |
 | 富文本 | md-editor-v3 |
 | 甘特图 | vue-ganttastic 2 |
 | 图表 | chart.js 4 + vue-chartjs 5 |
@@ -28,6 +28,7 @@
 | 📚 文档与附件 | 文档目录树 + Markdown 编辑 / 显式版本快照 / 历史预览与回灌 / 工作项与文档附件上传下载 |
 | 🔔 通知与邮件 | SSE 实时推送 / 站内通知中心 / 出站邮件队列（pending / sent / failed / dead）/ 指数退避重试 |
 | 📊 老板驾驶舱 | 跨项目卡片 / 全公司或个人甘特图 / 迭代燃尽 / 30 天 Bug 趋势 / 项目内甘特 Tab / 审计时间线 |
+| 🤖 AI 辅助 | 工作项智能起草（一句话→流式生成结构化草稿填表）；LLM 供应商/模型可配置（双协议 openai/anthropic，可纯本地 Ollama） |
 | 🔀 代码托管 | 内置 Git 仓库（HTTP smart protocol + PAT 鉴权）/ 代码浏览（分支·提交·diff）/ 提交关联工作项 / Pull Request 评审与合并 |
 
 ## 快速开始
