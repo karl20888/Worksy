@@ -27,6 +27,16 @@ pub async fn select_for_work_item_draft(db: &DatabaseConnection) -> Result<LlmDe
     ))
 }
 
+/// 需求拆解入口：task_type=work_item_breakdown。
+pub async fn select_for_breakdown(db: &DatabaseConnection) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, model_config::TASK_WORK_ITEM_BREAKDOWN).await? {
+        return Ok(d);
+    }
+    Err(ApiError::BadRequest(
+        "未配置可用的拆解 LLM：请在「系统设置 → 模型配置」给 task_type=work_item_breakdown 绑定一个启用的供应商和模型".into(),
+    ))
+}
+
 /// 取某 task_type 下首个启用配置 + 其启用的供应商。任一缺失/停用 → None。
 async fn fetch_default(
     db: &DatabaseConnection,
@@ -121,5 +131,29 @@ mod tests {
             .filter(model_config::Column::TaskType.eq("work_item_draft"))
             .exec(&db).await.unwrap();
         assert!(select_for_work_item_draft(&db).await.is_err());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    async fn breakdown_picks_active_binding() {
+        let db = db().await;
+        model_config::Entity::delete_many()
+            .filter(model_config::Column::TaskType.eq("work_item_breakdown"))
+            .exec(&db).await.unwrap();
+        let now = time::now();
+        let p = llm_provider::ActiveModel {
+            org_id: Set(1), name: Set(format!("bd-{}", uuid::Uuid::new_v4().simple())),
+            base_url: Set("https://api.test/v1".into()), api_key: Set("sk-x".into()),
+            protocol: Set("openai".into()), is_active: Set(true),
+            created_at: Set(now), updated_at: Set(now), deleted_at: Set(None), ..Default::default()
+        }.insert(&db).await.unwrap();
+        model_config::ActiveModel {
+            org_id: Set(1), task_type: Set("work_item_breakdown".into()), provider_id: Set(p.id),
+            model_name: Set("m1".into()), temperature: Set(0.7), max_tokens: Set(Some(2048)),
+            is_active: Set(true), created_at: Set(now), updated_at: Set(now), deleted_at: Set(None), ..Default::default()
+        }.insert(&db).await.unwrap();
+        let d = select_for_breakdown(&db).await.unwrap();
+        assert_eq!(d.provider_id, p.id);
     }
 }

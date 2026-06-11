@@ -38,7 +38,8 @@ impl Related<super::llm_provider::Entity> for Entity {
 impl ActiveModelBehavior for ActiveModel {}
 
 pub const TASK_WORK_ITEM_DRAFT: &str = "work_item_draft";
-pub const ALL_TASK_TYPES: &[&str] = &[TASK_WORK_ITEM_DRAFT];
+pub const TASK_WORK_ITEM_BREAKDOWN: &str = "work_item_breakdown";
+pub const ALL_TASK_TYPES: &[&str] = &[TASK_WORK_ITEM_DRAFT, TASK_WORK_ITEM_BREAKDOWN];
 
 pub fn is_valid_task_type(t: &str) -> bool {
     ALL_TASK_TYPES.contains(&t)
