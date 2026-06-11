@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod admin;
 pub mod attachments;
 pub mod audit;
@@ -11,6 +12,7 @@ pub mod git_http;
 pub mod git_tokens;
 pub mod health;
 pub mod iterations;
+pub mod llm_admin;
 pub mod members;
 pub mod notifications;
 pub mod projects;

@@ -121,11 +121,13 @@ pub fn pr_cumulative_diff(
 mod tests {
     use super::*;
     use sea_orm::Database;
+    use serial_test::serial;
 
     /// 取号单调递增 + 并发安全。需本地 PG（docker compose up -d）。
     /// 跑：DATABASE_URL=... cargo test --lib services::git_pull::tests::pr_number_monotonic -- --ignored --nocapture
     #[tokio::test]
     #[ignore]
+    #[serial]
     async fn pr_number_monotonic() {
         let url = std::env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgres://worksy:worksy@127.0.0.1:5434/worksy".into());

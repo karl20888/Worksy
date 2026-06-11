@@ -84,30 +84,46 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `db.rs` — SeaORM `DatabaseConnection` 池
 - `state.rs` — `AppState { db, config, notifier }`，注入所有 handler
 - `error.rs` — 统一 `ApiError → IntoResponse`：`{ code, message, details }` JSON
-- `bootstrap.rs` — 启动时建 11 张表 + 种子 + 上传目录
+- `bootstrap.rs` — 启动时建 24 张表（实体 create_table + PR/git 迁移）+ 种子 + 上传目录
 - `services/notify.rs` — `NotifyDispatcher`（DB 入库 + 出站邮件 + 内存 broadcast 三合一）
 - `workers/mailer.rs` — Tokio 后台扫表 + lettre SMTP + 指数退避
 
 **目录约定**：
 - `entity/` — SeaORM `DeriveEntityModel` 实体（一表一文件）
 - `handlers/` — HTTP 处理器（薄，调 services 编排）
-- `services/` — 业务编排层（notify + 后续 audit）
+- `services/` — 业务编排层（notify / audit / commit_link / git_*：仓库·PAT·传输·浏览·合并）
 - `workers/` — Tokio 后台任务（mailer + 后续可加更多）
 - `auth/` — `jwt.rs` + `password.rs` + `middleware.rs`（`CurrentUser` 提取器）+ `project_role.rs`（成员/角色门槛）
 - `utils/` — 通用工具（`time::now()` 默认 Asia/Shanghai 时区）
 
-**已实现实体（11 张表）**：
+**已实现实体（24 张表，一表一文件）**：
+
+核心（M0~M5）：
 - `organizations` — 多租户预留（MVP 仅 1 条）
 - `users` — `system_role: super_admin | member`
 - `projects` — `key (unique 2-6 大写字母) / next_work_item_seq`（事务原子 +1）
 - `project_members` — 复合主键 `(project_id, user_id)`，6 种项目角色
 - `iterations` — 项目下的迭代/Sprint
-- `work_items` — 单表 + `type (requirement/task/bug)` + `extras` JSONB（Bug 装 severity 等）
-- `documents` — 目录树 + Markdown，`kind: doc | folder`
-- `document_revisions` — 显式 save_revision 时存的版本快照
+- `work_items` — 单表 + `type (story/task/bug)` + `extras` JSONB（Bug 装 severity 等）；父子层级 Epic→Story→Task/Bug
+- `documents` / `document_revisions` — 目录树 + Markdown（`kind: doc | folder`）+ 显式版本快照
 - `attachments` — 工作项 / 文档附件，本地文件存储
 - `notifications` — 站内通知，`payload` JSONB
 - `outbound_emails` — 出站邮件队列，`status: pending|sent|failed|dead`
+
+协作扩展（iter/1~5，v0.2.0）：
+- `work_item_links` — 工作项关系（blocks/relates_to/parent_of/duplicates）
+- `comments` — 多态评论（work_item/document）+ `mentioned_user_ids` @ 提及（JSONB）
+- `test_cases` — 测试用例，1:N 必挂 `story_id` + `review_status` 用例评审
+- `audit_logs` — 操作审计（actor/action/target_type/target_id）
+
+画板（iter/6，v0.3.0）：
+- `drawings` / `drawing_revisions` / `drawing_links` — Excalidraw 画板 + 快照 + 多态关联（仅放行 work_item）
+
+Git Server（iter/7，v0.4.0）：
+- `repositories` — 仓库元数据，裸仓库 `storage/repos/{key}/{slug}.git` + `next_pr_number`
+- `git_access_tokens` — PAT（推拉 basic auth + 过期）
+- `commit_links` — commit↔工作项关联（push 钩子 revwalk 写入）
+- `pull_requests` / `pr_reviews` / `pr_comments` — PR + 审批 + 行内/概览评论
 
 **主要接口（前缀 `/api`）**：
 
@@ -122,12 +138,20 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 | Documents | `GET/POST /projects/:id/documents`、`GET/PATCH/DELETE /documents/:id`、`GET /documents/:id/revisions`、`GET /document-revisions/:id` |
 | Attachments | `GET/POST /attachments?target_type=&target_id=`、`DELETE /attachments/:id`、`GET /attachments/:id/download` |
 | Notifications | `GET /notifications`、`GET /notifications/unread-count`、`POST /notifications/read`、`GET /notifications/stream` (SSE) |
-| Dashboard | `GET /dashboard/overview`、`GET /dashboard/gantt?scope=`、`GET /dashboard/burndown?iteration_id=`、`GET /dashboard/bug-trend?project_id=` |
+| Comments | `GET/POST /comments?target_type=&target_id=`、`PATCH/DELETE /comments/:id`（多态评论 + @ 提及） |
+| Test Cases | `GET/POST /projects/:id/test-cases`、`GET/PATCH/DELETE /test-cases/:id` |
+| Drawings | `GET/POST /projects/:id/drawings`、`GET/PATCH/DELETE /drawings/:id`、`GET /drawings/:id/revisions` |
+| Repos | `GET/POST /projects/:id/repos`、`GET/DELETE /repos/:id`、浏览 `/repos/:id/{branches,commits,commits/:sha,tree,blob}` |
+| Git Smart HTTP | `/git/:project_key/:repo_slug/{info/refs,git-upload-pack,git-receive-pack}`（PAT basic auth） |
+| Git Tokens | `GET/POST /git-tokens`、`DELETE /git-tokens/:id`（PAT 签发/吊销） |
+| Pull Requests | `GET/POST /projects/:id/pulls`、`GET/PATCH /pulls/:id`、`/pulls/:id/{commits,diff,reviews,comments,merge}` |
+| Audit | `GET /audit-logs`（操作审计，按 actor/action/target 过滤） |
+| Dashboard | `GET /dashboard/{overview,gantt,burndown,bug-trend,velocity}`（带 scope/iteration_id/project_id 参数） |
 | Health | `GET /health` |
 
 ### Admin Dashboard
 
-- `src/main.ts` — 挂载 Element Plus（含 zh-CN 语言包）+ Pinia + router
+- `src/main.ts` — 挂载 `@/ui`(reka-ui + Tailwind v4 自封装组件库) + Pinia + router
 - `src/router/index.ts` — `/auth/*` 公开，其余强制登录；项目内嵌 7 个子路由
 - `src/stores/auth.ts` — token 持久化 localStorage(`worksy_token`)
 - `src/stores/project.ts` — 当前项目 + 成员 + 迭代缓存
@@ -137,7 +161,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 **关键视图**：
 - 工作台 `/` — 三大数字 + 分配给我（未完成）+ 最近通知
 - 项目 `/projects` — 项目卡片列表 + 新建对话框
-- 项目空间 `/projects/:id/{overview,board,list,iterations,gantt,docs,members}` — 7 Tab
+- 项目空间 `/projects/:id/{overview,board,list,iterations,test-cases,docs,drawings,code,gantt,members,activity}` — 11 Tab（含代码托管 / 画板 / 测试用例 / 审计活动）
 - 老板驾驶舱 `/dashboard/{overview,gantt,burndown}` — 跨项目卡片 + 全公司/我经办甘特 + 燃尽与 Bug 趋势
 
 **通用组件**：
@@ -163,6 +187,11 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - ✅ **M4 甘特图 + 驾驶舱** — vue-ganttastic/chart.js/4 个聚合接口/3 个老板视图 + 项目内甘特 Tab
 - ✅ **M5 打磨与验收** — 11 条必测路径全过（详见 README）
 
+> 以上 M0~M5 构成首个封版 **v0.1.0**；其后按版本迭代：
+> - ✅ **v0.2.0**（iter/1~5）— 测试端建设 + 轻量评审流 + 工作流层级化
+> - ✅ **v0.3.0**（iter/6）— Excalidraw 画板集成
+> - ✅ **v0.4.0**（iter/7）— 内置 Git Server：仓库托管 + 提交关联 + PR 评审合并
+
 ## MVP 显式不做
 
-实时多人协作编辑、工作流可配置、自定义字段、SSO/LDAP、钉钉/飞书集成、多租户 UI、移动端 App、报表导出、audit_logs UI、文档评论 @ 提及。
+实时多人协作编辑、工作流可配置、自定义字段、SSO/LDAP、钉钉/飞书集成、多租户 UI、移动端 App、报表导出。

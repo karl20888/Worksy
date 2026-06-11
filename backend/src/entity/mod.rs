@@ -9,6 +9,8 @@ pub mod drawing_link;
 pub mod drawing_revision;
 pub mod git_access_token;
 pub mod iteration;
+pub mod llm_provider;
+pub mod model_config;
 pub mod notification;
 pub mod organization;
 pub mod outbound_email;

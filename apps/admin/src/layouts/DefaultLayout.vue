@@ -9,6 +9,8 @@ import {
   LogOut,
   Search,
   KeyRound,
+  Cpu,
+  Boxes,
   type LucideProps,
 } from 'lucide-vue-next'
 import {
@@ -165,6 +167,26 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
               >
                 <KeyRound :size="14" />
                 Git 令牌
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="auth.user?.system_role === 'super_admin'"
+                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
+                       cursor-pointer outline-none select-none
+                       data-[highlighted]:bg-[var(--color-surface-soft)]"
+                @select="router.push({ name: 'llm-providers' })"
+              >
+                <Cpu :size="14" />
+                LLM 供应商
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="auth.user?.system_role === 'super_admin'"
+                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
+                       cursor-pointer outline-none select-none
+                       data-[highlighted]:bg-[var(--color-surface-soft)]"
+                @select="router.push({ name: 'llm-models' })"
+              >
+                <Boxes :size="14" />
+                模型配置
               </DropdownMenuItem>
               <DropdownMenuItem
                 class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]

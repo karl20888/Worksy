@@ -6,8 +6,9 @@ use std::path::Path;
 
 use crate::{
     entity::{
-        attachment, audit_log, comment, document, document_revision, iteration, notification,
-        organization, outbound_email, project, project_member, user, work_item, work_item_link,
+        attachment, audit_log, comment, document, document_revision, iteration, llm_provider,
+        model_config, notification, organization, outbound_email, project, project_member, user,
+        work_item, work_item_link,
     },
     utils::time,
 };
@@ -33,6 +34,8 @@ pub async fn ensure_schema(db: &DatabaseConnection) -> anyhow::Result<()> {
         schema.create_table_from_entity(comment::Entity),
         schema.create_table_from_entity(audit_log::Entity),
         schema.create_table_from_entity(work_item_link::Entity),
+        schema.create_table_from_entity(llm_provider::Entity),
+        schema.create_table_from_entity(model_config::Entity),
     ];
 
     for mut stmt in entities {

@@ -5,5 +5,7 @@ pub mod git_pull;
 pub mod git_merge;
 pub mod git_repo_admin;
 pub mod git_transport;
+pub mod llm_client;
+pub mod llm_selector;
 pub mod notify;
 pub mod repo_browse;
