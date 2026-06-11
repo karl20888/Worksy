@@ -170,6 +170,151 @@ pub async fn work_item_draft(
     Ok(Sse::new(ReceiverStream::new(rx)))
 }
 
+const SYSTEM_PROMPT_BREAKDOWN: &str = r#"你是 Worksy 的「需求拆解助手」。把一个用户故事(Story)拆成若干可执行的开发任务(task)或缺陷(bug)。
+输入：Story 标题+描述（+可选拆解提示）。
+输出规则：
+1. 每行输出一个完整 JSON 对象(JSONL)，代表一个子任务。
+2. 不要数组、不要 markdown 代码块、不要解释/编号，只有一行行 JSON。
+3. 字段：type("task"|"bug") / title(≤30字) / description(markdown) / priority(p0-p3,默认p2) / story_point(1/2/3/5/8/13/21,可选)。
+4. 拆成 3-8 条，粒度适中(每条独立可交付)。全程中文。"#;
+
+#[derive(Deserialize)]
+pub struct BreakdownRequest {
+    pub story_id: i64,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+/// 一条拆解子任务（全字段容错，吸取 iter/8 教训）。
+#[derive(Serialize, Deserialize)]
+pub struct SubTaskDraft {
+    #[serde(rename = "type")]
+    pub item_type: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub story_point: Option<serde_json::Value>,
+}
+
+/// 解析 JSONL 一行：空行/markdown 围栏行/坏 json 跳过；type 非 task/bug 归 task；空标题跳过。
+fn parse_subtask_line(line: &str) -> Option<SubTaskDraft> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with("```") {
+        return None;
+    }
+    let mut d: SubTaskDraft = serde_json::from_str(line).ok()?;
+    if d.title.trim().is_empty() {
+        return None;
+    }
+    if d.item_type != "task" && d.item_type != "bug" {
+        d.item_type = "task".to_string();
+    }
+    Some(d)
+}
+
+pub async fn work_item_breakdown(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<BreakdownRequest>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    // 取 Story，确认存在、未删、是 story，并据其 project_id 做成员校验
+    let story = crate::entity::work_item::Entity::find_by_id(body.story_id)
+        .one(&state.db)
+        .await?
+        .filter(|w| w.deleted_at.is_none())
+        .ok_or_else(|| ApiError::NotFound("Story 不存在".into()))?;
+    if story.r#type != "story" {
+        return Err(ApiError::BadRequest("只能拆解 Story 类型的工作项".into()));
+    }
+    crate::auth::project_role::ensure_member(&state.db, story.project_id, &user).await?;
+
+    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
+
+    tokio::spawn(async move {
+        let decision = match llm_selector::select_for_breakdown(&state.db).await {
+            Ok(d) => d,
+            Err(e) => {
+                let _ = tx.send(Ok(Event::default().event("error").data(e.to_string()))).await;
+                return;
+            }
+        };
+
+        let hint_line = body.hint.as_deref().filter(|s| !s.trim().is_empty())
+            .map(|h| format!("\n拆解提示：{h}")).unwrap_or_default();
+        let user_msg = format!(
+            "Story：{}\n描述：{}{}",
+            story.title,
+            story.description.as_deref().unwrap_or(""),
+            hint_line
+        );
+
+        let (tok_tx, mut tok_rx) = mpsc::channel::<String>(64);
+        let http = reqwest::Client::new();
+        let dec = decision.clone();
+        let umsg = user_msg.clone();
+        tokio::spawn(async move {
+            let _ = llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_BREAKDOWN, &umsg, tok_tx).await;
+        });
+
+        // 行缓冲：每满一行 → 解析 → item 事件
+        let mut buf = String::new();
+        let mut count = 0u32;
+        while let Some(tok) = tok_rx.recv().await {
+            buf.push_str(&tok);
+            while let Some(pos) = buf.find('\n') {
+                let line: String = buf.drain(..=pos).collect();
+                if let Some(item) = parse_subtask_line(&line) {
+                    count += 1;
+                    if let Ok(ev) = Event::default().event("item").json_data(&item) {
+                        let _ = tx.send(Ok(ev)).await;
+                    }
+                }
+            }
+        }
+        // 处理最后无换行结尾的残留行
+        if let Some(item) = parse_subtask_line(&buf) {
+            count += 1;
+            if let Ok(ev) = Event::default().event("item").json_data(&item) {
+                let _ = tx.send(Ok(ev)).await;
+            }
+        }
+
+        let _ = tx.send(Ok(Event::default().event("done").data(count.to_string()))).await;
+    });
+
+    Ok(Sse::new(ReceiverStream::new(rx)))
+}
+
+#[cfg(test)]
+mod breakdown_tests {
+    use super::*;
+
+    #[test]
+    fn parse_line_ok_and_normalizes_type() {
+        let d = parse_subtask_line(r#"{"type":"task","title":"后端接口","priority":"p1"}"#).unwrap();
+        assert_eq!(d.item_type, "task");
+        assert_eq!(d.title, "后端接口");
+        // 非 task/bug 归 task
+        let d2 = parse_subtask_line(r#"{"type":"story","title":"x"}"#).unwrap();
+        assert_eq!(d2.item_type, "task");
+        // bug 保留
+        let d3 = parse_subtask_line(r#"{"type":"bug","title":"修复登录"}"#).unwrap();
+        assert_eq!(d3.item_type, "bug");
+    }
+
+    #[test]
+    fn parse_line_skips_junk() {
+        assert!(parse_subtask_line("").is_none());
+        assert!(parse_subtask_line("   ").is_none());
+        assert!(parse_subtask_line("```json").is_none());
+        assert!(parse_subtask_line("这是一段解释文字").is_none());
+        assert!(parse_subtask_line(r#"{"type":"task","title":"  "}"#).is_none()); // 空标题
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
