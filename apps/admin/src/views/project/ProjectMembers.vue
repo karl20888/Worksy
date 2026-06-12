@@ -132,7 +132,7 @@ const ROLE_OPTIONS_FORM: SelectOption[] = ROLES
           >
             <td class="px-3 py-2.5">
               <div class="flex items-center gap-2.5">
-                <UiAvatar :name="row.display_name" :size="32" />
+                <UiAvatar :name="row.display_name" :src="row.avatar_url" :size="32" />
                 <div>
                   <div class="font-medium text-[var(--color-text)]">{{ row.display_name }}</div>
                   <div class="text-xs text-[var(--color-text-muted)]">
@@ -210,7 +210,7 @@ const ROLE_OPTIONS_FORM: SelectOption[] = ROLES
               :class="form.user_id === u.id && 'bg-[var(--color-primary-soft)]'"
               @click="form.user_id = u.id"
             >
-              <UiAvatar :name="u.display_name" :size="26" />
+              <UiAvatar :name="u.display_name" :src="u.avatar_url" :size="26" />
               <div class="flex-1 min-w-0">
                 <div class="text-sm font-medium text-[var(--color-text)] truncate">{{ u.display_name }}</div>
                 <div class="text-xs text-[var(--color-text-muted)] truncate">

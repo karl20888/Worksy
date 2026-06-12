@@ -252,7 +252,7 @@ const canManage = computed(() => store.canManage)
             class="ring-2 ring-[var(--color-surface)] rounded-full"
             :title="`${m.display_name} · ${m.role}`"
           >
-            <UiAvatar :name="m.display_name" :size="26" />
+            <UiAvatar :name="m.display_name" :src="m.avatar_url" :size="26" />
           </div>
           <div
             v-if="store.members.length > 8"

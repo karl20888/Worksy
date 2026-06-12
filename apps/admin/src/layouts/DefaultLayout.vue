@@ -10,6 +10,7 @@ import {
   Search,
   KeyRound,
   Settings,
+  UserRound,
   type LucideProps,
 } from 'lucide-vue-next'
 import {
@@ -66,12 +67,13 @@ const NAV: NavItem[] = [
     label: '系统配置',
     icon: Settings,
     desc: 'LLM·全局设置',
-    activePrefixes: ['/settings/llm', '/settings/system'],
+    activePrefixes: ['/settings/llm', '/settings/system', '/settings/users'],
     superAdminOnly: true,
     children: [
       { path: '/settings/llm-providers', label: '供应商管理' },
       { path: '/settings/llm-models', label: '模型配置' },
       { path: '/settings/system', label: '参数设置' },
+      { path: '/settings/users', label: '用户管理' },
     ],
   },
 ]
@@ -171,7 +173,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
               class="flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer transition-colors
                      hover:bg-[var(--color-surface-soft)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
             >
-              <UiAvatar :name="displayName" :size="32" />
+              <UiAvatar :name="displayName" :src="auth.user?.avatar_url" :size="32" />
               <div class="flex flex-col leading-tight text-left">
                 <span class="text-[13px] font-semibold text-[var(--color-text)]">{{ displayName }}</span>
                 <span class="text-[11px] text-[var(--color-text-faint)]">{{ roleLabel }}</span>
@@ -186,6 +188,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
                      bg-[var(--color-surface)] border border-[var(--color-border)]
                      shadow-[var(--shadow-lg)]"
             >
+              <DropdownMenuItem
+                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
+                       cursor-pointer outline-none select-none
+                       data-[highlighted]:bg-[var(--color-surface-soft)]"
+                @select="router.push({ name: 'profile-settings' })"
+              >
+                <UserRound :size="14" />
+                个人设置
+              </DropdownMenuItem>
               <DropdownMenuItem
                 class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
                        cursor-pointer outline-none select-none

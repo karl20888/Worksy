@@ -41,3 +41,22 @@ export async function fetchMe() {
   const { data } = await client.get<PublicUser>('/auth/me')
   return data
 }
+
+export interface UpdateMePayload {
+  display_name?: string
+  email?: string
+  /** 空串 = 清除头像；只接受本站 /api/uploads/inline/ 前缀 */
+  avatar_url?: string
+}
+
+export async function updateMe(payload: UpdateMePayload) {
+  const { data } = await client.patch<PublicUser>('/auth/me', payload)
+  return data
+}
+
+export async function changePassword(oldPassword: string, newPassword: string) {
+  await client.post('/auth/me/password', {
+    old_password: oldPassword,
+    new_password: newPassword,
+  })
+}
