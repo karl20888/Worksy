@@ -49,8 +49,8 @@ interface NavItem {
   label: string
   icon: LucideIcon
   desc: string
-  /** 激活判断前缀（默认用 path） */
-  activePrefix?: string
+  /** 激活判断前缀集（默认用 path） */
+  activePrefixes?: string[]
   /** 仅系统管理员可见 */
   superAdminOnly?: boolean
   /** 二级菜单：父项激活时展开 */
@@ -66,11 +66,12 @@ const NAV: NavItem[] = [
     label: '系统配置',
     icon: Settings,
     desc: 'LLM·全局设置',
-    activePrefix: '/settings/llm',
+    activePrefixes: ['/settings/llm', '/settings/system'],
     superAdminOnly: true,
     children: [
       { path: '/settings/llm-providers', label: '供应商管理' },
       { path: '/settings/llm-models', label: '模型配置' },
+      { path: '/settings/system', label: '参数设置' },
     ],
   },
 ]
@@ -80,9 +81,8 @@ const visibleNav = computed(() =>
 )
 
 function isActive(item: NavItem): boolean {
-  const prefix = item.activePrefix ?? item.path
-  if (prefix === '/') return route.path === '/'
-  return route.path.startsWith(prefix)
+  const prefixes = item.activePrefixes ?? [item.path]
+  return prefixes.some((p) => (p === '/' ? route.path === '/' : route.path.startsWith(p)))
 }
 
 function go(p: string) {

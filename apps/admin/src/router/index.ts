@@ -42,6 +42,7 @@ import PrDetail from '@/views/project/PrDetail.vue'
 import GitTokens from '@/views/settings/GitTokens.vue'
 import LlmProviders from '@/views/settings/LlmProviders.vue'
 import ModelConfigs from '@/views/settings/ModelConfigs.vue'
+import SystemSettings from '@/views/settings/SystemSettings.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -64,6 +65,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'settings/git-tokens', name: 'git-tokens', component: GitTokens },
       { path: 'settings/llm-providers', name: 'llm-providers', component: LlmProviders, meta: { requiresSuperAdmin: true } },
       { path: 'settings/llm-models', name: 'llm-models', component: ModelConfigs, meta: { requiresSuperAdmin: true } },
+      { path: 'settings/system', name: 'system-settings', component: SystemSettings, meta: { requiresSuperAdmin: true } },
       {
         path: 'dashboard',
         component: DashboardLayout,
