@@ -16,13 +16,28 @@ use axum::{
     routing::{get, patch, post},
     Router,
 };
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{
+    cors::{Any, CorsLayer},
+    trace::TraceLayer,
+};
 
 use crate::state::AppState;
 
 /// 装配整个应用（main 与集成测试共用）。传入已构造好的 AppState。
 pub fn build_app(state: AppState) -> Router {
     let upload_limit = state.config.max_upload_bytes + 1024 * 1024;
+    // CORS：设置了 ALLOWED_ORIGINS 用白名单，否则 permissive（仅限开发）
+    let cors = match &state.config.allowed_origins {
+        None => CorsLayer::permissive(),
+        Some(origins) => {
+            let parsed: Vec<axum::http::HeaderValue> =
+                origins.iter().filter_map(|o| o.parse().ok()).collect();
+            CorsLayer::new()
+                .allow_origin(parsed)
+                .allow_methods(Any)
+                .allow_headers(Any)
+        }
+    };
     let api = Router::new()
         .route("/health", get(handlers::health::ping))
         .route("/auth/register", post(handlers::auth::register))
@@ -377,6 +392,6 @@ pub fn build_app(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .nest("/git", git_router)
-        .layer(CorsLayer::permissive())
+        .layer(cors)
         .layer(TraceLayer::new_for_http())
 }
