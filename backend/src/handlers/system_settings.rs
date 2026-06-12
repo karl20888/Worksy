@@ -53,7 +53,9 @@ fn validate(key: &str, value: &serde_json::Value) -> Result<(), ApiError> {
         }
         system_setting::KEY_REGISTRATION_ENABLED => {
             if !value.is_boolean() {
-                return Err(ApiError::BadRequest("registration_enabled 须为布尔值".into()));
+                return Err(ApiError::BadRequest(
+                    "registration_enabled 须为布尔值".into(),
+                ));
             }
         }
         _ => unreachable!("白名单已拦"),

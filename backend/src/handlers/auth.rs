@@ -265,8 +265,8 @@ pub async fn change_password(
     if !verify_password(&payload.old_password, &row.password_hash) {
         return Err(ApiError::BadRequest("旧密码不正确".into()));
     }
-    let hash = hash_password(&payload.new_password)
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    let hash =
+        hash_password(&payload.new_password).map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
     let mut am: user::ActiveModel = row.into();
     am.password_hash = Set(hash);
     am.updated_at = Set(time::now());

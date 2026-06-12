@@ -46,10 +46,7 @@ pub fn build_app(state: AppState) -> Router {
             "/auth/me",
             get(handlers::auth::me).patch(handlers::auth::update_me),
         )
-        .route(
-            "/auth/me/password",
-            post(handlers::auth::change_password),
-        )
+        .route("/auth/me/password", post(handlers::auth::change_password))
         .route("/users", get(handlers::members::search_users))
         .route(
             "/git-tokens",
