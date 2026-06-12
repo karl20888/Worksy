@@ -37,6 +37,11 @@ let abortCtrl: AbortController | null = null
 
 const PRIORITIES = ['p0', 'p1', 'p2', 'p3']
 
+/** 行唯一 id：不可用 crypto.randomUUID——HTTP+IP 访问（非安全上下文）时该 API 不存在，
+ *  onItem 会当场 TypeError 致行永远为 0（WSL IP 访问实测踩坑）。组件内自增足够唯一。 */
+let rowSeq = 0
+const nextRowId = () => `r${Date.now().toString(36)}-${++rowSeq}`
+
 const TYPE_OPTIONS: SelectOption[] = [
   { label: 'Task', value: 'task' },
   { label: 'Bug', value: 'bug' },
@@ -60,7 +65,7 @@ async function onBreakdown() {
       {
         onItem: (it: SubTaskDraft) => {
           rows.value.push({
-            id: crypto.randomUUID(),
+            id: nextRowId(),
             checked: true,
             type: it.type === 'bug' ? 'bug' : 'task',
             title: it.title ?? '',
