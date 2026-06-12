@@ -437,6 +437,8 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "CREATE UNIQUE INDEX IF NOT EXISTS commit_links_uq ON commit_links(repo_id, commit_sha, work_item_id)",
         "CREATE INDEX IF NOT EXISTS commit_links_work_item_idx ON commit_links(work_item_id)",
         "CREATE INDEX IF NOT EXISTS commit_links_repo_sha_idx ON commit_links(repo_id, commit_sha)",
+        // ============ iter/9 LLM 供应商对齐 amis-ai ============
+        "ALTER TABLE llm_providers ADD COLUMN IF NOT EXISTS preferred_model TEXT",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {

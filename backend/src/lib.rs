@@ -78,6 +78,10 @@ pub fn build_app(state: AppState) -> Router {
             "/llm/providers/:id/test",
             post(handlers::llm_admin::test_provider),
         )
+        .route(
+            "/llm/providers/:id/models",
+            get(handlers::llm_admin::list_provider_models),
+        )
         .route("/ai/work-item-draft", post(handlers::ai::work_item_draft))
         .route(
             "/ai/work-item-breakdown",

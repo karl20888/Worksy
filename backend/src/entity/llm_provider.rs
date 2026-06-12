@@ -15,6 +15,8 @@ pub struct Model {
     pub api_key: String,
     /// "openai" | "anthropic"
     pub protocol: String,
+    /// 该供应商的默认模型名：模型绑定时默认带出（对齐 amis-ai preferred_model）
+    pub preferred_model: Option<String>,
     pub is_active: bool,
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
