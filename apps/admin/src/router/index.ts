@@ -133,8 +133,18 @@ router.beforeEach(async (to) => {
   if (isPublic && auth.isAuthenticated && to.name !== undefined) {
     return { name: 'workspace' }
   }
-  if (to.meta?.requiresSuperAdmin && auth.user?.system_role !== 'super_admin') {
-    return { name: 'workspace' }
+  if (to.meta?.requiresSuperAdmin) {
+    // 整页刷新/直链进入时 user 尚未异步恢复：先拉一次 me 再判，避免超管被误弹回工作台
+    if (auth.user === null) {
+      try {
+        await auth.fetchMe()
+      } catch {
+        /* token 失效等场景走下方兜底弹回 */
+      }
+    }
+    if (auth.user?.system_role !== 'super_admin') {
+      return { name: 'workspace' }
+    }
   }
   return true
 })
