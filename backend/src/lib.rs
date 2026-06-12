@@ -100,6 +100,15 @@ pub fn build_app(state: AppState) -> Router {
             "/ai/work-item-breakdown",
             post(handlers::ai::work_item_breakdown),
         )
+        // admin: 用户管理（super_admin）
+        .route(
+            "/admin/users",
+            get(handlers::admin_users::list_users).post(handlers::admin_users::create_user),
+        )
+        .route(
+            "/admin/users/:id",
+            patch(handlers::admin_users::update_user),
+        )
         // admin: outbound emails
         .route(
             "/admin/outbound-emails",

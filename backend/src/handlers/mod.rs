@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod admin_users;
 pub mod ai;
 pub mod attachments;
 pub mod audit;
