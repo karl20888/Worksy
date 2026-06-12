@@ -28,7 +28,7 @@
 - Modify: `backend/src/entity/model_config.rs`
 - Modify: `backend/src/services/llm_selector.rs`
 
-- [ ] **Step 1: model_config 加常量**
+- [x] **Step 1: model_config 加常量**
 
 In `backend/src/entity/model_config.rs`，把 `TASK_WORK_ITEM_DRAFT` 那段改成：
 ```rust
@@ -38,7 +38,7 @@ pub const ALL_TASK_TYPES: &[&str] = &[TASK_WORK_ITEM_DRAFT, TASK_WORK_ITEM_BREAK
 ```
 （`is_valid_task_type` 不变，自动覆盖新值。）
 
-- [ ] **Step 2: selector 加拆解入口 + 单测**
+- [x] **Step 2: selector 加拆解入口 + 单测**
 
 In `backend/src/services/llm_selector.rs`，在 `select_for_work_item_draft` 后追加：
 ```rust
@@ -79,12 +79,12 @@ pub async fn select_for_breakdown(db: &DatabaseConnection) -> Result<LlmDecision
     }
 ```
 
-- [ ] **Step 3: 跑测试**
+- [x] **Step 3: 跑测试**
 
 Run: `cd backend && cargo test services::llm_selector -- --ignored` （docker PG 已起）
 Expected: `breakdown_picks_active_binding` + 原有 selector 测试全 PASS
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add backend/src/entity/model_config.rs backend/src/services/llm_selector.rs
@@ -98,7 +98,7 @@ git commit -m "feat(iter/9:ai): model_config 加 work_item_breakdown + selector:
 **Files:**
 - Modify: `backend/src/handlers/ai.rs`（追加）
 
-- [ ] **Step 1: 追加 SubTaskDraft + prompt + 行解析 + handler + 单测**
+- [x] **Step 1: 追加 SubTaskDraft + prompt + 行解析 + handler + 单测**
 
 Append to `backend/src/handlers/ai.rs`（注意：这段代码含 `"```"` 字面用于跳过 markdown 围栏行，下方整段是 Rust 代码）:
 ````rust
@@ -250,13 +250,13 @@ mod breakdown_tests {
 }
 ````
 
-- [ ] **Step 2: 注册 handler（mod.rs 已含 `pub mod ai;`，无需改）+ 编译 + 单测**
+- [x] **Step 2: 注册 handler（mod.rs 已含 `pub mod ai;`，无需改）+ 编译 + 单测**
 
 Run: `cd backend && cargo test handlers::ai && cargo build`
 Expected: `parse_line_ok_and_normalizes_type`、`parse_line_skips_junk` + iter/8 原有 ai 单测全 PASS；编译通过。
 > 若 `story.r#type != "story"` 的字段访问或 `work_item` 导入报错，按 `entity::work_item` 实际路径调整（type 字段是 `r#type`）。
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add backend/src/handlers/ai.rs
@@ -270,11 +270,11 @@ git commit -m "feat(iter/9:ai): ai_breakdown handler(JSONL 行缓冲逐条 item/
 **Files:**
 - Modify: `backend/src/handlers/work_items.rs`（追加 service + handler + 集成测试）
 
-- [ ] **Step 1: 顶部 import 补 QuerySelect**
+- [x] **Step 1: 顶部 import 补 QuerySelect**
 
 In `backend/src/handlers/work_items.rs` 的 `use sea_orm::{...}` 里加 `QuerySelect`（`lock_exclusive` 需要它；`TransactionTrait` 已在）。
 
-- [ ] **Step 2: 追加 BatchItem + service + handler**
+- [x] **Step 2: 追加 BatchItem + service + handler**
 
 Append to `backend/src/handlers/work_items.rs`:
 ```rust
@@ -391,7 +391,7 @@ pub async fn batch_create_work_items(
 }
 ```
 
-- [ ] **Step 3: 集成测试（连库，取号连续 + parent_id）**
+- [x] **Step 3: 集成测试（连库，取号连续 + parent_id）**
 
 Append to `backend/src/handlers/work_items.rs`（若文件已有 `#[cfg(test)] mod tests` 则并入，否则新增）:
 ```rust
@@ -469,12 +469,12 @@ mod batch_tests {
 ```
 > 注：父 story 用固定 key `{proj.key}-0` 占位（测试 seed 不走取号），子项从 proj 的 `next_work_item_seq`(初始 1) 起连续。`status="active"` 若与 projects 约束不符按实际调整。
 
-- [ ] **Step 4: 编译 + 集成测试**
+- [x] **Step 4: 编译 + 集成测试**
 
 Run: `cd backend && cargo build && cargo test handlers::work_items::batch_tests -- --ignored`
 Expected: 编译通过；`batch_creates_children_with_consecutive_seq` PASS（2 子项、parent_id 对、取号连续）。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add backend/src/handlers/work_items.rs
@@ -488,7 +488,7 @@ git commit -m "feat(iter/9:ai): work-items batch 批量建子项(事务 lock 取
 **Files:**
 - Modify: `backend/src/lib.rs`
 
-- [ ] **Step 1: build_app 追加两条路由**
+- [x] **Step 1: build_app 追加两条路由**
 
 In `backend/src/lib.rs` 的 `api` Router 链上追加（紧邻 iter/8 的 `/ai/work-item-draft`）：
 ```rust
@@ -496,12 +496,12 @@ In `backend/src/lib.rs` 的 `api` Router 链上追加（紧邻 iter/8 的 `/ai/w
         .route("/work-items/batch", post(handlers::work_items::batch_create_work_items))
 ```
 
-- [ ] **Step 2: 编译**
+- [x] **Step 2: 编译**
 
 Run: `cd backend && cargo build`
 Expected: 编译通过
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add backend/src/lib.rs
@@ -519,7 +519,7 @@ git commit -m "feat(iter/9:ai): 挂载 /ai/work-item-breakdown 与 /work-items/b
 **Files:**
 - Modify: `apps/admin/src/api/ai.ts`、`apps/admin/src/api/workItems.ts`
 
-- [ ] **Step 1: api/ai.ts 加 streamBreakdown**
+- [x] **Step 1: api/ai.ts 加 streamBreakdown**
 
 Append to `apps/admin/src/api/ai.ts`:
 ```ts
@@ -562,7 +562,7 @@ export async function streamBreakdown(
 }
 ```
 
-- [ ] **Step 2: api/workItems.ts 加 batchCreate**
+- [x] **Step 2: api/workItems.ts 加 batchCreate**
 
 Append to `apps/admin/src/api/workItems.ts`（`WorkItem` 类型该文件已有；若导出名不同按实际）:
 ```ts
@@ -579,7 +579,7 @@ export async function batchCreateWorkItems(parent_id: number, items: BatchItemIn
 }
 ```
 
-- [ ] **Step 3: 类型检查 + Commit**
+- [x] **Step 3: 类型检查 + Commit**
 
 Run: `cd apps/admin && pnpm type-check`
 Expected: 通过
@@ -595,7 +595,7 @@ git commit -m "feat(iter/9:ai): 前端 api streamBreakdown(SSE) + batchCreateWor
 **Files:**
 - Create: `apps/admin/src/views/project/BreakdownDialog.vue`
 
-- [ ] **Step 1: 写拆解面板**
+- [x] **Step 1: 写拆解面板**
 
 Create `apps/admin/src/views/project/BreakdownDialog.vue`:
 ```vue
@@ -709,7 +709,7 @@ async function onCreate() {
 </template>
 ```
 
-- [ ] **Step 2: 类型检查 + Commit**
+- [x] **Step 2: 类型检查 + Commit**
 
 Run: `cd apps/admin && pnpm type-check`
 Expected: 通过（UiSelect/UiDialog/UiTextarea props 对齐 @/ui，参照 iter/8 配置页）
@@ -725,7 +725,7 @@ git commit -m "feat(iter/9:ai): BreakdownDialog 拆解面板(流式清单+勾选
 **Files:**
 - Modify: `apps/admin/src/components/WorkItemDialog.vue`、`apps/admin/src/views/settings/ModelConfigs.vue`
 
-- [ ] **Step 1: ModelConfigs 加 task_type 选项**
+- [x] **Step 1: ModelConfigs 加 task_type 选项**
 
 In `apps/admin/src/views/settings/ModelConfigs.vue`，把 `TASK_TYPE_OPTIONS`(约 line 21) 改为：
 ```ts
@@ -735,7 +735,7 @@ const TASK_TYPE_OPTIONS: SelectOption[] = [
 ]
 ```
 
-- [ ] **Step 2: WorkItemDialog 编辑 Story 时加「AI 拆解」入口**
+- [x] **Step 2: WorkItemDialog 编辑 Story 时加「AI 拆解」入口**
 
 In `apps/admin/src/components/WorkItemDialog.vue`：
 - import 加 `import BreakdownDialog from '@/views/project/BreakdownDialog.vue'`、lucide `Sparkles`（若已引入则复用）。
@@ -757,7 +757,7 @@ In `apps/admin/src/components/WorkItemDialog.vue`：
 ```
 > `@created` 后触发刷新（emit saved 或父组件重新加载子项列表）；具体刷新方式对齐 WorkItemDialog 现有 saved 处理。
 
-- [ ] **Step 3: 类型检查 + Commit**
+- [x] **Step 3: 类型检查 + Commit**
 
 Run: `cd apps/admin && pnpm type-check`
 Expected: 通过
@@ -776,23 +776,23 @@ git commit -m "feat(iter/9:ai): WorkItemDialog 编辑 Story 入口 + ModelConfig
 
 **Files:** 无（验证）
 
-- [ ] **Step 1: 后端全量测试**
+- [x] **Step 1: 后端全量测试**
 
 Run: `docker compose up -d && cd backend && cargo test -- --include-ignored`
 Expected: 全 PASS——含 `breakdown_picks_active_binding`、`batch_creates_children_with_consecutive_seq`、ai 单测、iter/7/8 既有测试（连库测试均 `#[serial]`，不会并发撞库）。
 
-- [ ] **Step 2: 前端构建**
+- [x] **Step 2: 前端构建**
 
 Run: `cd apps/admin && pnpm type-check && pnpm build`
 Expected: vue-tsc + vite build 通过。
 
-- [ ] **Step 3: 端到端真拆验收（吸取 iter/8 教训，不可省）**
+- [x] **Step 3: 端到端真拆验收（吸取 iter/8 教训，不可省）**
 
 - super_admin 在「系统设置 → 模型配置」给 `task_type=work_item_breakdown` 绑一个模型（可复用 iter/8 配的 vencho qwen3-instruct provider，新增一条 model_config 绑 breakdown）。
 - 起后端，进项目找/建一个有描述的 Story，编辑它 → 点「🪄 AI 拆解子任务」→ 看清单逐条流式冒出 → 勾选 → 「批量创建」→ Story 下出现新 task/bug 子项。
 - 或 curl：登录拿 token → `POST /api/ai/work-item-breakdown {story_id,hint}` 看 `item`/`done` 流 → `POST /api/work-items/batch {parent_id,items}` 建子项（断言 parent_id/key 连续）。
 
-- [ ] **Step 4: clippy/fmt 收尾（如有改动）**
+- [x] **Step 4: clippy/fmt 收尾（如有改动）**
 
 Run: `cd backend && cargo clippy --all-targets 2>&1 | tail -3 && cargo fmt`
 有 lint/fmt 修正则：`git add -A && git commit -m "chore(iter/9:ai): clippy/fmt 收尾 + 整体回归绿"`
