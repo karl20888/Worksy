@@ -439,6 +439,18 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "CREATE INDEX IF NOT EXISTS commit_links_repo_sha_idx ON commit_links(repo_id, commit_sha)",
         // ============ iter/9 LLM 供应商对齐 amis-ai ============
         "ALTER TABLE llm_providers ADD COLUMN IF NOT EXISTS preferred_model TEXT",
+        // 槽位语义：同 task_type 多条 active 只留最新一条（id 最大），其余停用
+        r#"UPDATE model_configs SET is_active = false, updated_at = NOW()
+           WHERE is_active AND deleted_at IS NULL
+             AND id NOT IN (
+               SELECT MAX(id) FROM model_configs
+               WHERE is_active AND deleted_at IS NULL
+               GROUP BY org_id, task_type
+             )"#,
+        // 每个 task_type 最多 1 条激活（对齐 amis-ai 的 partial unique index 兜底）
+        r#"CREATE UNIQUE INDEX IF NOT EXISTS model_configs_active_task_uq
+           ON model_configs(org_id, task_type)
+           WHERE is_active AND deleted_at IS NULL"#,
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {

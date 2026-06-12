@@ -211,6 +211,29 @@ pub async fn list_models(
     Ok(Json(rows))
 }
 
+/// 槽位语义（对齐 amis-ai）：激活某 task_type 配置前，停掉同 org 同类型的其它激活行；
+/// partial unique index（model_configs_active_task_uq）兜底并发窗口。
+async fn deactivate_slot_others(
+    db: &sea_orm::DatabaseConnection,
+    org_id: i64,
+    task_type: &str,
+    except_id: Option<i64>,
+) -> Result<(), ApiError> {
+    use sea_orm::sea_query::Expr;
+    let mut q = model_config::Entity::update_many()
+        .col_expr(model_config::Column::IsActive, Expr::value(false))
+        .col_expr(model_config::Column::UpdatedAt, Expr::value(time::now()))
+        .filter(model_config::Column::OrgId.eq(org_id))
+        .filter(model_config::Column::TaskType.eq(task_type))
+        .filter(model_config::Column::IsActive.eq(true))
+        .filter(model_config::Column::DeletedAt.is_null());
+    if let Some(id) = except_id {
+        q = q.filter(model_config::Column::Id.ne(id));
+    }
+    q.exec(db).await?;
+    Ok(())
+}
+
 pub async fn create_model(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -221,6 +244,9 @@ pub async fn create_model(
         return Err(ApiError::BadRequest("task_type 非法".into()));
     }
     ensure_provider_exists(&state.db, body.provider_id).await?;
+    if body.is_active {
+        deactivate_slot_others(&state.db, user.org_id, &body.task_type, None).await?;
+    }
     let now = time::now();
     let m = model_config::ActiveModel {
         org_id: Set(user.org_id),
@@ -256,6 +282,9 @@ pub async fn update_model(
         .await?
         .filter(|x| x.deleted_at.is_none())
         .ok_or_else(|| ApiError::NotFound("模型配置不存在"))?;
+    if body.is_active {
+        deactivate_slot_others(&state.db, user.org_id, &body.task_type, Some(id)).await?;
+    }
     let mut am: model_config::ActiveModel = m.into();
     am.task_type = Set(body.task_type);
     am.provider_id = Set(body.provider_id);
