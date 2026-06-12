@@ -228,4 +228,25 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
         .unwrap()
         .len();
     assert_eq!(before, after, "不存在的 key 不应建立 link");
+
+    // 自清理（成功路径）：精确硬删本测试创建的行，不在 dev 库留垃圾；失败时保留现场。
+    commit_link::Entity::delete_many()
+        .filter(commit_link::Column::RepoId.eq(repo.id))
+        .exec(&db)
+        .await
+        .unwrap();
+    repository::Entity::delete_by_id(repo.id)
+        .exec(&db)
+        .await
+        .unwrap();
+    work_item::Entity::delete_by_id(wi.id)
+        .exec(&db)
+        .await
+        .unwrap();
+    project_member::Entity::delete_by_id((p.id, u.id))
+        .exec(&db)
+        .await
+        .unwrap();
+    project::Entity::delete_by_id(p.id).exec(&db).await.unwrap();
+    user::Entity::delete_by_id(u.id).exec(&db).await.unwrap();
 }

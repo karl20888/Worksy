@@ -216,6 +216,27 @@ mod tests {
         }
         nums.sort();
         assert_eq!(nums, vec![3, 4, 5, 6, 7, 8, 9, 10]);
+
+        // 自清理（成功路径）：精确硬删本测试创建的行，不在 dev 库留垃圾；
+        // 失败时保留现场便于调试。并发取号需真实行锁，无法用事务回滚替代。
+        use sea_orm::{ColumnTrait, QueryFilter};
+        pull_request::Entity::delete_many()
+            .filter(pull_request::Column::RepoId.eq(repo.id))
+            .exec(&db)
+            .await
+            .unwrap();
+        repository::Entity::delete_by_id(repo.id)
+            .exec(&db)
+            .await
+            .unwrap();
+        crate::entity::project::Entity::delete_by_id(pid)
+            .exec(&db)
+            .await
+            .unwrap();
+        crate::entity::user::Entity::delete_by_id(uid)
+            .exec(&db)
+            .await
+            .unwrap();
     }
 
     /// 真 git：source 比 target 多 2 个 commit，断言 pr_commits=2、diff 非空。

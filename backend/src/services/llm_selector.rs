@@ -94,11 +94,22 @@ mod tests {
     }
 
     /// 在事务里 seed 一对 provider + model_config（最新 id → 被确定性选中），用完回滚不污染库。
+    /// 先在事务内停掉同 task_type 的现有激活绑定（回滚自动还原）——
+    /// 避免撞槽位唯一索引 model_configs_active_task_uq（每槽位最多 1 条激活）。
     async fn seed_binding<C: ConnectionTrait>(
         conn: &C,
         task_type: &str,
         model_name: &str,
     ) -> llm_provider::Model {
+        use sea_orm::sea_query::Expr;
+        model_config::Entity::update_many()
+            .col_expr(model_config::Column::IsActive, Expr::value(false))
+            .filter(model_config::Column::TaskType.eq(task_type))
+            .filter(model_config::Column::IsActive.eq(true))
+            .filter(model_config::Column::DeletedAt.is_null())
+            .exec(conn)
+            .await
+            .unwrap();
         let now = time::now();
         let p = llm_provider::ActiveModel {
             org_id: Set(1),
