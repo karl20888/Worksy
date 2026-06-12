@@ -224,7 +224,9 @@ pub async fn create_work_item(
     Path(project_id): Path<i64>,
     Json(payload): Json<CreateWorkItemPayload>,
 ) -> ApiResult<Json<WorkItemView>> {
-    let proj = project::Entity::find_by_id(project_id)
+    // 先确认项目存在且未删（轻查询提前 404；取号在事务内加锁后重读）
+    project::Entity::find_by_id(project_id)
+        .filter(project::Column::DeletedAt.is_null())
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("项目"))?;
@@ -311,7 +313,13 @@ pub async fn create_work_item(
     let now = time::now();
     let txn = state.db.begin().await?;
 
-    // 原子分配 seq：在事务内 SELECT 当前值，再 UPDATE +1
+    // 事务内锁 project 行原子取号（对齐 batch_create_children，避免与并发创建撞 key/回退计数）
+    let proj = project::Entity::find_by_id(project_id)
+        .filter(project::Column::DeletedAt.is_null())
+        .lock_exclusive()
+        .one(&txn)
+        .await?
+        .ok_or(ApiError::NotFound("项目"))?;
     let seq = proj.next_work_item_seq;
     let key = format!("{}-{}", proj.key, seq);
     let proj_id = proj.id;
@@ -1012,8 +1020,9 @@ pub async fn batch_create_children<C: TransactionTrait>(
 
     let now = time::now();
     let txn = db.begin().await?;
-    // lock project 行，避免并发取号撞 key
+    // lock project 行，避免并发取号撞 key；软删项目不收子项
     let proj = project::Entity::find_by_id(parent.project_id)
+        .filter(project::Column::DeletedAt.is_null())
         .lock_exclusive()
         .one(&txn)
         .await?
@@ -1058,6 +1067,9 @@ pub async fn batch_create_children<C: TransactionTrait>(
     Ok(created)
 }
 
+/// 单批子项上限：prompt 约定 3-8 条，留余量防巨批长事务持锁阻塞全项目取号。
+const MAX_BATCH_ITEMS: usize = 50;
+
 pub async fn batch_create_work_items(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -1065,6 +1077,11 @@ pub async fn batch_create_work_items(
 ) -> ApiResult<Json<Vec<work_item::Model>>> {
     if body.items.is_empty() {
         return Err(ApiError::BadRequest("items 不能为空".into()));
+    }
+    if body.items.len() > MAX_BATCH_ITEMS {
+        return Err(ApiError::BadRequest(format!(
+            "一次最多创建 {MAX_BATCH_ITEMS} 个子项"
+        )));
     }
     let parent = work_item::Entity::find_by_id(body.parent_id)
         .filter(work_item::Column::DeletedAt.is_null())

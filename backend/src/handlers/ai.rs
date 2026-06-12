@@ -92,6 +92,9 @@ pub async fn work_item_draft(
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     // 前置权限：项目成员（与"创建工作项"同一道门——work_items.rs:159 同款 ensure_member）
     crate::auth::project_role::ensure_member(&state.db, body.project_id, &user).await?;
+    if body.input.chars().count() > 2000 {
+        return Err(ApiError::BadRequest("需求描述不超过 2000 字".into()));
+    }
     // user 不会被 move 进 spawn，先取出审计要用的字段
     let actor_id = user.id;
     let org_id = user.org_id;
@@ -125,27 +128,47 @@ pub async fn work_item_draft(
             .unwrap_or_default();
         let user_msg = format!("项目：{project_name}{type_hint}\n需求描述：{}", body.input);
 
-        // 3. 起 LLM token 流（独立任务，token 经 channel 回流）
+        // 3. 起 LLM token 流（独立任务，token 经 channel 回流；带超时防 LLM 卡死）
         let (tok_tx, mut tok_rx) = mpsc::channel::<String>(64);
-        let http = reqwest::Client::new(); // 首版每次新建；可优化为 AppState 共享 client
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(180))
+            .build()
+            .unwrap_or_default();
         let dec = decision.clone();
         let umsg = user_msg.clone();
         tokio::spawn(async move {
             let _ = llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT, &umsg, tok_tx).await;
         });
 
-        // 4. fence 状态机：累积全文，仅把 ```json 之前的摘要增量发 delta
+        // 4. fence 状态机：累积全文，仅把 ```json 之前的摘要增量发 delta；
+        //    客户端断开即停止消费，整体设硬超时。
         let mut full = String::new();
         let mut sent = 0usize;
-        while let Some(tok) = tok_rx.recv().await {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(240);
+        loop {
+            let tok = match tokio::time::timeout_at(deadline, tok_rx.recv()).await {
+                Ok(Some(tok)) => tok,
+                Ok(None) => break,
+                Err(_) => {
+                    let _ = tx
+                        .send(Ok(Event::default().event("error").data("起草超时，请重试")))
+                        .await;
+                    return;
+                }
+            };
             full.push_str(&tok);
             let summary_end = full.find("```json").unwrap_or(full.len());
             if summary_end > sent {
                 let piece = full[sent..summary_end].to_string();
                 sent = summary_end;
-                let _ = tx
+                if tx
                     .send(Ok(Event::default().event("delta").data(piece)))
-                    .await;
+                    .await
+                    .is_err()
+                {
+                    return; // 客户端已断开，停止白耗 LLM 流
+                }
             }
         }
 
@@ -223,8 +246,10 @@ pub struct SubTaskDraft {
     pub extras: Option<serde_json::Value>,
 }
 
-/// 解析 JSONL 一行：空行/markdown 围栏行/坏 json 跳过；type 非 task/bug 归 task；空标题跳过。
+/// 解析 JSONL 一行：空行/markdown 围栏行/坏 json 跳过；type 非 task/bug 归 task；空标题跳过；
+/// priority/story_point 非法值归 None（批量创建走默认，不让一条脏数据废整批——iter/8 教训）。
 fn parse_subtask_line(line: &str) -> Option<SubTaskDraft> {
+    use crate::entity::work_item::{is_valid_priority, is_valid_story_point, TYPE_BUG, TYPE_TASK};
     let line = line.trim();
     if line.is_empty() || line.starts_with("```") {
         return None;
@@ -233,9 +258,25 @@ fn parse_subtask_line(line: &str) -> Option<SubTaskDraft> {
     if d.title.trim().is_empty() {
         return None;
     }
-    if d.item_type != "task" && d.item_type != "bug" {
-        d.item_type = "task".to_string();
+    if d.item_type != TYPE_TASK && d.item_type != TYPE_BUG {
+        d.item_type = TYPE_TASK.to_string();
     }
+    if let Some(p) = &d.priority {
+        if !is_valid_priority(p) {
+            d.priority = None;
+        }
+    }
+    // 数字/数字字符串统一成整数，仅保留合法斐波那契值
+    d.story_point = d.story_point.take().and_then(|v| {
+        let n = v
+            .as_i64()
+            .or_else(|| v.as_f64().map(|f| f as i64))
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))?;
+        i32::try_from(n)
+            .ok()
+            .filter(|sp| is_valid_story_point(*sp))
+            .map(serde_json::Value::from)
+    });
     Some(d)
 }
 
@@ -264,16 +305,23 @@ pub async fn work_item_breakdown(
     user: CurrentUser,
     Json(body): Json<BreakdownRequest>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    // 取 Story，确认存在、未删、是 story，并据其 project_id 做成员校验
+    // 取 Story，确认存在、未删；先过成员门再校验类型，避免非成员借状态码差异探测工作项信息
     let story = crate::entity::work_item::Entity::find_by_id(body.story_id)
         .one(&state.db)
         .await?
         .filter(|w| w.deleted_at.is_none())
-        .ok_or_else(|| ApiError::NotFound("Story 不存在"))?;
-    if story.r#type != "story" {
+        .ok_or_else(|| ApiError::NotFound("Story"))?;
+    crate::auth::project_role::ensure_member(&state.db, story.project_id, &user).await?;
+    if story.r#type != crate::entity::work_item::TYPE_STORY {
         return Err(ApiError::BadRequest("只能拆解 Story 类型的工作项".into()));
     }
-    crate::auth::project_role::ensure_member(&state.db, story.project_id, &user).await?;
+    if body.hint.as_ref().is_some_and(|h| h.chars().count() > 500) {
+        return Err(ApiError::BadRequest("拆解提示不超过 500 字".into()));
+    }
+    // spawn 内审计要用的字段（user 不 move 进去）
+    let actor_id = user.id;
+    let org_id = user.org_id;
+    let project_id = story.project_id;
 
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
@@ -302,7 +350,12 @@ pub async fn work_item_breakdown(
         );
 
         let (tok_tx, mut tok_rx) = mpsc::channel::<String>(64);
-        let http = reqwest::Client::new();
+        // 带超时：连接 10s / 整请求 180s，LLM 端卡死不至于挂住任务
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(180))
+            .build()
+            .unwrap_or_default();
         let dec = decision.clone();
         let umsg = user_msg.clone();
         tokio::spawn(async move {
@@ -310,11 +363,23 @@ pub async fn work_item_breakdown(
                 llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_BREAKDOWN, &umsg, tok_tx).await;
         });
 
-        // 行缓冲：每满一行 → 解析 → item 事件；同时另存全文供 count=0 兜底
+        // 行缓冲：每满一行 → 解析 → item 事件；同时另存全文供 count=0 兜底。
+        // 客户端断开（send Err）即停止消费并 drop tok_rx，让上游 stream_chat 尽快退出。
         let mut buf = String::new();
         let mut full = String::new();
         let mut count = 0u32;
-        while let Some(tok) = tok_rx.recv().await {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(240);
+        'consume: loop {
+            let tok = match tokio::time::timeout_at(deadline, tok_rx.recv()).await {
+                Ok(Some(tok)) => tok,
+                Ok(None) => break,
+                Err(_) => {
+                    let _ = tx
+                        .send(Ok(Event::default().event("error").data("拆解超时，请重试")))
+                        .await;
+                    return;
+                }
+            };
             full.push_str(&tok);
             buf.push_str(&tok);
             while let Some(pos) = buf.find('\n') {
@@ -322,11 +387,14 @@ pub async fn work_item_breakdown(
                 if let Some(item) = parse_subtask_line(&line) {
                     count += 1;
                     if let Ok(ev) = Event::default().event("item").json_data(&item) {
-                        let _ = tx.send(Ok(ev)).await;
+                        if tx.send(Ok(ev)).await.is_err() {
+                            break 'consume; // 客户端已断开
+                        }
                     }
                 }
             }
         }
+        drop(tok_rx);
         // 处理最后无换行结尾的残留行
         if let Some(item) = parse_subtask_line(&buf) {
             count += 1;
@@ -348,6 +416,23 @@ pub async fn work_item_breakdown(
         let _ = tx
             .send(Ok(Event::default().event("done").data(count.to_string())))
             .await;
+
+        // fire-and-forget 审计：拆解调用本身留痕（与 draft 对齐，便于追踪 AI 用量）
+        crate::services::audit::log(
+            &state.db,
+            crate::services::audit::AuditEntry {
+                org_id,
+                actor_id,
+                action: "ai_work_item_breakdown",
+                target_type: "work_item",
+                target_id: body.story_id,
+                project_id: Some(project_id),
+                summary: format!("AI 拆解 Story #{}，产出 {count} 条子任务", body.story_id),
+                before: None,
+                after: None,
+            },
+        )
+        .await;
     });
 
     Ok(Sse::new(ReceiverStream::new(rx)))
@@ -379,6 +464,26 @@ mod breakdown_tests {
         assert!(parse_subtask_line("这是一段解释文字").is_none());
         assert!(parse_subtask_line(r#"{"type":"task","title":"  "}"#).is_none());
         // 空标题
+    }
+
+    #[test]
+    fn parse_line_normalizes_priority_and_story_point() {
+        // 非法 priority 归 None；字符串故事点转整数
+        let d = parse_subtask_line(
+            r#"{"type":"task","title":"x","priority":"HIGH","story_point":"3"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.priority, None);
+        assert_eq!(d.story_point, Some(serde_json::Value::from(3)));
+        // 合法 priority 保留；4 不是合法故事点 → None
+        let d2 =
+            parse_subtask_line(r#"{"type":"task","title":"y","priority":"p1","story_point":4}"#)
+                .unwrap();
+        assert_eq!(d2.priority.as_deref(), Some("p1"));
+        assert_eq!(d2.story_point, None);
+        // 浮点 5.0 → 5
+        let d3 = parse_subtask_line(r#"{"type":"task","title":"z","story_point":5.0}"#).unwrap();
+        assert_eq!(d3.story_point, Some(serde_json::Value::from(5)));
     }
 
     #[test]

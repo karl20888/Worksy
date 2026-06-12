@@ -83,10 +83,6 @@ pub fn build_app(state: AppState) -> Router {
             "/ai/work-item-breakdown",
             post(handlers::ai::work_item_breakdown),
         )
-        .route(
-            "/work-items/batch",
-            post(handlers::work_items::batch_create_work_items),
-        )
         // admin: outbound emails
         .route(
             "/admin/outbound-emails",
@@ -144,6 +140,11 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::work_items::get_work_item)
                 .patch(handlers::work_items::update_work_item)
                 .delete(handlers::work_items::delete_work_item),
+        )
+        // AI 拆解结果批量挂到父 Story 下
+        .route(
+            "/work-items/batch",
+            post(handlers::work_items::batch_create_work_items),
         )
         // bug state machine
         .route(

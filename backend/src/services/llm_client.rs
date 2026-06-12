@@ -88,7 +88,9 @@ pub async fn stream_chat(
     if !resp.status().is_success() {
         let st = resp.status();
         let t = resp.text().await.unwrap_or_default();
-        return Err(format!("LLM 返回 {st}: {t}"));
+        // 供应商错误体可能含账号/配额等内部信息：全文只进日志，对外给通用文案
+        tracing::warn!(status = %st, body = %t, "LLM provider 返回错误");
+        return Err(format!("LLM 服务异常 (HTTP {st})，请稍后重试"));
     }
 
     let mut stream = resp.bytes_stream();
