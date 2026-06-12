@@ -12,6 +12,7 @@ import {
   TYPE_META,
   type WorkItem,
   type WorkItemStatus,
+  type WorkItemType,
 } from '@/api/workItems'
 import WorkItemDialog from '@/components/WorkItemDialog.vue'
 import { confirmDialog, UiButton, UiSelect, type SelectOption } from '@/ui'
@@ -29,6 +30,8 @@ const columns = reactive<Record<WorkItemStatus, WorkItem[]>>({
 const dialogOpen = ref(false)
 const dialogColumn = ref<WorkItemStatus>('backlog')
 const editingId = ref<number | null>(null)
+const parentIdForNew = ref<number | null>(null)
+const defaultTypeForNew = ref<WorkItemType | null>(null)
 
 async function refresh() {
   if (!store.current) return
@@ -114,11 +117,23 @@ async function onColumnChange(status: WorkItemStatus, evt: DragEvent) {
 function openCreate(status: WorkItemStatus) {
   dialogColumn.value = status
   editingId.value = null
+  parentIdForNew.value = null
+  defaultTypeForNew.value = null
   dialogOpen.value = true
 }
 
 function openEdit(item: WorkItem) {
   editingId.value = item.id
+  parentIdForNew.value = null
+  defaultTypeForNew.value = null
+  dialogOpen.value = true
+}
+
+/** Story 详情内点"任务"/"Bug" → 同一 Drawer 切到新建子项模式 */
+function openCreateChild(parentId: number, type?: WorkItemType) {
+  editingId.value = null
+  parentIdForNew.value = parentId
+  defaultTypeForNew.value = type ?? null
   dialogOpen.value = true
 }
 
@@ -304,9 +319,13 @@ function assigneeLabel(id: number | null) {
     <WorkItemDialog
       v-model="dialogOpen"
       :editing-id="editingId"
+      :parent-id="parentIdForNew"
+      :default-type="defaultTypeForNew ?? undefined"
       :default-status="dialogColumn"
       :default-iteration-id="store.selectedIterationId"
       @saved="refresh"
+      @navigate="(id: number) => { editingId = id; parentIdForNew = null; defaultTypeForNew = null }"
+      @create-child="(parentId: number, type?: WorkItemType) => openCreateChild(parentId, type)"
     />
   </div>
 </template>
