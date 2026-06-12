@@ -82,7 +82,8 @@ onMounted(load)
       <UiButton variant="primary" :disabled="providers.length === 0" @click="openCreate"><Plus :size="14" /> 新建绑定</UiButton>
     </header>
     <p class="text-sm text-[var(--color-text-faint)]">
-      把「任务类型」绑定到某个供应商的具体模型。工作项 AI 起草使用 task_type=work_item_draft 的启用绑定。
+      把「任务类型」绑定到某个供应商的具体模型。工作项 AI 起草用 task_type=work_item_draft，AI
+      需求拆解用 task_type=work_item_breakdown；同一类型多条启用绑定时取最新一条。
     </p>
     <p v-if="providers.length === 0" class="text-sm text-[var(--color-warning,#b45309)]">请先到「LLM 供应商」创建至少一个供应商。</p>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { Sparkles, Trash2, Loader2 } from 'lucide-vue-next'
 import { UiDialog, UiButton, UiInput, UiSelect, UiTextarea, toast, type SelectOption } from '@/ui'
 import { streamBreakdown, type SubTaskDraft } from '@/api/ai'
@@ -16,6 +16,8 @@ const emit = defineEmits<{
 }>()
 
 interface Row {
+  /** 行稳定 key：流式追加 + 可删行，禁用 index 作 key */
+  id: string
   checked: boolean
   type: string
   title: string
@@ -29,7 +31,11 @@ const hint = ref('')
 const loading = ref(false)
 const creating = ref(false)
 const rows = ref<Row[]>([])
+/** 勾选且有标题的行数：按钮可用态、文案与 onCreate 过滤三者一致 */
+const pickedCount = computed(() => rows.value.filter((r) => r.checked && r.title.trim()).length)
 let abortCtrl: AbortController | null = null
+
+const PRIORITIES = ['p0', 'p1', 'p2', 'p3']
 
 const TYPE_OPTIONS: SelectOption[] = [
   { label: 'Task', value: 'task' },
@@ -43,6 +49,8 @@ function toPoint(v: unknown): number | null {
 }
 
 async function onBreakdown() {
+  if (loading.value) return // 防重复点击：两条流的结果会混进同一清单
+  abortCtrl?.abort()
   loading.value = true
   rows.value = []
   abortCtrl = new AbortController()
@@ -52,11 +60,13 @@ async function onBreakdown() {
       {
         onItem: (it: SubTaskDraft) => {
           rows.value.push({
+            id: crypto.randomUUID(),
             checked: true,
             type: it.type === 'bug' ? 'bug' : 'task',
             title: it.title ?? '',
             description: it.description,
-            priority: it.priority,
+            // 白名单容错：模型偶发给 high/P1 之类非法值时归空，后端默认 p2
+            priority: PRIORITIES.includes(it.priority ?? '') ? it.priority : undefined,
             story_point: toPoint(it.story_point),
             extras: it.extras ?? null,
           })
@@ -126,6 +136,12 @@ watch(
     }
   },
 )
+
+/** 组件卸载（路由切走等）时中止在途 SSE，防连接泄漏 */
+onUnmounted(() => {
+  abortCtrl?.abort()
+  abortCtrl = null
+})
 </script>
 
 <template>
@@ -153,13 +169,21 @@ watch(
       <div v-if="rows.length" class="space-y-2 max-h-[46vh] overflow-auto pr-1">
         <div
           v-for="(r, i) in rows"
-          :key="i"
+          :key="r.id"
           class="flex items-start gap-2 rounded-md border border-[var(--color-border)] p-2"
         >
-          <input v-model="r.checked" type="checkbox" class="mt-2 shrink-0 cursor-pointer" />
+          <input
+            v-model="r.checked"
+            type="checkbox"
+            class="mt-2 shrink-0 cursor-pointer"
+            :aria-label="`选中：${r.title || '未命名子任务'}`"
+          />
           <div class="flex-1 min-w-0 space-y-1">
             <div class="flex items-center gap-2">
-              <UiSelect v-model="r.type" :options="TYPE_OPTIONS" class="w-24 shrink-0" />
+              <!-- UiSelect(SelectRoot) 无 DOM 根，class 透传不落地，外包一层定宽 -->
+              <div class="w-24 shrink-0">
+                <UiSelect v-model="r.type" :options="TYPE_OPTIONS" />
+              </div>
               <UiInput v-model="r.title" placeholder="子任务标题" class="flex-1" />
               <span class="text-xs text-[var(--color-text-faint)] shrink-0">
                 {{ r.priority ?? 'p2' }}{{ r.story_point ? ` · ${r.story_point}pt` : '' }}
@@ -176,6 +200,7 @@ watch(
           <button
             type="button"
             class="mt-1.5 shrink-0 text-[var(--color-text-faint)] hover:text-red-500 cursor-pointer"
+            :aria-label="`删除：${r.title || '未命名子任务'}`"
             @click="rows.splice(i, 1)"
           >
             <Trash2 :size="14" />
@@ -198,10 +223,10 @@ watch(
           variant="primary"
           size="sm"
           :loading="creating"
-          :disabled="rows.filter((r) => r.checked).length === 0"
+          :disabled="pickedCount === 0"
           @click="onCreate"
         >
-          批量创建 {{ rows.filter((r) => r.checked).length }} 条
+          批量创建 {{ pickedCount }} 条
         </UiButton>
       </div>
     </div>

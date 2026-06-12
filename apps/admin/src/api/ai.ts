@@ -33,6 +33,14 @@ export async function streamWorkItemDraft(
     body: JSON.stringify(payload),
     signal,
     openWhenHidden: true,
+    async onopen(res) {
+      // SSE 不走 axios 拦截器，401 在此自行跳登录
+      if (res.status === 401) {
+        location.replace('/auth/login')
+        throw new Error('登录已过期，请重新登录')
+      }
+      if (!res.ok) throw new Error(`请求失败 (HTTP ${res.status})`)
+    },
     onmessage(msg) {
       if (msg.event === 'delta') handlers.onDelta(msg.data)
       else if (msg.event === 'result') {
@@ -44,7 +52,7 @@ export async function streamWorkItemDraft(
       } else if (msg.event === 'error') handlers.onError(msg.data)
     },
     onerror(err) {
-      handlers.onError(String(err))
+      handlers.onError(err instanceof Error ? err.message : '连接中断，请重试')
       throw err // 阻止 fetchEventSource 自动重试
     },
   })
@@ -82,6 +90,14 @@ export async function streamBreakdown(
     body: JSON.stringify(payload),
     signal,
     openWhenHidden: true,
+    async onopen(res) {
+      // SSE 不走 axios 拦截器，401 在此自行跳登录
+      if (res.status === 401) {
+        location.replace('/auth/login')
+        throw new Error('登录已过期，请重新登录')
+      }
+      if (!res.ok) throw new Error(`请求失败 (HTTP ${res.status})`)
+    },
     onmessage(msg) {
       if (msg.event === 'item') {
         try {
@@ -96,7 +112,7 @@ export async function streamBreakdown(
       }
     },
     onerror(err) {
-      handlers.onError(String(err))
+      handlers.onError(err instanceof Error ? err.message : '连接中断，请重试')
       throw err // 阻止 fetchEventSource 自动重试
     },
   })

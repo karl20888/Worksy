@@ -982,8 +982,7 @@ const openProxy = computed({
                 <button
                   type="button"
                   class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold
-                         text-white cursor-pointer hover:opacity-90"
-                  style="background: #7c3aed"
+                         text-white cursor-pointer bg-violet-600 hover:bg-violet-700"
                   @click="breakdownOpen = true"
                 >
                   <Sparkles :size="12" />
