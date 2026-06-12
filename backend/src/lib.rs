@@ -27,7 +27,14 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(handlers::health::ping))
         .route("/auth/register", post(handlers::auth::register))
         .route("/auth/login", post(handlers::auth::login))
-        .route("/auth/me", get(handlers::auth::me))
+        .route(
+            "/auth/me",
+            get(handlers::auth::me).patch(handlers::auth::update_me),
+        )
+        .route(
+            "/auth/me/password",
+            post(handlers::auth::change_password),
+        )
         .route("/users", get(handlers::members::search_users))
         .route(
             "/git-tokens",
