@@ -18,7 +18,10 @@ const editingId = ref<number | null>(null)
 const submitting = ref(false)
 const form = ref<ModelInput>({ task_type: 'work_item_draft', provider_id: 0, model_name: '', temperature: 0.7, max_tokens: 2048, is_active: true })
 
-const TASK_TYPE_OPTIONS: SelectOption[] = [{ label: '工作项起草 (work_item_draft)', value: 'work_item_draft' }]
+const TASK_TYPE_OPTIONS: SelectOption[] = [
+  { label: '工作项起草 (work_item_draft)', value: 'work_item_draft' },
+  { label: '需求拆解 (work_item_breakdown)', value: 'work_item_breakdown' },
+]
 const providerOptions = computed<SelectOption[]>(() => providers.value.map((p) => ({ label: `${p.name} (${p.protocol})`, value: p.id })))
 const providerName = (id: number) => providers.value.find((p) => p.id === id)?.name ?? `#${id}`
 
