@@ -1,5 +1,5 @@
 //! 任务级 LLM 选择器（精简自 amis-ai）：按 task_type 查活跃 model_config + 关联 provider。
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::entity::{llm_provider, model_config};
 use crate::error::ApiError;
@@ -18,7 +18,9 @@ pub struct LlmDecision {
 }
 
 /// 工作项起草入口：task_type fallback 链（首版仅 work_item_draft）。
-pub async fn select_for_work_item_draft(db: &DatabaseConnection) -> Result<LlmDecision, ApiError> {
+pub async fn select_for_work_item_draft<C: ConnectionTrait>(
+    db: &C,
+) -> Result<LlmDecision, ApiError> {
     if let Some(d) = fetch_default(db, model_config::TASK_WORK_ITEM_DRAFT).await? {
         return Ok(d);
     }
@@ -28,7 +30,7 @@ pub async fn select_for_work_item_draft(db: &DatabaseConnection) -> Result<LlmDe
 }
 
 /// 需求拆解入口：task_type=work_item_breakdown。
-pub async fn select_for_breakdown(db: &DatabaseConnection) -> Result<LlmDecision, ApiError> {
+pub async fn select_for_breakdown<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
     if let Some(d) = fetch_default(db, model_config::TASK_WORK_ITEM_BREAKDOWN).await? {
         return Ok(d);
     }
@@ -37,20 +39,25 @@ pub async fn select_for_breakdown(db: &DatabaseConnection) -> Result<LlmDecision
     ))
 }
 
-/// 取某 task_type 下首个启用配置 + 其启用的供应商。任一缺失/停用 → None。
-async fn fetch_default(
-    db: &DatabaseConnection,
+/// 取某 task_type 下的启用配置 + 其启用的供应商。任一缺失/停用 → None。
+/// 多条活跃绑定并存时取 id 最大（最新配置优先），保证选择确定性。
+async fn fetch_default<C: ConnectionTrait>(
+    db: &C,
     task_type: &str,
 ) -> Result<Option<LlmDecision>, ApiError> {
     let cfg = model_config::Entity::find()
         .filter(model_config::Column::TaskType.eq(task_type))
         .filter(model_config::Column::IsActive.eq(true))
         .filter(model_config::Column::DeletedAt.is_null())
+        .order_by_desc(model_config::Column::Id)
         .one(db)
         .await?;
     let Some(cfg) = cfg else { return Ok(None) };
 
-    let Some(provider) = llm_provider::Entity::find_by_id(cfg.provider_id).one(db).await? else {
+    let Some(provider) = llm_provider::Entity::find_by_id(cfg.provider_id)
+        .one(db)
+        .await?
+    else {
         return Ok(None);
     };
     if !provider.is_active || provider.deleted_at.is_some() {
@@ -72,9 +79,11 @@ async fn fetch_default(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set, Database};
-    use serial_test::serial;
     use crate::utils::time;
+    use sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, Database, DatabaseConnection, TransactionTrait,
+    };
+    use serial_test::serial;
 
     async fn db() -> DatabaseConnection {
         let url = std::env::var("DATABASE_URL")
@@ -84,15 +93,12 @@ mod tests {
         db
     }
 
-    #[tokio::test]
-    #[serial]
-    #[ignore] // 需 docker PG：cargo test -- --ignored
-    async fn picks_active_binding() {
-        let db = db().await;
-        model_config::Entity::delete_many()
-            .filter(model_config::Column::TaskType.eq("work_item_draft"))
-            .exec(&db).await.unwrap();
-
+    /// 在事务里 seed 一对 provider + model_config（最新 id → 被确定性选中），用完回滚不污染库。
+    async fn seed_binding<C: ConnectionTrait>(
+        conn: &C,
+        task_type: &str,
+        model_name: &str,
+    ) -> llm_provider::Model {
         let now = time::now();
         let p = llm_provider::ActiveModel {
             org_id: Set(1),
@@ -101,25 +107,46 @@ mod tests {
             api_key: Set("sk-x".into()),
             protocol: Set("openai".into()),
             is_active: Set(true),
-            created_at: Set(now), updated_at: Set(now), deleted_at: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            deleted_at: Set(None),
             ..Default::default()
-        }.insert(&db).await.unwrap();
+        }
+        .insert(conn)
+        .await
+        .unwrap();
         model_config::ActiveModel {
             org_id: Set(1),
-            task_type: Set("work_item_draft".into()),
+            task_type: Set(task_type.into()),
             provider_id: Set(p.id),
-            model_name: Set("gpt-4o-mini".into()),
+            model_name: Set(model_name.into()),
             temperature: Set(0.7),
             max_tokens: Set(Some(2048)),
             is_active: Set(true),
-            created_at: Set(now), updated_at: Set(now), deleted_at: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            deleted_at: Set(None),
             ..Default::default()
-        }.insert(&db).await.unwrap();
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        p
+    }
 
-        let d = select_for_work_item_draft(&db).await.unwrap();
-        assert_eq!(d.provider_id, p.id);
+    #[tokio::test]
+    #[serial]
+    #[ignore] // 需 docker PG：cargo test -- --ignored
+    async fn picks_active_binding() {
+        let db = db().await;
+        let txn = db.begin().await.unwrap();
+        let p = seed_binding(&txn, "work_item_draft", "gpt-4o-mini").await;
+
+        let d = select_for_work_item_draft(&txn).await.unwrap();
+        assert_eq!(d.provider_id, p.id, "应确定性选中最新绑定");
         assert_eq!(d.model, "gpt-4o-mini");
         assert_eq!(d.protocol, "openai");
+        txn.rollback().await.unwrap();
     }
 
     #[tokio::test]
@@ -127,10 +154,15 @@ mod tests {
     #[ignore]
     async fn errors_when_unconfigured() {
         let db = db().await;
+        let txn = db.begin().await.unwrap();
+        // 事务内清空该 task_type 绑定（回滚后不影响真实数据）
         model_config::Entity::delete_many()
             .filter(model_config::Column::TaskType.eq("work_item_draft"))
-            .exec(&db).await.unwrap();
-        assert!(select_for_work_item_draft(&db).await.is_err());
+            .exec(&txn)
+            .await
+            .unwrap();
+        assert!(select_for_work_item_draft(&txn).await.is_err());
+        txn.rollback().await.unwrap();
     }
 
     #[tokio::test]
@@ -138,22 +170,12 @@ mod tests {
     #[serial]
     async fn breakdown_picks_active_binding() {
         let db = db().await;
-        model_config::Entity::delete_many()
-            .filter(model_config::Column::TaskType.eq("work_item_breakdown"))
-            .exec(&db).await.unwrap();
-        let now = time::now();
-        let p = llm_provider::ActiveModel {
-            org_id: Set(1), name: Set(format!("bd-{}", uuid::Uuid::new_v4().simple())),
-            base_url: Set("https://api.test/v1".into()), api_key: Set("sk-x".into()),
-            protocol: Set("openai".into()), is_active: Set(true),
-            created_at: Set(now), updated_at: Set(now), deleted_at: Set(None), ..Default::default()
-        }.insert(&db).await.unwrap();
-        model_config::ActiveModel {
-            org_id: Set(1), task_type: Set("work_item_breakdown".into()), provider_id: Set(p.id),
-            model_name: Set("m1".into()), temperature: Set(0.7), max_tokens: Set(Some(2048)),
-            is_active: Set(true), created_at: Set(now), updated_at: Set(now), deleted_at: Set(None), ..Default::default()
-        }.insert(&db).await.unwrap();
-        let d = select_for_breakdown(&db).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        let p = seed_binding(&txn, "work_item_breakdown", "m1").await;
+
+        let d = select_for_breakdown(&txn).await.unwrap();
         assert_eq!(d.provider_id, p.id);
+        assert_eq!(d.model, "m1");
+        txn.rollback().await.unwrap();
     }
 }

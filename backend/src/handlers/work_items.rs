@@ -913,9 +913,12 @@ pub async fn list_work_item_commits(
     let mut repo_cache: std::collections::HashMap<i64, repository::Model> =
         std::collections::HashMap::new();
     for l in &links {
-        if !repo_cache.contains_key(&l.repo_id) {
-            if let Some(r) = repository::Entity::find_by_id(l.repo_id).one(&state.db).await? {
-                repo_cache.insert(l.repo_id, r);
+        if let std::collections::hash_map::Entry::Vacant(slot) = repo_cache.entry(l.repo_id) {
+            if let Some(r) = repository::Entity::find_by_id(l.repo_id)
+                .one(&state.db)
+                .await?
+            {
+                slot.insert(r);
             }
         }
     }
@@ -975,8 +978,8 @@ pub struct BatchCreateRequest {
 
 /// 事务内把多条 task/bug 子项挂到父 Story 下：lock project 行连续取号 + 建项。
 /// 调用方负责鉴权 + 已取/校验父为 Story。
-pub async fn batch_create_children(
-    db: &sea_orm::DatabaseConnection,
+pub async fn batch_create_children<C: TransactionTrait>(
+    db: &C,
     parent: &work_item::Model,
     items: &[BatchItem],
     reporter_id: i64,
@@ -986,7 +989,10 @@ pub async fn batch_create_children(
             return Err(ApiError::BadRequest("子项类型只能是 task 或 bug".into()));
         }
         if !is_valid_parent_type(&it.r#type, Some(parent.r#type.as_str())) {
-            return Err(ApiError::BadRequest(format!("{} 不能挂到 {} 下", it.r#type, parent.r#type)));
+            return Err(ApiError::BadRequest(format!(
+                "{} 不能挂到 {} 下",
+                it.r#type, parent.r#type
+            )));
         }
         if it.title.trim().is_empty() {
             return Err(ApiError::BadRequest("子项标题不能为空".into()));
@@ -997,7 +1003,9 @@ pub async fn batch_create_children(
         }
         if let Some(sp) = it.story_point {
             if !work_item::is_valid_story_point(sp) {
-                return Err(ApiError::BadRequest("故事点取值需为 1/2/3/5/8/13/21".into()));
+                return Err(ApiError::BadRequest(
+                    "故事点取值需为 1/2/3/5/8/13/21".into(),
+                ));
             }
         }
     }
@@ -1066,7 +1074,13 @@ pub async fn batch_create_work_items(
     if parent.r#type != work_item::TYPE_STORY {
         return Err(ApiError::BadRequest("只能批量挂到 Story 下".into()));
     }
-    ensure_role_in(&state.db, parent.project_id, &user, batch_allowed_roles(&body.items)).await?;
+    ensure_role_in(
+        &state.db,
+        parent.project_id,
+        &user,
+        batch_allowed_roles(&body.items),
+    )
+    .await?;
     let created = batch_create_children(&state.db, &parent, &body.items, user.id).await?;
     // fire-and-forget 审计：一批记一条
     audit::log(
@@ -1121,21 +1135,31 @@ mod batch_tests {
     #[serial]
     async fn batch_creates_children_with_consecutive_seq() {
         let db = db().await;
+        // 全程事务 + 回滚：不在 dev 库留任何测试数据
+        let txn = db.begin().await.unwrap();
         let now = time::now();
         let uid: i64 = 1; // boss
+
         // seed project
         let proj = project::ActiveModel {
             org_id: Set(1),
-            key: Set(format!("BD{}", &uuid::Uuid::new_v4().simple().to_string()[..4]).to_uppercase()),
+            key: Set(
+                format!("BD{}", &uuid::Uuid::new_v4().simple().to_string()[..4]).to_uppercase(),
+            ),
             name: Set("批量拆解测试".into()),
             status: Set("active".into()),
             owner_id: Set(uid),
             next_work_item_seq: Set(1),
             next_test_case_seq: Set(1),
             next_drawing_seq: Set(1),
-            created_at: Set(now), updated_at: Set(now), deleted_at: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            deleted_at: Set(None),
             ..Default::default()
-        }.insert(&db).await.unwrap();
+        }
+        .insert(&txn)
+        .await
+        .unwrap();
         // seed 父 story
         let story = work_item::ActiveModel {
             project_id: Set(proj.id),
@@ -1146,20 +1170,42 @@ mod batch_tests {
             priority: Set("p2".into()),
             reporter_id: Set(uid),
             extras: Set(serde_json::json!({})),
-            created_at: Set(now), updated_at: Set(now), deleted_at: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            deleted_at: Set(None),
             ..Default::default()
-        }.insert(&db).await.unwrap();
+        }
+        .insert(&txn)
+        .await
+        .unwrap();
 
         let items = vec![
-            BatchItem { r#type: "task".into(), title: "后端登录接口".into(), description: None, priority: Some("p1".into()), story_point: Some(3), extras: None },
-            BatchItem { r#type: "bug".into(), title: "修复验证码过期".into(), description: None, priority: None, story_point: None, extras: Some(serde_json::json!({"severity":"high"})) },
+            BatchItem {
+                r#type: "task".into(),
+                title: "后端登录接口".into(),
+                description: None,
+                priority: Some("p1".into()),
+                story_point: Some(3),
+                extras: None,
+            },
+            BatchItem {
+                r#type: "bug".into(),
+                title: "修复验证码过期".into(),
+                description: None,
+                priority: None,
+                story_point: None,
+                extras: Some(serde_json::json!({"severity":"high"})),
+            },
         ];
-        let created = batch_create_children(&db, &story, &items, uid).await.unwrap();
+        let created = batch_create_children(&txn, &story, &items, uid)
+            .await
+            .unwrap();
         assert_eq!(created.len(), 2);
         // 都挂在 story 下
         assert!(created.iter().all(|w| w.parent_id == Some(story.id)));
         // key 连续(seq 自父 story 创建后的 next 起算)
-        let seqs: Vec<i64> = created.iter()
+        let seqs: Vec<i64> = created
+            .iter()
             .map(|w| w.key.rsplit('-').next().unwrap().parse().unwrap())
             .collect();
         assert_eq!(seqs[1] - seqs[0], 1, "取号应连续");
@@ -1171,12 +1217,19 @@ mod batch_tests {
             Some("high")
         );
         // project.next_work_item_seq 应推进 2
-        let p2 = project::Entity::find_by_id(proj.id).one(&db).await.unwrap().unwrap();
+        let p2 = project::Entity::find_by_id(proj.id)
+            .one(&txn)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(p2.next_work_item_seq, story_seq_base(&proj) + 2);
+        txn.rollback().await.unwrap();
     }
 
     // 父 story 用固定 key 占位(不走取号)，子项从 proj 初始 next_work_item_seq(=1) 起连续
-    fn story_seq_base(_p: &project::Model) -> i64 { 1 }
+    fn story_seq_base(_p: &project::Model) -> i64 {
+        1
+    }
 
     #[test]
     fn allowed_roles_follow_item_types() {
