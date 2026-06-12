@@ -19,7 +19,6 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
-const projectId = computed(() => Number(route.params.id))
 const drwId = computed(() => Number(route.params.drwId))
 
 const drawing = ref<DrawingDetail | null>(null)

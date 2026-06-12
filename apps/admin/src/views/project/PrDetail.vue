@@ -11,6 +11,7 @@ import {
   type PrDetail as PrDetailDto, type PrComment, type ReviewState,
 } from '@/api/pulls'
 import type { CommitItem, FileDiff } from '@/api/repos'
+import { errMsg } from '@/api/client'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 
@@ -86,8 +87,8 @@ async function submitOverviewComment() {
     newOverviewComment.value = ''
     comments.value = await listPullComments(prId.value)
     toast.success('已评论')
-  } catch (e: any) {
-    toast.error(e?.response?.data?.message ?? '评论失败')
+  } catch (e) {
+    toast.error(errMsg(e, '评论失败'))
   } finally {
     submitting.value = false
   }
@@ -104,8 +105,8 @@ async function submitReview() {
     await reload()
     toast.success('已提交审批')
     tab.value = 'overview'
-  } catch (e: any) {
-    toast.error(e?.response?.data?.message ?? '提交失败')
+  } catch (e) {
+    toast.error(errMsg(e, '提交失败'))
   } finally {
     submitting.value = false
   }

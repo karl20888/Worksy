@@ -18,7 +18,7 @@ import {
 } from '@/api/dashboard'
 import { STATUS_META } from '@/api/workItems'
 import EmptyArt from '@/components/EmptyArt.vue'
-import { UiBadge, UiButton, UiDialog, UiInput, UiTextarea } from '@/ui'
+import { UiButton, UiDialog, UiInput, UiTextarea } from '@/ui'
 
 const router = useRouter()
 const projects = ref<Project[]>([])
