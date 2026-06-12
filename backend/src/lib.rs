@@ -75,6 +75,14 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/llm/providers/:id/test", post(handlers::llm_admin::test_provider))
         .route("/ai/work-item-draft", post(handlers::ai::work_item_draft))
+        .route(
+            "/ai/work-item-breakdown",
+            post(handlers::ai::work_item_breakdown),
+        )
+        .route(
+            "/work-items/batch",
+            post(handlers::work_items::batch_create_work_items),
+        )
         // admin: outbound emails
         .route(
             "/admin/outbound-emails",
