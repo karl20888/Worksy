@@ -1,5 +1,5 @@
 //! 系统参数管理（super_admin）：通用 KV 读写，key 走白名单。
-//! 当前唯一键：ai_rate_limit_per_minute（AI 限流，0=不限流）。
+//! 当前键：ai_rate_limit_per_minute（AI 限流，0=不限流）、registration_enabled（注册开关，缺省开）。
 
 use std::collections::HashMap;
 
@@ -49,6 +49,11 @@ fn validate(key: &str, value: &serde_json::Value) -> Result<(), ApiError> {
                 return Err(ApiError::BadRequest(
                     "ai_rate_limit_per_minute 须为 0~10000 的整数（0=不限流）".into(),
                 ));
+            }
+        }
+        system_setting::KEY_REGISTRATION_ENABLED => {
+            if !value.is_boolean() {
+                return Err(ApiError::BadRequest("registration_enabled 须为布尔值".into()));
             }
         }
         _ => unreachable!("白名单已拦"),
@@ -112,5 +117,15 @@ mod tests {
         assert!(validate(k, &serde_json::json!(10001)).is_err());
         assert!(validate(k, &serde_json::json!("3")).is_err());
         assert!(validate(k, &serde_json::json!(1.5)).is_err());
+    }
+
+    #[test]
+    fn registration_enabled_value_validation() {
+        let k = system_setting::KEY_REGISTRATION_ENABLED;
+        assert!(validate(k, &serde_json::json!(true)).is_ok());
+        assert!(validate(k, &serde_json::json!(false)).is_ok());
+        assert!(validate(k, &serde_json::json!(1)).is_err());
+        assert!(validate(k, &serde_json::json!("true")).is_err());
+        assert!(validate(k, &serde_json::json!(null)).is_err());
     }
 }

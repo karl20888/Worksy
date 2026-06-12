@@ -14,6 +14,9 @@ pub enum ApiError {
     #[error("无权访问")]
     Forbidden,
 
+    #[error("{0}")]
+    ForbiddenMsg(String),
+
     #[error("资源不存在: {0}")]
     NotFound(&'static str),
 
@@ -49,6 +52,7 @@ impl ApiError {
         match self {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", None),
             ApiError::Forbidden => (StatusCode::FORBIDDEN, "FORBIDDEN", None),
+            ApiError::ForbiddenMsg(_) => (StatusCode::FORBIDDEN, "FORBIDDEN", None),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "NOT_FOUND", None),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "CONFLICT", None),
             ApiError::Validation(fields) => {

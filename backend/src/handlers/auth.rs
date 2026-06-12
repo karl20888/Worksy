@@ -11,7 +11,7 @@ use crate::{
         middleware::CurrentUser,
         password::{hash_password, verify_password},
     },
-    entity::user::{self, PublicUser, ROLE_MEMBER, ROLE_SUPER_ADMIN},
+    entity::user::{self, PublicUser, ROLE_MEMBER},
     error::{ApiError, ApiResult},
     state::AppState,
     utils::time,
@@ -48,11 +48,29 @@ pub struct AuthResponse {
     pub user: PublicUser,
 }
 
+/// 注册开关（org=1，MVP 单租户）：未设置默认开。读取模式对齐 services/rate_limit.rs。
+async fn registration_enabled(state: &AppState) -> Result<bool, ApiError> {
+    use crate::entity::system_setting;
+    Ok(system_setting::Entity::find()
+        .filter(system_setting::Column::OrgId.eq(1))
+        .filter(system_setting::Column::Key.eq(system_setting::KEY_REGISTRATION_ENABLED))
+        .one(&state.db)
+        .await?
+        .and_then(|s| s.value.as_bool())
+        .unwrap_or(true))
+}
+
 pub async fn register(
     State(state): State<AppState>,
     Json(payload): Json<RegisterPayload>,
 ) -> ApiResult<Json<AuthResponse>> {
     validate(&payload)?;
+
+    if !registration_enabled(&state).await? {
+        return Err(ApiError::ForbiddenMsg(
+            "注册功能已关闭，请联系管理员开通账号".into(),
+        ));
+    }
 
     // 唯一性检查
     let dup_username = user::Entity::find()
@@ -70,14 +88,6 @@ pub async fn register(
         return Err(ApiError::Conflict("邮箱已被注册"));
     }
 
-    // 首位用户自动 super_admin
-    let total = user::Entity::find().count(&state.db).await?;
-    let system_role = if total == 0 {
-        ROLE_SUPER_ADMIN
-    } else {
-        ROLE_MEMBER
-    };
-
     let hash =
         hash_password(&payload.password).map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
     let now = time::now();
@@ -89,7 +99,7 @@ pub async fn register(
         password_hash: Set(hash),
         display_name: Set(payload.display_name.clone()),
         avatar_url: Set(None),
-        system_role: Set(system_role.to_string()),
+        system_role: Set(ROLE_MEMBER.to_string()),
         is_active: Set(true),
         last_login_at: Set(Some(now)),
         created_at: Set(now),
