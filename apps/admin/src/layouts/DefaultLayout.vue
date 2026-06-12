@@ -261,35 +261,51 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
               <ChevronRight
                 :size="16"
                 class="transition-all"
-                :class="
+                :class="[
                   isActive(item)
                     ? 'text-[var(--color-primary)] opacity-100 translate-x-0'
-                    : 'text-[var(--color-text-faint)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0'
-                "
+                    : 'text-[var(--color-text-faint)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0',
+                  item.children && isActive(item) ? 'rotate-90' : '',
+                ]"
               />
             </button>
 
-            <!-- 二级菜单：父项激活时展开 -->
-            <div
-              v-if="item.children && isActive(item)"
-              class="flex flex-col gap-0.5 pl-[52px] pr-2 pb-1"
-            >
-              <button
-                v-for="c in item.children"
-                :key="c.path"
-                type="button"
-                class="relative px-3 py-1.5 rounded-md text-[13px] text-left cursor-pointer transition-colors
-                       hover:bg-[var(--color-surface-soft)]"
-                :class="
-                  route.path === c.path
-                    ? 'text-[var(--color-primary)] font-semibold bg-[var(--color-primary-soft)]'
-                    : 'text-[var(--color-text-muted)]'
-                "
-                @click="go(c.path)"
+            <!-- 二级菜单：父项激活时展开（树形导轨风） -->
+            <Transition name="submenu">
+              <div
+                v-if="item.children && isActive(item)"
+                class="grid [grid-template-rows:1fr]"
               >
-                {{ c.label }}
-              </button>
-            </div>
+                <div class="overflow-hidden min-h-0">
+                  <div class="relative flex flex-col gap-0.5 pt-0.5 pb-1">
+                    <!-- 导轨：对齐父项图标中轴 -->
+                    <span
+                      class="absolute left-[30px] top-1 bottom-1.5 w-px bg-[var(--color-border)] pointer-events-none z-10"
+                    />
+                    <button
+                      v-for="c in item.children"
+                      :key="c.path"
+                      type="button"
+                      class="relative pl-[58px] pr-3 py-1.5 rounded-md text-[13px] text-left cursor-pointer transition-colors
+                             hover:bg-[var(--color-surface-soft)]"
+                      :class="
+                        route.path === c.path
+                          ? 'text-[var(--color-primary)] font-semibold'
+                          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                      "
+                      @click="go(c.path)"
+                    >
+                      <!-- 激活标记：压在导轨上的小亮条，呼应父项 3px 高亮条 -->
+                      <span
+                        v-if="route.path === c.path"
+                        class="absolute left-[29px] top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full bg-[var(--color-primary)] z-20"
+                      />
+                      {{ c.label }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Transition>
           </template>
         </nav>
 
@@ -341,5 +357,18 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
 .fade-up-leave-to {
   opacity: 0;
   transform: translateY(-4px);
+}
+
+/* 二级菜单展开/收起：grid-rows 0fr→1fr 高度动画 */
+.submenu-enter-active,
+.submenu-leave-active {
+  transition:
+    grid-template-rows 0.2s ease,
+    opacity 0.2s ease;
+}
+.submenu-enter-from,
+.submenu-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
 }
 </style>
