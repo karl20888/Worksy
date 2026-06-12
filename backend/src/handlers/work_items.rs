@@ -962,6 +962,9 @@ pub struct BatchItem {
     pub priority: Option<String>,
     #[serde(default)]
     pub story_point: Option<i32>,
+    /// 仅 bug：{"severity": ...} 等附加字段，原样落 extras（非对象忽略）
+    #[serde(default)]
+    pub extras: Option<JsonValue>,
 }
 
 #[derive(Deserialize)]
@@ -1026,7 +1029,11 @@ pub async fn batch_create_children(
             reporter_id: Set(reporter_id),
             story_point: Set(it.story_point),
             dod_checklist: Set(dod_init.clone()),
-            extras: Set(JsonValue::Object(Default::default())),
+            extras: Set(it
+                .extras
+                .clone()
+                .filter(|v| v.is_object())
+                .unwrap_or_else(|| JsonValue::Object(Default::default()))),
             created_at: Set(now),
             updated_at: Set(now),
             deleted_at: Set(None),
@@ -1059,9 +1066,40 @@ pub async fn batch_create_work_items(
     if parent.r#type != work_item::TYPE_STORY {
         return Err(ApiError::BadRequest("只能批量挂到 Story 下".into()));
     }
-    ensure_role_in(&state.db, parent.project_id, &user, &[ROLE_OWNER, ROLE_PM, ROLE_DEV]).await?;
+    ensure_role_in(&state.db, parent.project_id, &user, batch_allowed_roles(&body.items)).await?;
     let created = batch_create_children(&state.db, &parent, &body.items, user.id).await?;
+    // fire-and-forget 审计：一批记一条
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: "work_item_breakdown_batch",
+            target_type: audit::TARGET_WORK_ITEM,
+            target_id: parent.id,
+            project_id: Some(parent.project_id),
+            summary: format!(
+                "AI 拆解批量创建 {} 个子项挂到 {}",
+                created.len(),
+                parent.key
+            ),
+            before: None,
+            after: Some(serde_json::json!({
+                "keys": created.iter().map(|w| w.key.as_str()).collect::<Vec<_>>(),
+            })),
+        },
+    )
+    .await;
     Ok(Json(created))
+}
+
+/// 批量建子项的角色门槛对齐单条 create：批内全是 bug 时放行 QA，含 task 则需 DEV 及以上。
+fn batch_allowed_roles(items: &[BatchItem]) -> &'static [&'static str] {
+    if !items.is_empty() && items.iter().all(|it| it.r#type == work_item::TYPE_BUG) {
+        &[ROLE_OWNER, ROLE_PM, ROLE_DEV, ROLE_QA]
+    } else {
+        &[ROLE_OWNER, ROLE_PM, ROLE_DEV]
+    }
 }
 
 #[cfg(test)]
@@ -1113,8 +1151,8 @@ mod batch_tests {
         }.insert(&db).await.unwrap();
 
         let items = vec![
-            BatchItem { r#type: "task".into(), title: "后端登录接口".into(), description: None, priority: Some("p1".into()), story_point: Some(3) },
-            BatchItem { r#type: "bug".into(), title: "修复验证码过期".into(), description: None, priority: None, story_point: None },
+            BatchItem { r#type: "task".into(), title: "后端登录接口".into(), description: None, priority: Some("p1".into()), story_point: Some(3), extras: None },
+            BatchItem { r#type: "bug".into(), title: "修复验证码过期".into(), description: None, priority: None, story_point: None, extras: Some(serde_json::json!({"severity":"high"})) },
         ];
         let created = batch_create_children(&db, &story, &items, uid).await.unwrap();
         assert_eq!(created.len(), 2);
@@ -1127,6 +1165,11 @@ mod batch_tests {
         assert_eq!(seqs[1] - seqs[0], 1, "取号应连续");
         assert_eq!(created[0].r#type, "task");
         assert_eq!(created[1].r#type, "bug");
+        // bug extras 透传 severity
+        assert_eq!(
+            created[1].extras.get("severity").and_then(|s| s.as_str()),
+            Some("high")
+        );
         // project.next_work_item_seq 应推进 2
         let p2 = project::Entity::find_by_id(proj.id).one(&db).await.unwrap().unwrap();
         assert_eq!(p2.next_work_item_seq, story_seq_base(&proj) + 2);
@@ -1134,4 +1177,22 @@ mod batch_tests {
 
     // 父 story 用固定 key 占位(不走取号)，子项从 proj 初始 next_work_item_seq(=1) 起连续
     fn story_seq_base(_p: &project::Model) -> i64 { 1 }
+
+    #[test]
+    fn allowed_roles_follow_item_types() {
+        let it = |t: &str| BatchItem {
+            r#type: t.into(),
+            title: "x".into(),
+            description: None,
+            priority: None,
+            story_point: None,
+            extras: None,
+        };
+        // 纯 bug 批 → 放行 QA（对齐单条建 bug）
+        assert!(batch_allowed_roles(&[it("bug"), it("bug")]).contains(&ROLE_QA));
+        // 含 task → 不放 QA（对齐单条建 task）
+        assert!(!batch_allowed_roles(&[it("bug"), it("task")]).contains(&ROLE_QA));
+        // 空批（handler 已前置拦截，这里防御性收紧）
+        assert!(!batch_allowed_roles(&[]).contains(&ROLE_QA));
+    }
 }
