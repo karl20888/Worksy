@@ -43,6 +43,8 @@ import GitTokens from '@/views/settings/GitTokens.vue'
 import LlmProviders from '@/views/settings/LlmProviders.vue'
 import ModelConfigs from '@/views/settings/ModelConfigs.vue'
 import SystemSettings from '@/views/settings/SystemSettings.vue'
+import ProfileSettings from '@/views/settings/ProfileSettings.vue'
+import UserManagement from '@/views/admin/UserManagement.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -63,9 +65,11 @@ const routes: RouteRecordRaw[] = [
       { path: 'projects', name: 'projects', component: ProjectList },
       { path: 'work-items/:id', name: 'work-item-page', component: WorkItemPage },
       { path: 'settings/git-tokens', name: 'git-tokens', component: GitTokens },
+      { path: 'settings/profile', name: 'profile-settings', component: ProfileSettings },
       { path: 'settings/llm-providers', name: 'llm-providers', component: LlmProviders, meta: { requiresSuperAdmin: true } },
       { path: 'settings/llm-models', name: 'llm-models', component: ModelConfigs, meta: { requiresSuperAdmin: true } },
       { path: 'settings/system', name: 'system-settings', component: SystemSettings, meta: { requiresSuperAdmin: true } },
+      { path: 'settings/users', name: 'user-management', component: UserManagement, meta: { requiresSuperAdmin: true } },
       {
         path: 'dashboard',
         component: DashboardLayout,

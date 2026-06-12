@@ -1,9 +1,14 @@
 <script setup lang="ts">
-// 系统参数（super_admin）：通用全局配置，当前仅 AI 限流一项。
+// 系统参数（super_admin）：AI 限流 + 注册开关。
 import { computed, onMounted, ref } from 'vue'
-import { SlidersHorizontal, Save } from 'lucide-vue-next'
+import { SlidersHorizontal, Save, UserPlus } from 'lucide-vue-next'
 import { UiButton, UiInput, UiCard, UiBadge, toast } from '@/ui'
-import { getSystemSettings, putSystemSetting, KEY_AI_RATE_LIMIT } from '@/api/systemSettings'
+import {
+  getSystemSettings,
+  putSystemSetting,
+  KEY_AI_RATE_LIMIT,
+  KEY_REGISTRATION_ENABLED,
+} from '@/api/systemSettings'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -15,14 +20,33 @@ const draft = ref<string | number>(0)
 const dirty = computed(() => Number(draft.value) !== saved.value)
 const limitOn = computed(() => saved.value > 0)
 
+/** 注册开关（缺省 true = 开放） */
+const regSaved = ref(true)
+const regDraft = ref(true)
+const regSaving = ref(false)
+const regDirty = computed(() => regDraft.value !== regSaved.value)
+
 async function load() {
   loading.value = true
   try {
     const all = await getSystemSettings()
     saved.value = Number(all[KEY_AI_RATE_LIMIT] ?? 0) || 0
     draft.value = saved.value
+    regSaved.value = (all[KEY_REGISTRATION_ENABLED] ?? true) !== false
+    regDraft.value = regSaved.value
   } finally {
     loading.value = false
+  }
+}
+
+async function onSaveReg() {
+  regSaving.value = true
+  try {
+    await putSystemSetting(KEY_REGISTRATION_ENABLED, regDraft.value)
+    regSaved.value = regDraft.value
+    toast.success(regDraft.value ? '已保存：开放注册' : '已保存：注册已关闭，新成员请在用户管理中创建')
+  } finally {
+    regSaving.value = false
   }
 }
 
@@ -57,7 +81,31 @@ onMounted(load)
 
     <div v-if="loading" class="text-sm text-[var(--color-text-faint)]">加载中…</div>
 
-    <UiCard v-else>
+    <UiCard v-if="!loading">
+      <div class="p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-[var(--color-text)] inline-flex items-center gap-1.5">
+            <UserPlus :size="14" /> 开放注册
+          </span>
+          <UiBadge v-if="regSaved" class="!text-emerald-600">开放</UiBadge>
+          <UiBadge v-else class="!text-[var(--color-text-faint)]">已关闭</UiBadge>
+        </div>
+        <p class="text-xs text-[var(--color-text-faint)]">
+          关闭后登录页的「注册」入口将不可用（接口返回 403），新成员只能由管理员在
+          <b>用户管理</b> 中创建。生产环境建议关闭。
+        </p>
+        <div class="flex items-center justify-between">
+          <label class="flex items-center gap-2 text-sm text-[var(--color-text)] cursor-pointer">
+            <input v-model="regDraft" type="checkbox" /> 允许任何人自助注册
+          </label>
+          <UiButton variant="primary" size="sm" :loading="regSaving" :disabled="!regDirty" @click="onSaveReg">
+            <Save :size="14" /> 保存
+          </UiButton>
+        </div>
+      </div>
+    </UiCard>
+
+    <UiCard v-if="!loading">
       <div class="p-4 space-y-3">
         <div class="flex items-center justify-between">
           <span class="font-semibold text-[var(--color-text)]">AI 调用限流</span>
