@@ -200,3 +200,25 @@ export async function getBugExtras(wiId: number): Promise<BugExtras> {
   const { data } = await client.get<BugExtras>(`/work-items/${wiId}/bug-extras`)
   return data
 }
+
+export interface BatchItemInput {
+  type: 'task' | 'bug'
+  title: string
+  description?: string | null
+  priority?: string | null
+  story_point?: number | null
+  /** 仅 bug：{ severity } 等，原样落 extras */
+  extras?: Record<string, unknown> | null
+}
+
+/** AI 拆解结果批量挂到父 Story 下，返回创建的子项列表 */
+export async function batchCreateWorkItems(
+  parentId: number,
+  items: BatchItemInput[],
+): Promise<WorkItem[]> {
+  const { data } = await client.post<WorkItem[]>('/work-items/batch', {
+    parent_id: parentId,
+    items,
+  })
+  return data
+}
