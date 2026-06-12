@@ -468,20 +468,6 @@ pub async fn seed_initial(db: &DatabaseConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::PR_MIGRATIONS;
-
-    #[test]
-    fn pr_tables_present_in_migrations() {
-        let all = PR_MIGRATIONS.join("\n");
-        assert!(all.contains("CREATE TABLE IF NOT EXISTS pull_requests"));
-        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_reviews"));
-        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_comments"));
-        assert!(all.contains("pull_requests_repo_number_uq"));
-    }
-}
-
 /// 启动时确认上传目录存在。
 pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     let p = Path::new(upload_dir);
@@ -500,4 +486,18 @@ pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     std::fs::create_dir_all(&repos_root)?;
     tracing::info!("已确认 git 仓库目录 {}", repos_root.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PR_MIGRATIONS;
+
+    #[test]
+    fn pr_tables_present_in_migrations() {
+        let all = PR_MIGRATIONS.join("\n");
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pull_requests"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_reviews"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_comments"));
+        assert!(all.contains("pull_requests_repo_number_uq"));
+    }
 }

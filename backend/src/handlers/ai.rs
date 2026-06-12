@@ -103,15 +103,26 @@ pub async fn work_item_draft(
         let decision = match llm_selector::select_for_work_item_draft(&state.db).await {
             Ok(d) => d,
             Err(e) => {
-                let _ = tx.send(Ok(Event::default().event("error").data(e.to_string()))).await;
+                let _ = tx
+                    .send(Ok(Event::default().event("error").data(e.to_string())))
+                    .await;
                 return;
             }
         };
 
         // 2. 构造 user 消息（项目名上下文 + 可选类型提示）
         let project_name = crate::entity::project::Entity::find_by_id(body.project_id)
-            .one(&state.db).await.ok().flatten().map(|p| p.name).unwrap_or_default();
-        let type_hint = body.r#type.as_deref().map(|t| format!("（用户已指定类型：{t}）")).unwrap_or_default();
+            .one(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .map(|p| p.name)
+            .unwrap_or_default();
+        let type_hint = body
+            .r#type
+            .as_deref()
+            .map(|t| format!("（用户已指定类型：{t}）"))
+            .unwrap_or_default();
         let user_msg = format!("项目：{project_name}{type_hint}\n需求描述：{}", body.input);
 
         // 3. 起 LLM token 流（独立任务，token 经 channel 回流）
@@ -132,12 +143,15 @@ pub async fn work_item_draft(
             if summary_end > sent {
                 let piece = full[sent..summary_end].to_string();
                 sent = summary_end;
-                let _ = tx.send(Ok(Event::default().event("delta").data(piece))).await;
+                let _ = tx
+                    .send(Ok(Event::default().event("delta").data(piece)))
+                    .await;
             }
         }
 
         // 5. 抠 json 解析 → result / error
-        match extract_json_fence(&full).and_then(|j| serde_json::from_str::<WorkItemDraft>(&j).ok()) {
+        match extract_json_fence(&full).and_then(|j| serde_json::from_str::<WorkItemDraft>(&j).ok())
+        {
             Some(draft) => {
                 let ev = Event::default()
                     .event("result")
@@ -154,7 +168,10 @@ pub async fn work_item_draft(
                         target_type: "project",
                         target_id: body.project_id,
                         project_id: Some(body.project_id),
-                        summary: format!("AI 起草：{}", body.input.chars().take(50).collect::<String>()),
+                        summary: format!(
+                            "AI 起草：{}",
+                            body.input.chars().take(50).collect::<String>()
+                        ),
                         before: None,
                         after: None,
                     },
@@ -162,7 +179,11 @@ pub async fn work_item_draft(
                 .await;
             }
             None => {
-                let _ = tx.send(Ok(Event::default().event("error").data("AI 输出解析失败，请重试"))).await;
+                let _ = tx
+                    .send(Ok(Event::default()
+                        .event("error")
+                        .data("AI 输出解析失败，请重试")))
+                    .await;
             }
         }
     });
@@ -248,7 +269,7 @@ pub async fn work_item_breakdown(
         .one(&state.db)
         .await?
         .filter(|w| w.deleted_at.is_none())
-        .ok_or_else(|| ApiError::NotFound("Story 不存在".into()))?;
+        .ok_or_else(|| ApiError::NotFound("Story 不存在"))?;
     if story.r#type != "story" {
         return Err(ApiError::BadRequest("只能拆解 Story 类型的工作项".into()));
     }
@@ -260,13 +281,19 @@ pub async fn work_item_breakdown(
         let decision = match llm_selector::select_for_breakdown(&state.db).await {
             Ok(d) => d,
             Err(e) => {
-                let _ = tx.send(Ok(Event::default().event("error").data(e.to_string()))).await;
+                let _ = tx
+                    .send(Ok(Event::default().event("error").data(e.to_string())))
+                    .await;
                 return;
             }
         };
 
-        let hint_line = body.hint.as_deref().filter(|s| !s.trim().is_empty())
-            .map(|h| format!("\n拆解提示：{h}")).unwrap_or_default();
+        let hint_line = body
+            .hint
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|h| format!("\n拆解提示：{h}"))
+            .unwrap_or_default();
         let user_msg = format!(
             "Story：{}\n描述：{}{}",
             story.title,
@@ -279,7 +306,8 @@ pub async fn work_item_breakdown(
         let dec = decision.clone();
         let umsg = user_msg.clone();
         tokio::spawn(async move {
-            let _ = llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_BREAKDOWN, &umsg, tok_tx).await;
+            let _ =
+                llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_BREAKDOWN, &umsg, tok_tx).await;
         });
 
         // 行缓冲：每满一行 → 解析 → item 事件；同时另存全文供 count=0 兜底
@@ -317,7 +345,9 @@ pub async fn work_item_breakdown(
             }
         }
 
-        let _ = tx.send(Ok(Event::default().event("done").data(count.to_string()))).await;
+        let _ = tx
+            .send(Ok(Event::default().event("done").data(count.to_string())))
+            .await;
     });
 
     Ok(Sse::new(ReceiverStream::new(rx)))
@@ -329,7 +359,8 @@ mod breakdown_tests {
 
     #[test]
     fn parse_line_ok_and_normalizes_type() {
-        let d = parse_subtask_line(r#"{"type":"task","title":"后端接口","priority":"p1"}"#).unwrap();
+        let d =
+            parse_subtask_line(r#"{"type":"task","title":"后端接口","priority":"p1"}"#).unwrap();
         assert_eq!(d.item_type, "task");
         assert_eq!(d.title, "后端接口");
         // 非 task/bug 归 task
@@ -346,7 +377,8 @@ mod breakdown_tests {
         assert!(parse_subtask_line("   ").is_none());
         assert!(parse_subtask_line("```json").is_none());
         assert!(parse_subtask_line("这是一段解释文字").is_none());
-        assert!(parse_subtask_line(r#"{"type":"task","title":"  "}"#).is_none()); // 空标题
+        assert!(parse_subtask_line(r#"{"type":"task","title":"  "}"#).is_none());
+        // 空标题
     }
 
     #[test]
@@ -369,9 +401,15 @@ mod breakdown_tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[1].item_type, "bug");
         // 裸数组
-        assert_eq!(fallback_parse_subtasks(r#"[{"type":"task","title":"x"}]"#).len(), 1);
+        assert_eq!(
+            fallback_parse_subtasks(r#"[{"type":"task","title":"x"}]"#).len(),
+            1
+        );
         // 单对象
-        assert_eq!(fallback_parse_subtasks(r#"{"type":"task","title":"only"}"#).len(), 1);
+        assert_eq!(
+            fallback_parse_subtasks(r#"{"type":"task","title":"only"}"#).len(),
+            1
+        );
         // 纯解释文字 → 空
         assert!(fallback_parse_subtasks("抱歉，我无法拆解。").is_empty());
         // 数组里坏元素跳过、好元素保留
@@ -387,7 +425,10 @@ mod tests {
     #[test]
     fn fence_extraction() {
         let s = "好的，这是一个登录任务。\n```json\n{\"type\":\"task\",\"title\":\"x\"}\n```";
-        assert_eq!(extract_json_fence(s).as_deref(), Some("{\"type\":\"task\",\"title\":\"x\"}"));
+        assert_eq!(
+            extract_json_fence(s).as_deref(),
+            Some("{\"type\":\"task\",\"title\":\"x\"}")
+        );
         assert_eq!(extract_json_fence("没有围栏"), None);
     }
 
@@ -408,7 +449,8 @@ mod tests {
         assert!(ac.contains("Given A") && ac.contains("Given D"));
         // 字符串形式也正常
         let d2: WorkItemDraft =
-            serde_json::from_str(r#"{"type":"story","title":"x","acceptance_criteria":"Given X"}"#).unwrap();
+            serde_json::from_str(r#"{"type":"story","title":"x","acceptance_criteria":"Given X"}"#)
+                .unwrap();
         assert_eq!(d2.acceptance_criteria.as_deref(), Some("Given X"));
         // 缺省也正常
         let d3: WorkItemDraft = serde_json::from_str(r#"{"type":"task","title":"y"}"#).unwrap();

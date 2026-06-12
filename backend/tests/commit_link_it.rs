@@ -100,7 +100,6 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
         user_id: Set(u.id),
         role: Set("dev".into()),
         joined_at: Set(now),
-        ..Default::default()
     }
     .insert(&db)
     .await
@@ -168,12 +167,8 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
     let new_sha = String::from_utf8(out.stdout).unwrap().trim().to_string();
 
     // 7) 直接调 revwalk + link_one_commit（等价 push 钩子对新分支的处理）
-    let commits = svc::revwalk_new_commits(
-        &bare.to_string_lossy(),
-        &"0".repeat(40),
-        &new_sha,
-    )
-    .expect("revwalk");
+    let commits = svc::revwalk_new_commits(&bare.to_string_lossy(), &"0".repeat(40), &new_sha)
+        .expect("revwalk");
     assert!(
         commits.iter().any(|(_, m)| m.contains(&wi_key)),
         "should walk the new commit"
@@ -191,7 +186,10 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
         .one(&db)
         .await
         .expect("query link");
-    assert!(link.is_some(), "commit_links 应建立 (repo,sha,work_item) 三元组");
+    assert!(
+        link.is_some(),
+        "commit_links 应建立 (repo,sha,work_item) 三元组"
+    );
 
     // 9) 幂等：再跑一遍 link_one_commit，三元组条数仍是 1
     for (sha, message) in &commits {

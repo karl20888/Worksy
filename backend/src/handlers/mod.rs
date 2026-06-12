@@ -1,5 +1,5 @@
-pub mod ai;
 pub mod admin;
+pub mod ai;
 pub mod attachments;
 pub mod audit;
 pub mod auth;

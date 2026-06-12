@@ -201,6 +201,9 @@ mod tests {
     fn parse_conflict_stops_at_first_blank_line() {
         // 文件段后即使没有 CONFLICT 行也应在空行处停
         let out = "deadbeef\npath/with space.txt\n\n";
-        assert_eq!(parse_conflict_files(out), vec!["path/with space.txt".to_string()]);
+        assert_eq!(
+            parse_conflict_files(out),
+            vec!["path/with space.txt".to_string()]
+        );
     }
 }

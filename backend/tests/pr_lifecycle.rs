@@ -26,18 +26,16 @@ fn seed_bare_repo(base: &std::path::Path) -> String {
     let bs = bare.to_str().unwrap().to_string();
     let ws = work.to_str().unwrap();
     let run = |args: &[&str], cwd: &str| {
-        assert!(
-            Command::new("git")
-                .args(args)
-                .current_dir(cwd)
-                .env("GIT_AUTHOR_NAME", "T")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "T")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .status()
-                .unwrap()
-                .success()
-        );
+        assert!(Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap()
+            .success());
     };
     Command::new("git")
         .args(["init", "--bare", &bs])
@@ -100,7 +98,7 @@ async fn pr_create_diff_review_comment() {
         org_id: Set(1),
         key: Set(format!(
             "PB{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..2].to_uppercase()
+            uuid::Uuid::new_v4().simple().to_string()[..2].to_uppercase()
         )),
         name: Set("pr-life".into()),
         status: Set("active".into()),
@@ -122,7 +120,6 @@ async fn pr_create_diff_review_comment() {
         user_id: Set(u.id),
         role: Set(project_member::ROLE_DEV.into()),
         joined_at: Set(now),
-        ..Default::default()
     }
     .insert(&db)
     .await

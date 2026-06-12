@@ -115,9 +115,7 @@ pub async fn create_drawing(
     )
     .await?;
 
-    let title = payload
-        .title
-        .unwrap_or_else(|| "未命名画板".to_string());
+    let title = payload.title.unwrap_or_else(|| "未命名画板".to_string());
     if title.trim().is_empty() {
         return Err(ApiError::BadRequest("标题不能为空".into()));
     }
@@ -420,7 +418,9 @@ pub async fn snapshot_drawing(
 
     // 通知作者（自己改自己不通知）
     if row.author_id != user.id {
-        let email = lookup_email(&state.db, row.author_id).await.unwrap_or_default();
+        let email = lookup_email(&state.db, row.author_id)
+            .await
+            .unwrap_or_default();
         let title = format!("[{}] 新增版本快照", row.key);
         let body = inserted.note.clone();
         let _ = state
@@ -667,7 +667,10 @@ pub async fn remove_drawing_link(
             target_type: audit::TARGET_DRAWING,
             target_id: drw_id,
             project_id: Some(drw.project_id),
-            summary: format!("解除画板 {} 与 {} #{} 的关联", drw.key, target_type, target_id),
+            summary: format!(
+                "解除画板 {} 与 {} #{} 的关联",
+                drw.key, target_type, target_id
+            ),
             before: None,
             after: None,
         },
@@ -848,7 +851,9 @@ pub async fn get_thumbnail(
     }
     ensure_member(&state.db, row.project_id, &user).await?;
 
-    let rel = row.thumbnail_path.ok_or(ApiError::NotFound("缩略图未生成"))?;
+    let rel = row
+        .thumbnail_path
+        .ok_or(ApiError::NotFound("缩略图未生成"))?;
     let abs = PathBuf::from(&state.config.upload_dir).join(&rel);
     let f = tokio::fs::File::open(&abs)
         .await

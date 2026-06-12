@@ -63,7 +63,8 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route(
             "/llm/providers/:id",
-            patch(handlers::llm_admin::update_provider).delete(handlers::llm_admin::delete_provider),
+            patch(handlers::llm_admin::update_provider)
+                .delete(handlers::llm_admin::delete_provider),
         )
         .route(
             "/llm/models",
@@ -73,7 +74,10 @@ pub fn build_app(state: AppState) -> Router {
             "/llm/models/:id",
             patch(handlers::llm_admin::update_model).delete(handlers::llm_admin::delete_model),
         )
-        .route("/llm/providers/:id/test", post(handlers::llm_admin::test_provider))
+        .route(
+            "/llm/providers/:id/test",
+            post(handlers::llm_admin::test_provider),
+        )
         .route("/ai/work-item-draft", post(handlers::ai::work_item_draft))
         .route(
             "/ai/work-item-breakdown",

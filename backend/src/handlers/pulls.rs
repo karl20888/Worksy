@@ -14,8 +14,9 @@ use crate::{
         project_role::{ensure_member, ensure_role_in},
     },
     entity::{
+        pr_comment, pr_review,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM},
-        pr_comment, pr_review, pull_request,
+        pull_request,
         pull_request::{STATUS_MERGED, STATUS_OPEN},
         repository, user, work_item,
         work_item::REVIEW_APPROVED,
@@ -219,7 +220,9 @@ pub fn source_merged_into_target(disk_path: &str, target: &str, source: &str) ->
         Err(_) => return false,
     };
     let resolve = |b: &str| -> Option<git2::Oid> {
-        repo.revparse_single(&format!("refs/heads/{b}")).ok().map(|o| o.id())
+        repo.revparse_single(&format!("refs/heads/{b}"))
+            .ok()
+            .map(|o| o.id())
     };
     let (Some(target_oid), Some(source_oid)) = (resolve(target), resolve(source)) else {
         return false;
@@ -322,7 +325,13 @@ pub async fn get_pull(
                 }
                 // commit_links 回填（C9：对账不只补 review_status，也补 commit_links）
                 if let Err(e) = commit_link::parse_and_link_range(
-                    &db, repo_id, repo_org_id, project_id, &dp2, &target, &source,
+                    &db,
+                    repo_id,
+                    repo_org_id,
+                    project_id,
+                    &dp2,
+                    &target,
+                    &source,
                 )
                 .await
                 {
@@ -459,7 +468,13 @@ pub async fn merge_pull(
         .ok_or(ApiError::NotFound("repository"))?;
 
     // 2) 门槛：ROLE_DEV+，status 必须 open（pr_reviews 不参与判定）
-    ensure_role_in(&state.db, repo.project_id, &user, &[ROLE_OWNER, ROLE_PM, ROLE_DEV]).await?;
+    ensure_role_in(
+        &state.db,
+        repo.project_id,
+        &user,
+        &[ROLE_OWNER, ROLE_PM, ROLE_DEV],
+    )
+    .await?;
     if pr.status != STATUS_OPEN {
         return Err(ApiError::Conflict("PR 不是 open 状态，无法合并"));
     }
@@ -756,9 +771,21 @@ mod tests {
     fn reviews_keep_latest_per_reviewer() {
         // 入参按 created_at DESC 排好（handler 用 order_by_desc 查出）。
         let rows = vec![
-            (10_i64, "approved".to_string(), "2026-06-02T12:00:00+08:00".to_string()),
-            (10, "commented".to_string(), "2026-06-02T11:00:00+08:00".to_string()),
-            (20, "changes_requested".to_string(), "2026-06-02T10:30:00+08:00".to_string()),
+            (
+                10_i64,
+                "approved".to_string(),
+                "2026-06-02T12:00:00+08:00".to_string(),
+            ),
+            (
+                10,
+                "commented".to_string(),
+                "2026-06-02T11:00:00+08:00".to_string(),
+            ),
+            (
+                20,
+                "changes_requested".to_string(),
+                "2026-06-02T10:30:00+08:00".to_string(),
+            ),
         ];
         let agg = latest_review_per_reviewer(rows);
         let r10 = agg.iter().find(|r| r.reviewer_id == 10).unwrap();
@@ -1044,7 +1071,12 @@ mod merge_tests {
     use tempfile::TempDir;
 
     fn run(dir: &str, args: &[&str]) -> String {
-        let out = StdCommand::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        let out = StdCommand::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
         assert!(
             out.status.success(),
             "git {:?} failed: {}",
@@ -1069,7 +1101,10 @@ mod merge_tests {
             .unwrap();
         let work = TempDir::new().unwrap();
         let wp = work.path().to_str().unwrap();
-        StdCommand::new("git").args(["clone", bare_path.to_str().unwrap(), wp]).output().unwrap();
+        StdCommand::new("git")
+            .args(["clone", bare_path.to_str().unwrap(), wp])
+            .output()
+            .unwrap();
         run(wp, &["config", "user.email", "seed@worksy.test"]);
         run(wp, &["config", "user.name", "seed"]);
         std::fs::write(work.path().join("f.txt"), "line1\nline2\nline3\n").unwrap();
@@ -1101,7 +1136,9 @@ mod merge_tests {
         let (_bare, _work, disk) = seed_repo();
         let target = git_merge::rev_parse(&disk, "main").await.unwrap();
         let source = git_merge::rev_parse(&disk, "feature").await.unwrap();
-        let outcome = git_merge::merge_tree(&disk, "main", "feature").await.unwrap();
+        let outcome = git_merge::merge_tree(&disk, "main", "feature")
+            .await
+            .unwrap();
         let tree = match outcome {
             MergeTreeOutcome::Clean { tree_oid } => tree_oid,
             MergeTreeOutcome::Conflict { .. } => panic!("expected clean"),
@@ -1132,8 +1169,13 @@ mod merge_tests {
         let author = run(&disk, &["show", "-s", "--format=%an <%ae>", &merge_sha]);
         assert_eq!(author, "PM 大叔 <evan@worksy.test>");
         // CAS 推进
-        git_merge::update_ref_cas(&disk, "main", &merge_sha, &target).await.unwrap();
-        assert_eq!(git_merge::rev_parse(&disk, "main").await.unwrap(), merge_sha);
+        git_merge::update_ref_cas(&disk, "main", &merge_sha, &target)
+            .await
+            .unwrap();
+        assert_eq!(
+            git_merge::rev_parse(&disk, "main").await.unwrap(),
+            merge_sha
+        );
     }
 
     #[tokio::test]
@@ -1142,7 +1184,10 @@ mod merge_tests {
         let outcome = git_merge::merge_tree(&disk, "main", "bad").await.unwrap();
         match outcome {
             MergeTreeOutcome::Conflict { files } => {
-                assert!(files.iter().any(|f| f == "f.txt"), "冲突清单应含 f.txt: {files:?}");
+                assert!(
+                    files.iter().any(|f| f == "f.txt"),
+                    "冲突清单应含 f.txt: {files:?}"
+                );
             }
             MergeTreeOutcome::Clean { .. } => panic!("expected conflict"),
         }
@@ -1153,7 +1198,10 @@ mod merge_tests {
         let (_bare, _work, disk) = seed_repo();
         let target = git_merge::rev_parse(&disk, "main").await.unwrap();
         let source = git_merge::rev_parse(&disk, "feature").await.unwrap();
-        let tree = match git_merge::merge_tree(&disk, "main", "feature").await.unwrap() {
+        let tree = match git_merge::merge_tree(&disk, "main", "feature")
+            .await
+            .unwrap()
+        {
             MergeTreeOutcome::Clean { tree_oid } => tree_oid,
             _ => panic!("clean"),
         };
@@ -1162,8 +1210,9 @@ mod merge_tests {
             email: "x@y.z".into(),
             date: chrono::Utc::now().to_rfc2822(),
         };
-        let merge_sha =
-            git_merge::commit_tree(&disk, &tree, &target, &source, "m", "b", &ident).await.unwrap();
+        let merge_sha = git_merge::commit_tree(&disk, &tree, &target, &source, "m", "b", &ident)
+            .await
+            .unwrap();
         let bogus_old = "0000000000000000000000000000000000000000";
         let res = git_merge::update_ref_cas(&disk, "main", &merge_sha, bogus_old).await;
         assert!(res.is_err(), "stale old sha 应触发 CAS 失败");
@@ -1174,7 +1223,10 @@ mod merge_tests {
         let (_bare, _work, disk) = seed_repo();
         let target = git_merge::rev_parse(&disk, "main").await.unwrap();
         let source = git_merge::rev_parse(&disk, "feature").await.unwrap();
-        let tree = match git_merge::merge_tree(&disk, "main", "feature").await.unwrap() {
+        let tree = match git_merge::merge_tree(&disk, "main", "feature")
+            .await
+            .unwrap()
+        {
             MergeTreeOutcome::Clean { tree_oid } => tree_oid,
             _ => panic!("clean"),
         };
@@ -1183,11 +1235,20 @@ mod merge_tests {
             email: "x@y.z".into(),
             date: chrono::Utc::now().to_rfc2822(),
         };
-        let merge_sha =
-            git_merge::commit_tree(&disk, &tree, &target, &source, "m", "b", &ident).await.unwrap();
-        git_merge::update_ref_cas(&disk, "main", &merge_sha, &target).await.unwrap();
+        let merge_sha = git_merge::commit_tree(&disk, &tree, &target, &source, "m", "b", &ident)
+            .await
+            .unwrap();
+        git_merge::update_ref_cas(&disk, "main", &merge_sha, &target)
+            .await
+            .unwrap();
         // 对账判定：source 是否已并入 target
-        assert!(source_merged_into_target(&disk, "main", "feature"), "feature 已并入 main");
-        assert!(!source_merged_into_target(&disk, "main", "bad"), "bad 未并入 main");
+        assert!(
+            source_merged_into_target(&disk, "main", "feature"),
+            "feature 已并入 main"
+        );
+        assert!(
+            !source_merged_into_target(&disk, "main", "bad"),
+            "bad 未并入 main"
+        );
     }
 }
