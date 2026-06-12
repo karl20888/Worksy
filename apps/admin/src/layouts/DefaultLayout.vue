@@ -9,8 +9,7 @@ import {
   LogOut,
   Search,
   KeyRound,
-  Cpu,
-  Boxes,
+  Settings,
   type LucideProps,
 } from 'lucide-vue-next'
 import {
@@ -40,22 +39,50 @@ const roleLabel = computed(() =>
 
 type LucideIcon = FunctionalComponent<LucideProps>
 
+interface NavChild {
+  path: string
+  label: string
+}
+
 interface NavItem {
   path: string
   label: string
   icon: LucideIcon
   desc: string
+  /** 激活判断前缀（默认用 path） */
+  activePrefix?: string
+  /** 仅系统管理员可见 */
+  superAdminOnly?: boolean
+  /** 二级菜单：父项激活时展开 */
+  children?: NavChild[]
 }
 
 const NAV: NavItem[] = [
   { path: '/',          label: '工作台',  icon: Home,             desc: '我的一天' },
   { path: '/projects',  label: '项目',    icon: FolderKanban,     desc: '看板/迭代/文档' },
   { path: '/dashboard', label: '驾驶舱',  icon: LayoutDashboard,  desc: '甘特·燃尽·趋势' },
+  {
+    path: '/settings/llm-providers',
+    label: '系统配置',
+    icon: Settings,
+    desc: 'LLM·全局设置',
+    activePrefix: '/settings/llm',
+    superAdminOnly: true,
+    children: [
+      { path: '/settings/llm-providers', label: '供应商管理' },
+      { path: '/settings/llm-models', label: '模型配置' },
+    ],
+  },
 ]
 
-function isActive(p: string): boolean {
-  if (p === '/') return route.path === '/'
-  return route.path.startsWith(p)
+const visibleNav = computed(() =>
+  NAV.filter((i) => !i.superAdminOnly || auth.user?.system_role === 'super_admin'),
+)
+
+function isActive(item: NavItem): boolean {
+  const prefix = item.activePrefix ?? item.path
+  if (prefix === '/') return route.path === '/'
+  return route.path.startsWith(prefix)
 }
 
 function go(p: string) {
@@ -169,26 +196,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
                 Git 令牌
               </DropdownMenuItem>
               <DropdownMenuItem
-                v-if="auth.user?.system_role === 'super_admin'"
-                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
-                       cursor-pointer outline-none select-none
-                       data-[highlighted]:bg-[var(--color-surface-soft)]"
-                @select="router.push({ name: 'llm-providers' })"
-              >
-                <Cpu :size="14" />
-                LLM 供应商
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                v-if="auth.user?.system_role === 'super_admin'"
-                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
-                       cursor-pointer outline-none select-none
-                       data-[highlighted]:bg-[var(--color-surface-soft)]"
-                @select="router.push({ name: 'llm-models' })"
-              >
-                <Boxes :size="14" />
-                模型配置
-              </DropdownMenuItem>
-              <DropdownMenuItem
                 class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
                        cursor-pointer outline-none select-none
                        data-[highlighted]:bg-[var(--color-surface-soft)] data-[highlighted]:text-[var(--color-danger)]"
@@ -215,53 +222,75 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
         </div>
 
         <nav class="flex flex-col gap-1">
-          <button
-            v-for="item in NAV"
-            :key="item.path"
-            type="button"
-            class="group relative flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] overflow-hidden
-                   cursor-pointer transition-colors text-left
-                   hover:bg-[var(--color-surface-soft)]"
-            :class="isActive(item.path) && 'bg-[var(--color-primary-soft)]'"
-            @click="go(item.path)"
-          >
-            <!-- 激活态左侧高亮条 -->
-            <span
-              v-if="isActive(item.path)"
-              class="absolute left-0 top-1/4 bottom-1/4 w-[3px] rounded-r bg-[var(--color-primary)]"
-            />
-
-            <span
-              class="w-9 h-9 rounded-[9px] flex items-center justify-center border transition-colors shrink-0"
-              :class="
-                isActive(item.path)
-                  ? 'bg-[var(--color-primary)] text-white border-transparent'
-                  : 'bg-[var(--color-surface-soft)] text-[var(--color-text-muted)] border-[var(--color-border)]'
-              "
+          <template v-for="item in visibleNav" :key="item.path">
+            <button
+              type="button"
+              class="group relative flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] overflow-hidden
+                     cursor-pointer transition-colors text-left
+                     hover:bg-[var(--color-surface-soft)]"
+              :class="isActive(item) && 'bg-[var(--color-primary-soft)]'"
+              @click="go(item.path)"
             >
-              <component :is="item.icon" :size="18" />
-            </span>
+              <!-- 激活态左侧高亮条 -->
+              <span
+                v-if="isActive(item)"
+                class="absolute left-0 top-1/4 bottom-1/4 w-[3px] rounded-r bg-[var(--color-primary)]"
+              />
 
-            <div class="flex-1 min-w-0">
-              <div
-                class="text-sm font-semibold"
-                :class="isActive(item.path) ? 'text-[var(--color-primary)]' : 'text-[var(--color-text)]'"
+              <span
+                class="w-9 h-9 rounded-[9px] flex items-center justify-center border transition-colors shrink-0"
+                :class="
+                  isActive(item)
+                    ? 'bg-[var(--color-primary)] text-white border-transparent'
+                    : 'bg-[var(--color-surface-soft)] text-[var(--color-text-muted)] border-[var(--color-border)]'
+                "
               >
-                {{ item.label }}
-              </div>
-              <div class="text-[11px] mt-px text-[var(--color-text-faint)]">{{ item.desc }}</div>
-            </div>
+                <component :is="item.icon" :size="18" />
+              </span>
 
-            <ChevronRight
-              :size="16"
-              class="transition-all"
-              :class="
-                isActive(item.path)
-                  ? 'text-[var(--color-primary)] opacity-100 translate-x-0'
-                  : 'text-[var(--color-text-faint)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0'
-              "
-            />
-          </button>
+              <div class="flex-1 min-w-0">
+                <div
+                  class="text-sm font-semibold"
+                  :class="isActive(item) ? 'text-[var(--color-primary)]' : 'text-[var(--color-text)]'"
+                >
+                  {{ item.label }}
+                </div>
+                <div class="text-[11px] mt-px text-[var(--color-text-faint)]">{{ item.desc }}</div>
+              </div>
+
+              <ChevronRight
+                :size="16"
+                class="transition-all"
+                :class="
+                  isActive(item)
+                    ? 'text-[var(--color-primary)] opacity-100 translate-x-0'
+                    : 'text-[var(--color-text-faint)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0'
+                "
+              />
+            </button>
+
+            <!-- 二级菜单：父项激活时展开 -->
+            <div
+              v-if="item.children && isActive(item)"
+              class="flex flex-col gap-0.5 pl-[52px] pr-2 pb-1"
+            >
+              <button
+                v-for="c in item.children"
+                :key="c.path"
+                type="button"
+                class="relative px-3 py-1.5 rounded-md text-[13px] text-left cursor-pointer transition-colors
+                       hover:bg-[var(--color-surface-soft)]"
+                :class="
+                  route.path === c.path
+                    ? 'text-[var(--color-primary)] font-semibold bg-[var(--color-primary-soft)]'
+                    : 'text-[var(--color-text-muted)]'
+                "
+                @click="go(c.path)"
+              >
+                {{ c.label }}
+              </button>
+            </div>
+          </template>
         </nav>
 
         <!-- 底部快捷键提示 -->

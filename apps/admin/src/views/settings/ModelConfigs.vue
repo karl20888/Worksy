@@ -1,186 +1,277 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { Plus, Trash2, Pencil, Boxes } from 'lucide-vue-next'
+// 对齐 amis-ai：从「列表 + 新增绑定」改为「按功能分槽位」。
+// - 固定槽位卡片，对应业务侧已知的全部 task_type
+// - 每个槽位最多 1 条激活配置（后端 partial unique index + 保存时自动停用旧配置兜底）
+// - 卡片内：选供应商 → 选/输入模型 → 温度滑杆 → max_tokens → 保存；没有「新增」按钮
+import { onMounted, reactive, ref } from 'vue'
+import { Boxes, Save } from 'lucide-vue-next'
+import { UiButton, UiInput, UiCard, UiBadge, UiSelect, toast, type SelectOption } from '@/ui'
 import {
-  UiButton, UiInput, UiCard, UiBadge, UiSelect, UiDialog,
-  toast, confirmDialog, type SelectOption,
-} from '@/ui'
-import {
-  listProviders, listModels, createModel, updateModel, deleteModel, getProviderModels,
-  type LlmProvider, type ModelConfig, type ModelInput,
+  listProviders, listModels, createModel, updateModel, getProviderModels,
+  type LlmProvider, type ModelConfig,
 } from '@/api/llmAdmin'
 
-const providers = ref<LlmProvider[]>([])
-const models = ref<ModelConfig[]>([])
-const loading = ref(false)
-const dialogOpen = ref(false)
-const editingId = ref<number | null>(null)
-const submitting = ref(false)
-const form = ref<ModelInput>({ task_type: 'work_item_draft', provider_id: 0, model_name: '', temperature: 0.7, max_tokens: 2048, is_active: true })
+interface SlotMeta {
+  key: string
+  title: string
+  desc: string
+}
 
-const TASK_TYPE_OPTIONS: SelectOption[] = [
-  { label: '工作项起草 (work_item_draft)', value: 'work_item_draft' },
-  { label: '需求拆解 (work_item_breakdown)', value: 'work_item_breakdown' },
-]
-const providerOptions = computed<SelectOption[]>(() => providers.value.map((p) => ({ label: `${p.name} (${p.protocol})`, value: p.id })))
-const providerName = (id: number) => providers.value.find((p) => p.id === id)?.name ?? `#${id}`
-
-/** 当前选中供应商的可用模型（从其 /models 实时拉取）；空 = 拉取失败/未选，退化手填 */
-const modelOptions = ref<string[]>([])
-
-watch(
-  () => form.value.provider_id,
-  async (pid) => {
-    modelOptions.value = []
-    if (!pid) return
-    // 新建绑定且模型名还空着：带出该供应商的默认模型
-    if (editingId.value === null && !form.value.model_name) {
-      form.value.model_name = providers.value.find((p) => p.id === pid)?.preferred_model ?? ''
-    }
-    try {
-      modelOptions.value = await getProviderModels(pid)
-    } catch {
-      modelOptions.value = []
-    }
+const TASK_SLOTS: SlotMeta[] = [
+  {
+    key: 'work_item_draft',
+    title: '工作项起草',
+    desc: '工作项弹窗「AI 起草」：一句话生成结构化工作项（标题/描述/验收标准）',
   },
+  {
+    key: 'work_item_breakdown',
+    title: '需求拆解',
+    desc: 'Story 详情「AI 拆解」：把用户故事流式拆成 Task / Bug 子任务清单',
+  },
+]
+
+interface SlotDraft {
+  provider_id: number | null
+  model_name: string
+  temperature: number
+  max_tokens: number | null
+  is_active: boolean
+}
+
+interface SlotState {
+  draft: SlotDraft
+  models: string[]
+  saving: boolean
+}
+
+const providers = ref<LlmProvider[]>([])
+const configs = ref<ModelConfig[]>([])
+const loading = ref(false)
+
+const slots = reactive<Record<string, SlotState>>(
+  Object.fromEntries(
+    TASK_SLOTS.map((s) => [
+      s.key,
+      {
+        draft: { provider_id: null, model_name: '', temperature: 0.7, max_tokens: 2048, is_active: true },
+        models: [],
+        saving: false,
+      } satisfies SlotState,
+    ]),
+  ),
 )
 
-function modelNameOptions(): SelectOption[] {
-  const list = [...modelOptions.value]
-  const cur = form.value.model_name
-  if (cur && !list.includes(cur)) list.unshift(cur) // 手填/历史值不在列表也可见
-  return list.map((m) => ({ label: m, value: m }))
+const providerOptions = ref<SelectOption[]>([])
+
+/** 槽位当前激活配置：同 task_type 取 id 最大的 active（与后端 selector 取法一致） */
+function currentOf(taskType: string): ModelConfig | undefined {
+  return configs.value
+    .filter((c) => c.task_type === taskType && c.is_active)
+    .sort((a, b) => b.id - a.id)[0]
 }
 
 async function load() {
   loading.value = true
   try {
-    ;[providers.value, models.value] = await Promise.all([listProviders(), listModels()])
-  } finally { loading.value = false }
-}
-
-function openCreate() {
-  editingId.value = null
-  form.value = { task_type: 'work_item_draft', provider_id: providers.value[0]?.id ?? 0, model_name: '', temperature: 0.7, max_tokens: 2048, is_active: true }
-  dialogOpen.value = true
-}
-function openEdit(m: ModelConfig) {
-  editingId.value = m.id
-  form.value = { task_type: m.task_type, provider_id: m.provider_id, model_name: m.model_name, temperature: m.temperature, max_tokens: m.max_tokens, is_active: m.is_active }
-  dialogOpen.value = true
-}
-
-async function onSubmit() {
-  if (!form.value.provider_id) { toast.warning('请选择供应商'); return }
-  if (!form.value.model_name.trim()) { toast.warning('请填写模型名'); return }
-  const payload: ModelInput = {
-    ...form.value,
-    temperature: Number(form.value.temperature),
-    max_tokens: form.value.max_tokens == null || `${form.value.max_tokens}` === '' ? null : Number(form.value.max_tokens),
+    ;[providers.value, configs.value] = await Promise.all([listProviders(), listModels()])
+    providerOptions.value = providers.value.map((p) => ({ label: `${p.name} (${p.protocol})`, value: p.id }))
+    for (const slot of TASK_SLOTS) {
+      const cur = currentOf(slot.key)
+      const s = slots[slot.key]
+      if (cur) {
+        s.draft = {
+          provider_id: cur.provider_id,
+          model_name: cur.model_name,
+          temperature: cur.temperature,
+          max_tokens: cur.max_tokens,
+          is_active: cur.is_active,
+        }
+        void loadModels(slot.key, cur.provider_id)
+      }
+    }
+  } finally {
+    loading.value = false
   }
-  submitting.value = true
-  try {
-    if (editingId.value === null) await createModel(payload)
-    else await updateModel(editingId.value, payload)
-    dialogOpen.value = false
-    await load()
-    toast.success('已保存')
-  } finally { submitting.value = false }
 }
 
-async function onDelete(m: ModelConfig) {
-  const ok = await confirmDialog({ title: '删除模型配置', message: `确定删除「${m.model_name}」的绑定？`, confirmText: '删除' })
-  if (!ok) return
-  await deleteModel(m.id)
-  await load()
-  toast.success('已删除')
+async function loadModels(slotKey: string, providerId: number) {
+  try {
+    slots[slotKey].models = await getProviderModels(providerId)
+  } catch {
+    slots[slotKey].models = []
+  }
+}
+
+/** 选供应商：模型为空时预填该供应商默认模型，并拉取可选模型列表 */
+function onProviderChange(slotKey: string, v: unknown) {
+  const pid = Number(v)
+  if (!pid) return
+  const s = slots[slotKey]
+  s.draft.provider_id = pid
+  if (!s.draft.model_name) {
+    s.draft.model_name = providers.value.find((p) => p.id === pid)?.preferred_model ?? ''
+  }
+  s.models = []
+  void loadModels(slotKey, pid)
+}
+
+function modelOptionsOf(slotKey: string): SelectOption[] {
+  const s = slots[slotKey]
+  const list = [...s.models]
+  if (s.draft.model_name && !list.includes(s.draft.model_name)) list.unshift(s.draft.model_name)
+  return list.map((m) => ({ label: m, value: m }))
+}
+
+function isDirty(slotKey: string): boolean {
+  const cur = currentOf(slotKey)
+  const d = slots[slotKey].draft
+  if (!cur) return d.provider_id !== null || d.model_name.trim() !== ''
+  return (
+    d.provider_id !== cur.provider_id ||
+    d.model_name !== cur.model_name ||
+    Math.abs(d.temperature - cur.temperature) > 1e-6 ||
+    (d.max_tokens ?? null) !== (cur.max_tokens ?? null) ||
+    d.is_active !== cur.is_active
+  )
+}
+
+async function save(slot: SlotMeta) {
+  const s = slots[slot.key]
+  if (!s.draft.provider_id) { toast.warning('请选择供应商'); return }
+  if (!s.draft.model_name.trim()) { toast.warning('请填写模型名'); return }
+  const payload = {
+    task_type: slot.key,
+    provider_id: s.draft.provider_id,
+    model_name: s.draft.model_name.trim(),
+    temperature: Number(s.draft.temperature),
+    max_tokens: s.draft.max_tokens == null || `${s.draft.max_tokens}` === '' ? null : Number(s.draft.max_tokens),
+    is_active: s.draft.is_active,
+  }
+  s.saving = true
+  try {
+    const cur = currentOf(slot.key)
+    if (cur) await updateModel(cur.id, payload)
+    else await createModel(payload)
+    toast.success(`「${slot.title}」已保存`)
+    await load()
+  } finally {
+    s.saving = false
+  }
 }
 
 onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-3xl p-6 space-y-6">
+  <div class="mx-auto max-w-5xl p-6 space-y-6">
     <header class="flex items-center justify-between">
       <div class="flex items-center gap-2">
         <Boxes :size="20" class="text-[var(--color-primary)]" />
-        <h1 class="text-lg font-semibold text-[var(--color-text)]">模型配置</h1>
+        <div>
+          <h1 class="text-lg font-semibold text-[var(--color-text)]">模型配置</h1>
+          <p class="text-xs text-[var(--color-text-faint)]">按功能分槽位 · 每个槽位最多 1 条激活</p>
+        </div>
       </div>
-      <UiButton variant="primary" :disabled="providers.length === 0" @click="openCreate"><Plus :size="14" /> 新建绑定</UiButton>
     </header>
-    <p class="text-sm text-[var(--color-text-faint)]">
-      把「任务类型」绑定到某个供应商的具体模型。工作项 AI 起草用 task_type=work_item_draft，AI
-      需求拆解用 task_type=work_item_breakdown；同一类型多条启用绑定时取最新一条。
-    </p>
-    <p v-if="providers.length === 0" class="text-sm text-[var(--color-warning,#b45309)]">请先到「LLM 供应商」创建至少一个供应商。</p>
 
-    <div class="space-y-2">
-      <div v-if="loading" class="text-sm text-[var(--color-text-faint)]">加载中…</div>
-      <div v-else-if="models.length === 0" class="text-sm text-[var(--color-text-faint)]">还没有模型绑定。</div>
-      <UiCard v-for="m in models" :key="m.id">
-        <div class="flex items-center justify-between p-4">
-          <div class="space-y-1">
+    <div v-if="loading" class="text-sm text-[var(--color-text-faint)]">加载中…</div>
+
+    <UiCard v-else-if="providers.length === 0">
+      <div class="p-8 text-center text-sm text-[var(--color-text-faint)]">
+        还没有配置任何 LLM 供应商，请先到
+        <RouterLink to="/settings/llm-providers" class="text-[var(--color-primary)] hover:underline">
+          「供应商管理」
+        </RouterLink>
+        添加一个。
+      </div>
+    </UiCard>
+
+    <div v-else class="grid gap-4 md:grid-cols-2">
+      <UiCard v-for="slot in TASK_SLOTS" :key="slot.key">
+        <div class="p-4 space-y-3">
+          <!-- 槽位头：tag + 标题 + 状态角标 -->
+          <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
-              <span class="font-medium text-[var(--color-text)]">{{ m.model_name }}</span>
-              <UiBadge>{{ m.task_type }}</UiBadge>
-              <UiBadge v-if="!m.is_active">已停用</UiBadge>
+              <UiBadge>{{ slot.key }}</UiBadge>
+              <span class="font-semibold text-[var(--color-text)]">{{ slot.title }}</span>
             </div>
-            <div class="text-xs text-[var(--color-text-faint)]">
-              供应商 {{ providerName(m.provider_id) }} · temp {{ m.temperature }} · max_tokens {{ m.max_tokens ?? '默认' }}
+            <UiBadge v-if="!currentOf(slot.key)" class="!text-amber-600">未配置</UiBadge>
+            <UiBadge v-else-if="slots[slot.key].draft.is_active" class="!text-emerald-600">已激活</UiBadge>
+            <UiBadge v-else>已停用</UiBadge>
+          </div>
+          <p class="text-xs text-[var(--color-text-faint)] min-h-8">{{ slot.desc }}</p>
+
+          <!-- 供应商 -->
+          <div>
+            <label class="block text-xs text-[var(--color-text-faint)] mb-1">供应商</label>
+            <UiSelect
+              :model-value="slots[slot.key].draft.provider_id ?? undefined"
+              :options="providerOptions"
+              placeholder="选择供应商"
+              @update:model-value="(v: unknown) => onProviderChange(slot.key, v)"
+            />
+          </div>
+
+          <!-- 模型：拉到列表 → 下拉；否则手填 -->
+          <div>
+            <label class="block text-xs text-[var(--color-text-faint)] mb-1">
+              模型{{ slots[slot.key].models.length > 0 ? `（已拉到 ${slots[slot.key].models.length} 个可选）` : '' }}
+            </label>
+            <UiSelect
+              v-if="slots[slot.key].models.length > 0"
+              v-model="slots[slot.key].draft.model_name"
+              :options="modelOptionsOf(slot.key)"
+              placeholder="从供应商模型列表选择"
+            />
+            <UiInput
+              v-else
+              v-model="slots[slot.key].draft.model_name"
+              placeholder="如 deepseek-chat / claude-sonnet-4-6"
+            />
+          </div>
+
+          <!-- 温度滑杆 -->
+          <div>
+            <label class="block text-xs text-[var(--color-text-faint)] mb-1">
+              温度（{{ Number(slots[slot.key].draft.temperature).toFixed(1) }}）
+            </label>
+            <input
+              v-model.number="slots[slot.key].draft.temperature"
+              type="range"
+              min="0"
+              max="2"
+              step="0.1"
+              class="w-full accent-[var(--color-primary)] cursor-pointer"
+              :aria-label="`${slot.title}温度`"
+            />
+            <div class="flex justify-between text-[10px] text-[var(--color-text-faint)]">
+              <span>0 精确</span><span>1 平衡</span><span>2 创意</span>
             </div>
           </div>
-          <div class="flex items-center gap-2">
-            <UiButton size="sm" variant="outline" @click="openEdit(m)"><Pencil :size="14" /> 编辑</UiButton>
-            <UiButton size="sm" variant="danger" @click="onDelete(m)"><Trash2 :size="14" /> 删除</UiButton>
+
+          <!-- max_tokens -->
+          <div>
+            <label class="block text-xs text-[var(--color-text-faint)] mb-1">Max Tokens（留空 = 不限制）</label>
+            <UiInput v-model="slots[slot.key].draft.max_tokens" type="number" placeholder="2048" />
+          </div>
+
+          <!-- 底部：启用 + 保存 -->
+          <div class="flex items-center justify-between pt-2 border-t border-dashed border-[var(--color-border)]">
+            <label class="flex items-center gap-2 text-sm text-[var(--color-text)]">
+              <input v-model="slots[slot.key].draft.is_active" type="checkbox" /> 启用
+            </label>
+            <UiButton
+              variant="primary"
+              size="sm"
+              :loading="slots[slot.key].saving"
+              :disabled="!isDirty(slot.key)"
+              @click="save(slot)"
+            >
+              <Save :size="14" /> 保存
+            </UiButton>
           </div>
         </div>
       </UiCard>
     </div>
-
-    <UiDialog v-model:open="dialogOpen" :title="editingId === null ? '新建模型绑定' : '编辑模型绑定'">
-      <div class="space-y-3">
-        <div>
-          <label class="block text-xs text-[var(--color-text-faint)] mb-1">任务类型</label>
-          <UiSelect v-model="form.task_type" :options="TASK_TYPE_OPTIONS" />
-        </div>
-        <div>
-          <label class="block text-xs text-[var(--color-text-faint)] mb-1">供应商</label>
-          <UiSelect v-model="form.provider_id" :options="providerOptions" placeholder="选择供应商" />
-        </div>
-        <div>
-          <label class="block text-xs text-[var(--color-text-faint)] mb-1">
-            模型名{{ modelOptions.length > 0 ? `（已从供应商拉到 ${modelOptions.length} 个可选）` : '' }}
-          </label>
-          <UiSelect
-            v-if="modelOptions.length > 0"
-            v-model="form.model_name"
-            :options="modelNameOptions()"
-            placeholder="从供应商模型列表选择"
-          />
-          <UiInput
-            v-else
-            v-model="form.model_name"
-            placeholder="如 deepseek-chat / claude-sonnet-4-6（选定供应商后自动拉取列表）"
-          />
-        </div>
-        <div class="flex gap-3">
-          <div class="flex-1">
-            <label class="block text-xs text-[var(--color-text-faint)] mb-1">temperature</label>
-            <UiInput v-model="form.temperature" type="number" placeholder="0.7" />
-          </div>
-          <div class="flex-1">
-            <label class="block text-xs text-[var(--color-text-faint)] mb-1">max_tokens (可空)</label>
-            <UiInput v-model="form.max_tokens" type="number" placeholder="2048" />
-          </div>
-        </div>
-        <label class="flex items-center gap-2 text-sm text-[var(--color-text)]">
-          <input type="checkbox" v-model="form.is_active" /> 启用
-        </label>
-        <div class="flex justify-end gap-2 pt-2">
-          <UiButton variant="secondary" @click="dialogOpen = false">取消</UiButton>
-          <UiButton variant="primary" :loading="submitting" @click="onSubmit">保存</UiButton>
-        </div>
-      </div>
-    </UiDialog>
   </div>
 </template>
