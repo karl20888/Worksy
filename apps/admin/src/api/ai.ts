@@ -1,6 +1,18 @@
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { useAuthStore } from '@/stores/auth'
 
+/**
+ * 流正常结束的内部信号。
+ * fetchEventSource 在服务端关流后默认**自动重连**（按断线重连设计），
+ * 对我们的一次性 AI 流意味着：同一请求被反复重发、LLM 反复计费、前端行重复堆积。
+ * onclose 抛出本错误终止库的重连循环；调用侧把它当正常结束静默吞掉。
+ */
+class StreamClosed extends Error {
+  constructor() {
+    super('stream closed')
+  }
+}
+
 export interface DraftResult {
   type: string
   title: string
@@ -24,38 +36,47 @@ export async function streamWorkItemDraft(
   signal?: AbortSignal,
 ): Promise<void> {
   const auth = useAuthStore()
-  await fetchEventSource('/api/ai/work-item-draft', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${auth.token}`,
-    },
-    body: JSON.stringify(payload),
-    signal,
-    openWhenHidden: true,
-    async onopen(res) {
-      // SSE 不走 axios 拦截器，401 在此自行跳登录
-      if (res.status === 401) {
-        location.replace('/auth/login')
-        throw new Error('登录已过期，请重新登录')
-      }
-      if (!res.ok) throw new Error(`请求失败 (HTTP ${res.status})`)
-    },
-    onmessage(msg) {
-      if (msg.event === 'delta') handlers.onDelta(msg.data)
-      else if (msg.event === 'result') {
-        try {
-          handlers.onResult(JSON.parse(msg.data) as DraftResult)
-        } catch {
-          handlers.onError('解析结果失败')
+  try {
+    await fetchEventSource('/api/ai/work-item-draft', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${auth.token}`,
+      },
+      body: JSON.stringify(payload),
+      signal,
+      openWhenHidden: true,
+      async onopen(res) {
+        // SSE 不走 axios 拦截器，401 在此自行跳登录
+        if (res.status === 401) {
+          location.replace('/auth/login')
+          throw new Error('登录已过期，请重新登录')
         }
-      } else if (msg.event === 'error') handlers.onError(msg.data)
-    },
-    onerror(err) {
-      handlers.onError(err instanceof Error ? err.message : '连接中断，请重试')
-      throw err // 阻止 fetchEventSource 自动重试
-    },
-  })
+        if (!res.ok) throw new Error(`请求失败 (HTTP ${res.status})`)
+      },
+      onmessage(msg) {
+        if (msg.event === 'delta') handlers.onDelta(msg.data)
+        else if (msg.event === 'result') {
+          try {
+            handlers.onResult(JSON.parse(msg.data) as DraftResult)
+          } catch {
+            handlers.onError('解析结果失败')
+          }
+        } else if (msg.event === 'error') handlers.onError(msg.data)
+      },
+      onclose() {
+        throw new StreamClosed() // 一次性流：服务端关流即结束，禁止默认自动重连
+      },
+      onerror(err) {
+        if (!(err instanceof StreamClosed)) {
+          handlers.onError(err instanceof Error ? err.message : '连接中断，请重试')
+        }
+        throw err // 阻止 fetchEventSource 自动重试
+      },
+    })
+  } catch (e) {
+    if (!(e instanceof StreamClosed)) throw e // 正常关流静默返回
+  }
 }
 
 export interface SubTaskDraft {
@@ -81,39 +102,48 @@ export async function streamBreakdown(
   signal?: AbortSignal,
 ): Promise<void> {
   const auth = useAuthStore()
-  await fetchEventSource('/api/ai/work-item-breakdown', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${auth.token}`,
-    },
-    body: JSON.stringify(payload),
-    signal,
-    openWhenHidden: true,
-    async onopen(res) {
-      // SSE 不走 axios 拦截器，401 在此自行跳登录
-      if (res.status === 401) {
-        location.replace('/auth/login')
-        throw new Error('登录已过期，请重新登录')
-      }
-      if (!res.ok) throw new Error(`请求失败 (HTTP ${res.status})`)
-    },
-    onmessage(msg) {
-      if (msg.event === 'item') {
-        try {
-          handlers.onItem(JSON.parse(msg.data) as SubTaskDraft)
-        } catch {
-          /* 坏行跳过，后端已兜底 */
+  try {
+    await fetchEventSource('/api/ai/work-item-breakdown', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${auth.token}`,
+      },
+      body: JSON.stringify(payload),
+      signal,
+      openWhenHidden: true,
+      async onopen(res) {
+        // SSE 不走 axios 拦截器，401 在此自行跳登录
+        if (res.status === 401) {
+          location.replace('/auth/login')
+          throw new Error('登录已过期，请重新登录')
         }
-      } else if (msg.event === 'done') {
-        handlers.onDone(Number(msg.data) || 0)
-      } else if (msg.event === 'error') {
-        handlers.onError(msg.data)
-      }
-    },
-    onerror(err) {
-      handlers.onError(err instanceof Error ? err.message : '连接中断，请重试')
-      throw err // 阻止 fetchEventSource 自动重试
-    },
-  })
+        if (!res.ok) throw new Error(`请求失败 (HTTP ${res.status})`)
+      },
+      onmessage(msg) {
+        if (msg.event === 'item') {
+          try {
+            handlers.onItem(JSON.parse(msg.data) as SubTaskDraft)
+          } catch {
+            /* 坏行跳过，后端已兜底 */
+          }
+        } else if (msg.event === 'done') {
+          handlers.onDone(Number(msg.data) || 0)
+        } else if (msg.event === 'error') {
+          handlers.onError(msg.data)
+        }
+      },
+      onclose() {
+        throw new StreamClosed() // 一次性流：服务端关流即结束，禁止默认自动重连
+      },
+      onerror(err) {
+        if (!(err instanceof StreamClosed)) {
+          handlers.onError(err instanceof Error ? err.message : '连接中断，请重试')
+        }
+        throw err // 阻止 fetchEventSource 自动重试
+      },
+    })
+  } catch (e) {
+    if (!(e instanceof StreamClosed)) throw e // 正常关流静默返回
+  }
 }

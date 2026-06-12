@@ -73,6 +73,8 @@ async function onBreakdown() {
         },
         onDone: (count: number) => {
           loading.value = false
+          // done 是业务层的明确终点：主动收流，双保险杜绝库层重连
+          abortCtrl?.abort()
           if (count === 0) {
             toast.warning('AI 没有拆出可用的子任务，换个拆解提示再试试')
           }
