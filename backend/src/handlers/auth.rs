@@ -52,7 +52,7 @@ pub struct AuthResponse {
 async fn registration_enabled(state: &AppState) -> Result<bool, ApiError> {
     use crate::entity::system_setting;
     Ok(system_setting::Entity::find()
-        .filter(system_setting::Column::OrgId.eq(1))
+        .filter(system_setting::Column::OrgId.eq(1_i64))
         .filter(system_setting::Column::Key.eq(system_setting::KEY_REGISTRATION_ENABLED))
         .one(&state.db)
         .await?
