@@ -150,6 +150,8 @@ working/
 | v0.2.0 | ✅ | 测试端建设 + 轻量评审流 + 工作流层级化（iter/1~5） |
 | v0.3.0 | ✅ | Excalidraw 画板集成（iter/6） |
 | v0.4.0 | ✅ | 内置 Git Server：仓库托管 + 提交关联 + PR 评审合并（iter/7） |
+| v0.5.0 | ✅ | AI 工作项起草 + LLM 供应商/模型配置管理（iter/8） |
+| v0.6.0 | ✅ | AI 需求拆解 + 批量建子项 + 系统配置中心（iter/9） |
 
 详细设计：`/home/karl/.claude/plans/bug-toasty-iverson.md`
 

@@ -84,7 +84,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `db.rs` — SeaORM `DatabaseConnection` 池
 - `state.rs` — `AppState { db, config, notifier }`，注入所有 handler
 - `error.rs` — 统一 `ApiError → IntoResponse`：`{ code, message, details }` JSON
-- `bootstrap.rs` — 启动时建 24 张表（实体 create_table + PR/git 迁移）+ 种子 + 上传目录
+- `bootstrap.rs` — 启动时建 26 张表（实体 create_table + PR/git 迁移）+ 种子 + 上传目录
 - `services/notify.rs` — `NotifyDispatcher`（DB 入库 + 出站邮件 + 内存 broadcast 三合一）
 - `workers/mailer.rs` — Tokio 后台扫表 + lettre SMTP + 指数退避
 
@@ -96,7 +96,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `auth/` — `jwt.rs` + `password.rs` + `middleware.rs`（`CurrentUser` 提取器）+ `project_role.rs`（成员/角色门槛）
 - `utils/` — 通用工具（`time::now()` 默认 Asia/Shanghai 时区）
 
-**已实现实体（24 张表，一表一文件）**：
+**已实现实体（26 张表，一表一文件）**：
 
 核心（M0~M5）：
 - `organizations` — 多租户预留（MVP 仅 1 条）
@@ -125,6 +125,10 @@ Git Server（iter/7，v0.4.0）：
 - `commit_links` — commit↔工作项关联（push 钩子 revwalk 写入）
 - `pull_requests` / `pr_reviews` / `pr_comments` — PR + 审批 + 行内/概览评论
 
+AI 能力（iter/8~9，v0.5.0~v0.6.0）：
+- `llm_providers` — LLM 供应商（openai/anthropic 双协议，api_key 永不回传仅打码 hint，preferred_model 默认模型）
+- `model_configs` — task_type → 供应商+模型绑定，槽位语义（每 task_type 最多 1 条激活，partial unique index 兜底）
+
 **主要接口（前缀 `/api`）**：
 
 | 模块 | 路径 |
@@ -145,6 +149,8 @@ Git Server（iter/7，v0.4.0）：
 | Git Smart HTTP | `/git/:project_key/:repo_slug/{info/refs,git-upload-pack,git-receive-pack}`（PAT basic auth） |
 | Git Tokens | `GET/POST /git-tokens`、`DELETE /git-tokens/:id`（PAT 签发/吊销） |
 | Pull Requests | `GET/POST /projects/:id/pulls`、`GET/PATCH /pulls/:id`、`/pulls/:id/{commits,diff,reviews,comments,merge}` |
+| AI | `POST /ai/work-item-draft`、`POST /ai/work-item-breakdown`（SSE 流式）、`POST /work-items/batch`（拆解结果批量建子项，上限 50） |
+| LLM Admin | `GET/POST /llm/providers`、`PATCH/DELETE /llm/providers/:id`、`POST /llm/providers/:id/test`（免填模型探活）、`GET /llm/providers/:id/models`（拉模型列表）、`GET/POST /llm/models`、`PATCH/DELETE /llm/models/:id`（均 super_admin） |
 | Audit | `GET /audit-logs`（操作审计，按 actor/action/target 过滤） |
 | Dashboard | `GET /dashboard/{overview,gantt,burndown,bug-trend,velocity}`（带 scope/iteration_id/project_id 参数） |
 | Health | `GET /health` |
@@ -163,6 +169,7 @@ Git Server（iter/7，v0.4.0）：
 - 项目 `/projects` — 项目卡片列表 + 新建对话框
 - 项目空间 `/projects/:id/{overview,board,list,iterations,test-cases,docs,drawings,code,gantt,members,activity}` — 11 Tab（含代码托管 / 画板 / 测试用例 / 审计活动）
 - 老板驾驶舱 `/dashboard/{overview,gantt,burndown}` — 跨项目卡片 + 全公司/我经办甘特 + 燃尽与 Bug 趋势
+- 系统配置 `/settings/llm-{providers,models}` — 超管侧栏一级菜单+二级（供应商管理/模型配置槽位卡片），AI 起草与拆解的模型绑定
 
 **通用组件**：
 - `WorkItemDialog.vue` — 工作项创建/编辑统一弹窗，Bug 类型自动出 severity / 复现步骤区段，编辑模式自带附件管理
@@ -191,6 +198,8 @@ Git Server（iter/7，v0.4.0）：
 > - ✅ **v0.2.0**（iter/1~5）— 测试端建设 + 轻量评审流 + 工作流层级化
 > - ✅ **v0.3.0**（iter/6）— Excalidraw 画板集成
 > - ✅ **v0.4.0**（iter/7）— 内置 Git Server：仓库托管 + 提交关联 + PR 评审合并
+> - ✅ **v0.5.0**（iter/8）— AI 工作项起草（SSE 流式）+ LLM 供应商/模型配置管理
+> - ✅ **v0.6.0**（iter/9）— AI 需求拆解（Story→子任务流式拆解+批量创建）+ 系统配置中心（侧栏二级菜单/槽位式模型配置，对齐 amis-ai）
 
 ## MVP 显式不做
 
