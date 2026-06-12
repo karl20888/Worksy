@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref, computed } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Plus, Trash2, Pencil, Boxes } from 'lucide-vue-next'
 import {
   UiButton, UiInput, UiCard, UiBadge, UiSelect, UiDialog,
   toast, confirmDialog, type SelectOption,
 } from '@/ui'
 import {
-  listProviders, listModels, createModel, updateModel, deleteModel,
+  listProviders, listModels, createModel, updateModel, deleteModel, getProviderModels,
   type LlmProvider, type ModelConfig, type ModelInput,
 } from '@/api/llmAdmin'
 
@@ -24,6 +24,33 @@ const TASK_TYPE_OPTIONS: SelectOption[] = [
 ]
 const providerOptions = computed<SelectOption[]>(() => providers.value.map((p) => ({ label: `${p.name} (${p.protocol})`, value: p.id })))
 const providerName = (id: number) => providers.value.find((p) => p.id === id)?.name ?? `#${id}`
+
+/** 当前选中供应商的可用模型（从其 /models 实时拉取）；空 = 拉取失败/未选，退化手填 */
+const modelOptions = ref<string[]>([])
+
+watch(
+  () => form.value.provider_id,
+  async (pid) => {
+    modelOptions.value = []
+    if (!pid) return
+    // 新建绑定且模型名还空着：带出该供应商的默认模型
+    if (editingId.value === null && !form.value.model_name) {
+      form.value.model_name = providers.value.find((p) => p.id === pid)?.preferred_model ?? ''
+    }
+    try {
+      modelOptions.value = await getProviderModels(pid)
+    } catch {
+      modelOptions.value = []
+    }
+  },
+)
+
+function modelNameOptions(): SelectOption[] {
+  const list = [...modelOptions.value]
+  const cur = form.value.model_name
+  if (cur && !list.includes(cur)) list.unshift(cur) // 手填/历史值不在列表也可见
+  return list.map((m) => ({ label: m, value: m }))
+}
 
 async function load() {
   loading.value = true
@@ -121,8 +148,20 @@ onMounted(load)
           <UiSelect v-model="form.provider_id" :options="providerOptions" placeholder="选择供应商" />
         </div>
         <div>
-          <label class="block text-xs text-[var(--color-text-faint)] mb-1">模型名</label>
-          <UiInput v-model="form.model_name" placeholder="如 deepseek-chat / claude-sonnet-4-6" />
+          <label class="block text-xs text-[var(--color-text-faint)] mb-1">
+            模型名{{ modelOptions.length > 0 ? `（已从供应商拉到 ${modelOptions.length} 个可选）` : '' }}
+          </label>
+          <UiSelect
+            v-if="modelOptions.length > 0"
+            v-model="form.model_name"
+            :options="modelNameOptions()"
+            placeholder="从供应商模型列表选择"
+          />
+          <UiInput
+            v-else
+            v-model="form.model_name"
+            placeholder="如 deepseek-chat / claude-sonnet-4-6（选定供应商后自动拉取列表）"
+          />
         </div>
         <div class="flex gap-3">
           <div class="flex-1">
