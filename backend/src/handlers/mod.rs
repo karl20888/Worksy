@@ -19,6 +19,7 @@ pub mod projects;
 pub mod pulls;
 pub mod repos;
 pub mod search;
+pub mod system_settings;
 pub mod test_cases;
 pub mod test_cases_review;
 pub mod uploads;

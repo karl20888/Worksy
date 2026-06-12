@@ -20,6 +20,7 @@ pub mod project;
 pub mod project_member;
 pub mod pull_request;
 pub mod repository;
+pub mod system_setting;
 pub mod test_case;
 pub mod user;
 pub mod work_item;

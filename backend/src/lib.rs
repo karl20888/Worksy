@@ -82,6 +82,12 @@ pub fn build_app(state: AppState) -> Router {
             "/llm/providers/:id/models",
             get(handlers::llm_admin::list_provider_models),
         )
+        // 系统参数（super_admin）：AI 限流等全局配置
+        .route(
+            "/system-settings",
+            get(handlers::system_settings::list_settings)
+                .put(handlers::system_settings::put_setting),
+        )
         .route("/ai/work-item-draft", post(handlers::ai::work_item_draft))
         .route(
             "/ai/work-item-breakdown",

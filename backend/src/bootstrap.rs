@@ -7,8 +7,8 @@ use std::path::Path;
 use crate::{
     entity::{
         attachment, audit_log, comment, document, document_revision, iteration, llm_provider,
-        model_config, notification, organization, outbound_email, project, project_member, user,
-        work_item, work_item_link,
+        model_config, notification, organization, outbound_email, project, project_member,
+        system_setting, user, work_item, work_item_link,
     },
     utils::time,
 };
@@ -36,6 +36,7 @@ pub async fn ensure_schema(db: &DatabaseConnection) -> anyhow::Result<()> {
         schema.create_table_from_entity(work_item_link::Entity),
         schema.create_table_from_entity(llm_provider::Entity),
         schema.create_table_from_entity(model_config::Entity),
+        schema.create_table_from_entity(system_setting::Entity),
     ];
 
     for mut stmt in entities {
@@ -451,6 +452,8 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         r#"CREATE UNIQUE INDEX IF NOT EXISTS model_configs_active_task_uq
            ON model_configs(org_id, task_type)
            WHERE is_active AND deleted_at IS NULL"#,
+        // ============ iter/10 系统参数（AI 限流等全局配置） ============
+        "CREATE UNIQUE INDEX IF NOT EXISTS system_settings_org_key_uq ON system_settings(org_id, key)",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {

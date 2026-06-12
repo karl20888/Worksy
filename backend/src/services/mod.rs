@@ -8,4 +8,5 @@ pub mod git_transport;
 pub mod llm_client;
 pub mod llm_selector;
 pub mod notify;
+pub mod rate_limit;
 pub mod repo_browse;

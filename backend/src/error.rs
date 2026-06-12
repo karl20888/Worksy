@@ -26,6 +26,9 @@ pub enum ApiError {
     #[error("请求错误: {0}")]
     BadRequest(String),
 
+    #[error("请求过于频繁: {0}")]
+    TooManyRequests(String),
+
     #[error("合并冲突")]
     MergeConflict { files: Vec<String> },
 
@@ -63,6 +66,9 @@ impl ApiError {
                 )
             }
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "BAD_REQUEST", None),
+            ApiError::TooManyRequests(_) => {
+                (StatusCode::TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", None)
+            }
             ApiError::MergeConflict { files } => {
                 let details = serde_json::json!({ "conflict_files": files });
                 (StatusCode::CONFLICT, "MERGE_CONFLICT", Some(details))

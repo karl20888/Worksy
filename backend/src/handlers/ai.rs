@@ -92,6 +92,8 @@ pub async fn work_item_draft(
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     // 前置权限：项目成员（与"创建工作项"同一道门——work_items.rs:159 同款 ensure_member）
     crate::auth::project_role::ensure_member(&state.db, body.project_id, &user).await?;
+    // 限流（默认 0=不限）：系统设置 ai_rate_limit_per_minute 可调
+    crate::services::rate_limit::ensure_ai_rate(&state, user.org_id, user.id).await?;
     if body.input.chars().count() > 2000 {
         return Err(ApiError::BadRequest("需求描述不超过 2000 字".into()));
     }
@@ -312,6 +314,8 @@ pub async fn work_item_breakdown(
         .filter(|w| w.deleted_at.is_none())
         .ok_or_else(|| ApiError::NotFound("Story"))?;
     crate::auth::project_role::ensure_member(&state.db, story.project_id, &user).await?;
+    // 限流（默认 0=不限）：系统设置 ai_rate_limit_per_minute 可调
+    crate::services::rate_limit::ensure_ai_rate(&state, user.org_id, user.id).await?;
     if story.r#type != crate::entity::work_item::TYPE_STORY {
         return Err(ApiError::BadRequest("只能拆解 Story 类型的工作项".into()));
     }
