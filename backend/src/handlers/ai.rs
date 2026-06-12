@@ -175,7 +175,7 @@ const SYSTEM_PROMPT_BREAKDOWN: &str = r#"你是 Worksy 的「需求拆解助手�
 输出规则：
 1. 每行输出一个完整 JSON 对象(JSONL)，代表一个子任务。
 2. 不要数组、不要 markdown 代码块、不要解释/编号，只有一行行 JSON。
-3. 字段：type("task"|"bug") / title(≤30字) / description(markdown) / priority(p0-p3,默认p2) / story_point(1/2/3/5/8/13/21,可选)。
+3. 字段：type("task"|"bug") / title(≤30字) / description(markdown) / priority(p0-p3,默认p2) / story_point(1/2/3/5/8/13/21,可选) / extras(仅 bug,可选:{"severity":"low|medium|high|critical"})。
 4. 拆成 3-8 条，粒度适中(每条独立可交付)。全程中文。"#;
 
 #[derive(Deserialize)]
@@ -197,6 +197,9 @@ pub struct SubTaskDraft {
     pub priority: Option<String>,
     #[serde(default)]
     pub story_point: Option<serde_json::Value>,
+    /// 仅 bug：{"severity": ...} 等附加字段，批量创建时透传
+    #[serde(default)]
+    pub extras: Option<serde_json::Value>,
 }
 
 /// 解析 JSONL 一行：空行/markdown 围栏行/坏 json 跳过；type 非 task/bug 归 task；空标题跳过。
@@ -213,6 +216,26 @@ fn parse_subtask_line(line: &str) -> Option<SubTaskDraft> {
         d.item_type = "task".to_string();
     }
     Some(d)
+}
+
+/// count=0 兜底：模型没按 JSONL 逐行输出时，对全文再抢救一次——
+/// 剥 markdown 围栏 → 试 JSON 数组 → 试单对象。仍失败返回空。
+fn fallback_parse_subtasks(full: &str) -> Vec<SubTaskDraft> {
+    let mut s = full.trim();
+    if let Some(start) = s.find("```") {
+        let after = &s[start + 3..];
+        let after = after.strip_prefix("json").unwrap_or(after);
+        if let Some(end) = after.find("```") {
+            s = after[..end].trim();
+        }
+    }
+    if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(s) {
+        return arr
+            .into_iter()
+            .filter_map(|v| parse_subtask_line(&v.to_string()))
+            .collect();
+    }
+    parse_subtask_line(s).into_iter().collect()
 }
 
 pub async fn work_item_breakdown(
@@ -259,10 +282,12 @@ pub async fn work_item_breakdown(
             let _ = llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_BREAKDOWN, &umsg, tok_tx).await;
         });
 
-        // 行缓冲：每满一行 → 解析 → item 事件
+        // 行缓冲：每满一行 → 解析 → item 事件；同时另存全文供 count=0 兜底
         let mut buf = String::new();
+        let mut full = String::new();
         let mut count = 0u32;
         while let Some(tok) = tok_rx.recv().await {
+            full.push_str(&tok);
             buf.push_str(&tok);
             while let Some(pos) = buf.find('\n') {
                 let line: String = buf.drain(..=pos).collect();
@@ -279,6 +304,16 @@ pub async fn work_item_breakdown(
             count += 1;
             if let Ok(ev) = Event::default().event("item").json_data(&item) {
                 let _ = tx.send(Ok(ev)).await;
+            }
+        }
+
+        // 一条都没解出来：模型可能整体输出了数组/围栏包裹，全文兜底抢救
+        if count == 0 {
+            for item in fallback_parse_subtasks(&full) {
+                count += 1;
+                if let Ok(ev) = Event::default().event("item").json_data(&item) {
+                    let _ = tx.send(Ok(ev)).await;
+                }
             }
         }
 
@@ -312,6 +347,36 @@ mod breakdown_tests {
         assert!(parse_subtask_line("```json").is_none());
         assert!(parse_subtask_line("这是一段解释文字").is_none());
         assert!(parse_subtask_line(r#"{"type":"task","title":"  "}"#).is_none()); // 空标题
+    }
+
+    #[test]
+    fn parse_line_keeps_extras() {
+        let d = parse_subtask_line(r#"{"type":"bug","title":"崩溃","extras":{"severity":"high"}}"#)
+            .unwrap();
+        let sev = d
+            .extras
+            .as_ref()
+            .and_then(|e| e.get("severity"))
+            .and_then(|s| s.as_str());
+        assert_eq!(sev, Some("high"));
+    }
+
+    #[test]
+    fn fallback_recovers_array_and_fence() {
+        // 围栏包裹的数组
+        let fenced = "```json\n[{\"type\":\"task\",\"title\":\"a\"},{\"type\":\"bug\",\"title\":\"b\"}]\n```";
+        let got = fallback_parse_subtasks(fenced);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1].item_type, "bug");
+        // 裸数组
+        assert_eq!(fallback_parse_subtasks(r#"[{"type":"task","title":"x"}]"#).len(), 1);
+        // 单对象
+        assert_eq!(fallback_parse_subtasks(r#"{"type":"task","title":"only"}"#).len(), 1);
+        // 纯解释文字 → 空
+        assert!(fallback_parse_subtasks("抱歉，我无法拆解。").is_empty());
+        // 数组里坏元素跳过、好元素保留
+        let mixed = r#"[{"type":"task","title":"ok"},{"type":"task","title":"  "}]"#;
+        assert_eq!(fallback_parse_subtasks(mixed).len(), 1);
     }
 }
 
