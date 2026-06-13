@@ -214,6 +214,19 @@ export async function getTree(
   const { data } = await client.get<TreeResp>(`/repos/${repoId}/tree`, { params })
   return data
 }
+
+export interface FileList {
+  ref: string
+  paths: string[]
+  truncated: boolean
+}
+/** 仓库全部文件路径（递归，封顶 5000），供前端文件名模糊查找 */
+export async function listFiles(repoId: number, ref?: string): Promise<FileList> {
+  const { data } = await client.get<FileList>(`/repos/${repoId}/files`, {
+    params: ref ? { ref } : {},
+  })
+  return data
+}
 export async function getBlob(
   repoId: number,
   params: { ref?: string; path: string },

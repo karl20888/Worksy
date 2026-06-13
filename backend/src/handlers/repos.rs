@@ -376,6 +376,24 @@ pub async fn get_commit(
     Ok(Json(detail))
 }
 
+pub async fn list_files(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<repo_browse::FileList>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let files = tokio::task::spawn_blocking(move || repo_browse::list_all_files(&disk_path, &r#ref))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    if files.truncated {
+        tracing::warn!(repo_id, "文件列表超过 {} 截断", repo_browse::MAX_FILE_LIST);
+    }
+    Ok(Json(files))
+}
+
 pub async fn file_history(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,

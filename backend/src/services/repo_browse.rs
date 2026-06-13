@@ -407,6 +407,50 @@ pub fn get_blob(disk_path: &str, r#ref: &str, path: &str) -> Result<BlobContent,
     })
 }
 
+/// 全仓文件路径列表上限：超过则截断（前端文件查找用，避免超大仓库拉爆）。
+pub const MAX_FILE_LIST: usize = 5000;
+
+#[derive(Debug, Serialize)]
+pub struct FileList {
+    pub r#ref: String,
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+
+/// 递归收集全部文件路径（封顶 MAX_FILE_LIST）。空仓返回空。
+pub fn list_all_files(disk_path: &str, r#ref: &str) -> Result<FileList, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let commit = match repo.revparse_single(r#ref).and_then(|o| o.peel_to_commit()) {
+        Ok(c) => c,
+        Err(_) => {
+            return Ok(FileList {
+                r#ref: r#ref.to_string(),
+                paths: Vec::new(),
+                truncated: false,
+            })
+        }
+    };
+    let tree = commit.tree()?;
+    let mut paths = Vec::new();
+    let mut truncated = false;
+    tree.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
+        if entry.kind() == Some(git2::ObjectType::Blob) {
+            if paths.len() >= MAX_FILE_LIST {
+                truncated = true;
+                return git2::TreeWalkResult::Abort;
+            }
+            let name = entry.name().unwrap_or("");
+            paths.push(format!("{root}{name}"));
+        }
+        git2::TreeWalkResult::Ok
+    })?;
+    Ok(FileList {
+        r#ref: r#ref.to_string(),
+        paths,
+        truncated,
+    })
+}
+
 /// 提交是否改动了 path（对比首父；无父则看 path 是否存在于该提交树）。
 fn commit_touches_path(
     repo: &git2::Repository,
@@ -957,5 +1001,25 @@ mod tests {
         let b = file_history(bare.to_str().unwrap(), "main", "b.txt", 1).expect("b hist");
         assert_eq!(b.commits.len(), 1);
         assert_eq!(b.commits[0].summary, "add b");
+    }
+
+    #[test]
+    fn list_all_files_collects_nested_paths() {
+        let (tmp, bare) = fixture_bare_repo(&["c0"]); // 含 f0.txt
+        let work = tmp.path().join("fileswork");
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "t@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        std::fs::create_dir_all(work.join("src/sub")).unwrap();
+        std::fs::write(work.join("src/main.rs"), "fn main(){}\n").unwrap();
+        std::fs::write(work.join("src/sub/util.rs"), "// u\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "nested"]);
+        run_git(&work, &["push", "origin", "main"]);
+        let r = list_all_files(bare.to_str().unwrap(), "main").expect("files");
+        assert!(!r.truncated);
+        assert!(r.paths.contains(&"f0.txt".to_string()));
+        assert!(r.paths.contains(&"src/main.rs".to_string()));
+        assert!(r.paths.contains(&"src/sub/util.rs".to_string()));
     }
 }

@@ -86,6 +86,7 @@ pub fn build_app(state: AppState) -> Router {
             "/repos/:id/file-history",
             get(handlers::repos::file_history),
         )
+        .route("/repos/:id/files", get(handlers::repos::list_files))
         // global search
         .route("/search", get(handlers::search::search))
         // audit logs
