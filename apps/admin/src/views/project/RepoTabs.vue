@@ -43,11 +43,13 @@ const tabs = computed<Tab[]>(() => [
   <div class="space-y-3">
     <div class="flex items-center gap-3 flex-wrap">
       <RouterLink
+        v-if="repoName"
         :to="{ name: 'project-repo-detail', params: { id: projectId, repoId } }"
         class="text-lg font-semibold text-[var(--color-text)] hover:text-[var(--color-primary)] transition-colors"
       >
         {{ repoName }}
       </RouterLink>
+      <span v-else class="text-lg font-semibold text-[var(--color-text-faint)]">仓库</span>
       <span v-if="repoSlug" class="font-mono text-xs text-[var(--color-text-muted)]">{{ repoSlug }}</span>
       <div class="flex-1" />
       <slot name="actions" />

@@ -7,8 +7,9 @@ import '@git-diff-view/vue/styles/diff-view.css'
 import { UiButton, UiInput, UiTextarea, UiDialog, UiBadge, UiAvatar, toast, confirmDialog } from '@/ui'
 import {
   getPull, listPullCommits, getPullDiff, createReview, listPullComments, createComment,
-  mergePull, updatePull, type MergeConflictError,
-  type PrDetail as PrDetailDto, type PrComment, type ReviewState, type PrStatus,
+  mergePull, updatePull, PR_STATUS_LABEL, REVIEW_STATE_LABEL, prStatusColor,
+  type MergeConflictError,
+  type PrDetail as PrDetailDto, type PrComment, type ReviewState,
 } from '@/api/pulls'
 import { getRepo, type CommitItem, type FileDiff, type RepoListItem } from '@/api/repos'
 import { errMsg } from '@/api/client'
@@ -22,16 +23,6 @@ const projectId = computed(() => Number(route.params.id))
 const repoId = computed(() => Number(route.params.repoId))
 const prId = computed(() => Number(route.params.prId))
 const repo = ref<RepoListItem | null>(null)
-
-// PR 状态 / 审批态中文映射（替代原始英文）
-const PR_STATUS_LABEL: Record<PrStatus, string> = { open: '进行中', merged: '已合并', closed: '已关闭' }
-const REVIEW_STATE_LABEL: Record<string, string> = {
-  approved: '已批准',
-  changes_requested: '请求修改',
-  commented: '已评论',
-}
-const prStatusColor = (s: PrStatus) =>
-  s === 'open' ? 'text-emerald-600' : s === 'merged' ? 'text-violet-600' : 'text-[var(--color-text-faint)]'
 
 function backToList() {
   router.push({ name: 'project-repo-pulls', params: { id: projectId.value, repoId: repoId.value } })
@@ -434,13 +425,13 @@ git push origin {{ pull.source_branch }}</pre>
         <template v-else>
           <div class="flex gap-3 text-sm text-[var(--color-text)]">
             <label class="flex items-center gap-1">
-              <input type="radio" value="approved" v-model="reviewState" /> 批准
+              <input type="radio" name="pr-review-state" value="approved" v-model="reviewState" /> 批准
             </label>
             <label class="flex items-center gap-1">
-              <input type="radio" value="changes_requested" v-model="reviewState" /> 请求修改
+              <input type="radio" name="pr-review-state" value="changes_requested" v-model="reviewState" /> 请求修改
             </label>
             <label class="flex items-center gap-1">
-              <input type="radio" value="commented" v-model="reviewState" /> 仅评论
+              <input type="radio" name="pr-review-state" value="commented" v-model="reviewState" /> 仅评论
             </label>
           </div>
           <UiTextarea v-model="reviewBody" placeholder="审批意见（可选）" :rows="3" />

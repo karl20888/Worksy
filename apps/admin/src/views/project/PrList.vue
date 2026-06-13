@@ -4,7 +4,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { GitPullRequest, Plus, RefreshCw } from 'lucide-vue-next'
 import { UiButton, UiInput, UiTextarea, UiDialog, UiSelect, toast } from '@/ui'
 import type { SelectOption } from '@/ui'
-import { listPulls, createPull, type PrListItem, type PrStatus } from '@/api/pulls'
+import {
+  listPulls, createPull, PR_STATUS_LABEL, prStatusColor,
+  type PrListItem, type PrStatus,
+} from '@/api/pulls'
 import { listBranches, getRepo, type BranchItem, type RepoListItem } from '@/api/repos'
 import { errMsg } from '@/api/client'
 import { relTime } from '@/utils/relTime'
@@ -98,19 +101,6 @@ function gotoDetail(pr: PrListItem) {
   })
 }
 
-const statusColor = (s: PrStatus) =>
-  s === 'open'
-    ? 'text-emerald-600'
-    : s === 'merged'
-      ? 'text-violet-600'
-      : 'text-[var(--color-text-faint)]'
-
-const STATUS_LABEL: Record<PrStatus, string> = {
-  open: '进行中',
-  merged: '已合并',
-  closed: '已关闭',
-}
-
 onMounted(() => {
   refresh()
   getRepo(repoId.value)
@@ -168,7 +158,7 @@ onMounted(() => {
         class="flex items-center gap-3 px-4 py-3 hover:bg-[var(--color-surface-soft)] cursor-pointer"
         @click="gotoDetail(pr)"
       >
-        <GitPullRequest :size="16" class="shrink-0" :class="statusColor(pr.status)" />
+        <GitPullRequest :size="16" class="shrink-0" :class="prStatusColor(pr.status)" />
         <div class="min-w-0 flex-1">
           <div class="truncate text-[var(--color-text)]">
             <span class="text-[var(--color-text-faint)] mr-1">#{{ pr.number }}</span>{{ pr.title }}
@@ -182,7 +172,7 @@ onMounted(() => {
         <!-- 审批状态徽章 -->
         <span v-if="pr.review_summary.approved" class="text-xs text-emerald-600 shrink-0">✓{{ pr.review_summary.approved }}</span>
         <span v-if="pr.review_summary.changes_requested" class="text-xs text-amber-600 shrink-0">⚠{{ pr.review_summary.changes_requested }}</span>
-        <span class="text-xs shrink-0" :class="statusColor(pr.status)">{{ STATUS_LABEL[pr.status] }}</span>
+        <span class="text-xs shrink-0" :class="prStatusColor(pr.status)">{{ PR_STATUS_LABEL[pr.status] }}</span>
       </li>
     </ul>
 

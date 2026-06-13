@@ -5,6 +5,27 @@ import type { FileDiff, CommitItem, ResolvedUser } from './repos'
 export type PrStatus = 'open' | 'merged' | 'closed'
 export type ReviewState = 'approved' | 'changes_requested' | 'commented'
 
+/** PR 状态中文（PrList/PrDetail 共用） */
+export const PR_STATUS_LABEL: Record<PrStatus, string> = {
+  open: '进行中',
+  merged: '已合并',
+  closed: '已关闭',
+}
+/** 审批态中文 */
+export const REVIEW_STATE_LABEL: Record<string, string> = {
+  approved: '已批准',
+  changes_requested: '请求修改',
+  commented: '已评论',
+}
+/** PR 状态语义色（open 绿 / merged 紫 / closed 灰） */
+export function prStatusColor(s: PrStatus): string {
+  return s === 'open'
+    ? 'text-emerald-600'
+    : s === 'merged'
+      ? 'text-violet-600'
+      : 'text-[var(--color-text-faint)]'
+}
+
 export interface ReviewCounts {
   approved: number
   changes_requested: number

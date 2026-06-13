@@ -14,6 +14,12 @@ const loading = ref(false)
 const selectedSha = ref<string | null>(null)
 
 async function load(reset = false) {
+  // ref 未就绪（如从 PR 页跳「提交」时 RepoDetail 还在异步取 default_branch）：跳过空请求，待 ref 到位再触发
+  if (!props.currentRef) {
+    commits.value = []
+    hasMore.value = false
+    return
+  }
   loading.value = true
   try {
     if (reset) {
