@@ -374,6 +374,145 @@ pub fn get_tree(disk_path: &str, r#ref: &str, path: &str) -> Result<Vec<TreeEntr
     Ok(out)
 }
 
+/// 单个 tree entry 的"最后改动它的提交"（author_user 由 handler enrich）。
+#[derive(Debug, Serialize, Clone)]
+pub struct EntryLastCommit {
+    pub short_sha: String,
+    pub summary: String,
+    pub committed_at: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
+}
+
+impl EntryLastCommit {
+    fn from_commit(c: &git2::Commit) -> Self {
+        let a = c.author();
+        let sha = c.id().to_string();
+        EntryLastCommit {
+            short_sha: sha.chars().take(7).collect(),
+            summary: c.summary().unwrap_or("").to_string(),
+            committed_at: commit_time_to_shanghai_rfc3339(c.time().seconds()),
+            author_name: a.name().unwrap_or("").to_string(),
+            author_email: a.email().unwrap_or("").to_string(),
+            author_user: None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct TreeEntryRich {
+    pub name: String,
+    pub path: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub oid: String,
+    pub mode: i32,
+    pub last_commit: Option<EntryLastCommit>,
+}
+
+/// tree_with_last_commits 的 revwalk 上限：扫满即停，未解析的 entry last_commit=None。
+pub const TREE_LASTCOMMIT_SCAN_LIMIT: usize = 2000;
+
+/// 目录列表 + 每个 entry 的"最后改动提交"（仿 GitHub 文件列表）。
+/// 一次 revwalk 最新→旧，按"改动路径的当前层段名"匹配未解析 entry，命中即定其 last_commit。
+pub fn tree_with_last_commits(
+    disk_path: &str,
+    r#ref: &str,
+    path: &str,
+) -> Result<Vec<TreeEntryRich>, git2::Error> {
+    use std::collections::HashMap;
+    let repo = git2::Repository::open(disk_path)?;
+    let commit = repo.revparse_single(r#ref)?.peel_to_commit()?;
+    let root = commit.tree()?;
+    let dir_tree = if path.trim().is_empty() {
+        root
+    } else {
+        let entry = root.get_path(std::path::Path::new(path))?;
+        repo.find_tree(entry.id())?
+    };
+    let prefix = if path.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{}/", path.trim_end_matches('/'))
+    };
+
+    let mut entries: Vec<TreeEntryRich> = Vec::new();
+    for e in dir_tree.iter() {
+        let name = e.name().unwrap_or("").to_string();
+        let is_dir = matches!(e.kind(), Some(git2::ObjectType::Tree));
+        entries.push(TreeEntryRich {
+            path: format!("{}{}", prefix, name),
+            name,
+            kind: if is_dir { "dir".into() } else { "file".into() },
+            oid: e.id().to_string(),
+            mode: e.filemode(),
+            last_commit: None,
+        });
+    }
+    entries.sort_by(|a, b| match (a.kind.as_str(), b.kind.as_str()) {
+        ("dir", "file") => std::cmp::Ordering::Less,
+        ("file", "dir") => std::cmp::Ordering::Greater,
+        _ => a.name.cmp(&b.name),
+    });
+
+    // 待解析：当前层 entry 名 → 下标
+    let mut unresolved: HashMap<String, usize> = HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        unresolved.insert(e.name.clone(), i);
+    }
+    if unresolved.is_empty() {
+        return Ok(entries);
+    }
+
+    let mut walk = repo.revwalk()?;
+    walk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL)?;
+    walk.push(commit.id())?;
+    let mut scanned = 0usize;
+    for oid in walk {
+        if unresolved.is_empty() || scanned >= TREE_LASTCOMMIT_SCAN_LIMIT {
+            break;
+        }
+        scanned += 1;
+        let oid = oid?;
+        let c = repo.find_commit(oid)?;
+        let ctree = c.tree()?;
+        let ptree = c.parent(0).ok().and_then(|p| p.tree().ok());
+        let mut opts = git2::DiffOptions::new();
+        if !path.trim().is_empty() {
+            opts.pathspec(path); // 子目录：只 diff 该目录，省算力
+        }
+        let diff = repo.diff_tree_to_tree(ptree.as_ref(), Some(&ctree), Some(&mut opts))?;
+        // 收集本提交命中的当前层 entry 名（去重）
+        let mut hits: Vec<String> = Vec::new();
+        for delta in diff.deltas() {
+            let p = delta
+                .new_file()
+                .path()
+                .or_else(|| delta.old_file().path());
+            let Some(p) = p else { continue };
+            let ps = p.to_string_lossy();
+            let rel = if prefix.is_empty() {
+                ps.as_ref()
+            } else if let Some(r) = ps.strip_prefix(prefix.as_str()) {
+                r
+            } else {
+                continue;
+            };
+            let seg = rel.split('/').next().unwrap_or("");
+            if !seg.is_empty() && unresolved.contains_key(seg) && !hits.contains(&seg.to_string()) {
+                hits.push(seg.to_string());
+            }
+        }
+        for name in hits {
+            if let Some(idx) = unresolved.remove(&name) {
+                entries[idx].last_commit = Some(EntryLastCommit::from_commit(&c));
+            }
+        }
+    }
+    Ok(entries)
+}
+
 pub fn get_blob(disk_path: &str, r#ref: &str, path: &str) -> Result<BlobContent, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;
     let commit = repo.revparse_single(r#ref)?.peel_to_commit()?;
@@ -1081,6 +1220,43 @@ mod tests {
             p2.commits[0].summary,
             format!("a v{}", total - PER_PAGE - 1)
         );
+    }
+
+    #[test]
+    fn tree_with_last_commits_assigns_newest_touching_commit() {
+        // 提交序：c0 建 a.txt+dir/x.txt；c1 改 a.txt；c2 改 dir/x.txt
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("repo.git");
+        let work = tmp.path().join("work");
+        run_git(
+            tmp.path(),
+            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+        );
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "t@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        std::fs::create_dir_all(work.join("dir")).unwrap();
+        std::fs::write(work.join("a.txt"), "1\n").unwrap();
+        std::fs::write(work.join("dir/x.txt"), "1\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "c0 init"]);
+        std::fs::write(work.join("a.txt"), "2\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "c1 edit a"]);
+        std::fs::write(work.join("dir/x.txt"), "2\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "c2 edit dir"]);
+        run_git(&work, &["push", "origin", "main"]);
+
+        let rows = tree_with_last_commits(bare.to_str().unwrap(), "main", "").expect("rich tree");
+        let a = rows.iter().find(|e| e.name == "a.txt").expect("a.txt");
+        let d = rows.iter().find(|e| e.name == "dir").expect("dir");
+        // 目录排在文件前
+        assert_eq!(rows[0].name, "dir");
+        // a.txt 最后被 c1 改；dir 最后被 c2（改 dir/x.txt）触达
+        assert_eq!(a.last_commit.as_ref().unwrap().summary, "c1 edit a");
+        assert_eq!(d.last_commit.as_ref().unwrap().summary, "c2 edit dir");
+        assert_eq!(a.last_commit.as_ref().unwrap().author_name, "Tester");
     }
 
     #[test]

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Folder, FileText, ChevronRight, Search } from 'lucide-vue-next'
-import { getTree, listFiles, type TreeEntry } from '@/api/repos'
+import { UiAvatar } from '@/ui'
+import { getTreeRich, listFiles, type TreeEntryRich } from '@/api/repos'
 import BlobViewer from './BlobViewer.vue'
 
 const props = defineProps<{ repoId: number; currentRef: string }>()
 
 const path = ref('')
-const entries = ref<TreeEntry[]>([])
+const entries = ref<TreeEntryRich[]>([])
 const loading = ref(false)
 const selectedFile = ref<string | null>(null)
 
@@ -15,11 +16,28 @@ async function loadTree() {
   loading.value = true
   selectedFile.value = null
   try {
-    const resp = await getTree(props.repoId, { ref: props.currentRef, path: path.value })
+    const resp = await getTreeRich(props.repoId, { ref: props.currentRef, path: path.value })
     entries.value = resp.entries
   } finally {
     loading.value = false
   }
+}
+
+// 相对时间（GitHub 风格："3 天前"）
+function relTime(iso: string): string {
+  const t = new Date(iso).getTime()
+  if (!Number.isFinite(t)) return ''
+  const sec = Math.floor((Date.now() - t) / 1000)
+  if (sec < 60) return '刚刚'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `${h} 小时前`
+  const d = Math.floor(h / 24)
+  if (d < 30) return `${d} 天前`
+  const mo = Math.floor(d / 30)
+  if (mo < 12) return `${mo} 个月前`
+  return `${Math.floor(mo / 12)} 年前`
 }
 
 // ── 文件名查找（仿 GitHub 按 t）─────────────────────────
@@ -53,7 +71,7 @@ watch(() => [props.repoId, props.currentRef], () => {
   loadTree()
 }, { immediate: true })
 
-function open(e: TreeEntry) {
+function open(e: TreeEntryRich) {
   if (e.type === 'dir') {
     path.value = e.path
     loadTree()
@@ -124,12 +142,25 @@ function goCrumb(p: string) {
         v-else
         :key="e.path"
         type="button"
-        class="w-full flex items-center gap-2 px-3 py-2 text-sm border-b last:border-0 border-[var(--color-border)] hover:bg-[var(--color-surface-soft)] text-left"
+        class="w-full flex items-center gap-3 px-3 py-2 text-sm border-b last:border-0 border-[var(--color-border)] hover:bg-[var(--color-surface-soft)] text-left"
         @click="open(e)"
       >
-        <Folder v-if="e.type === 'dir'" :size="14" class="text-[var(--color-primary)]" />
-        <FileText v-else :size="14" class="text-[var(--color-text-muted)]" />
-        <span class="text-[var(--color-text)]">{{ e.name }}</span>
+        <Folder v-if="e.type === 'dir'" :size="14" class="text-[var(--color-primary)] shrink-0" />
+        <FileText v-else :size="14" class="text-[var(--color-text-muted)] shrink-0" />
+        <span class="text-[var(--color-text)] shrink-0 min-w-[8rem] max-w-[16rem] truncate">{{ e.name }}</span>
+        <!-- 最后提交摘要（GitHub 风格中间列） -->
+        <span class="flex-1 min-w-0 truncate text-xs text-[var(--color-text-faint)]">
+          {{ e.last_commit?.summary ?? '' }}
+        </span>
+        <!-- 作者 + 相对时间 -->
+        <span v-if="e.last_commit" class="shrink-0 flex items-center gap-1.5 text-xs text-[var(--color-text-faint)]">
+          <UiAvatar
+            :name="e.last_commit.author_user?.display_name ?? e.last_commit.author_name"
+            :src="e.last_commit.author_user?.avatar_url ?? null"
+            :size="16"
+          />
+          {{ relTime(e.last_commit.committed_at) }}
+        </span>
       </button>
     </div>
 

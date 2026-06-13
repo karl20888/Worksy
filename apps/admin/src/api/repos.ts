@@ -118,6 +118,30 @@ export interface TreeResp {
   entries: TreeEntry[]
 }
 
+export interface EntryLastCommit {
+  short_sha: string
+  summary: string
+  committed_at: string
+  author_name: string
+  author_user: ResolvedUser | null
+}
+export interface TreeEntryRich extends TreeEntry {
+  last_commit: EntryLastCommit | null
+}
+export interface TreeRichResp {
+  ref: string
+  path: string
+  entries: TreeEntryRich[]
+}
+/** 目录列表 + 每行最后提交（仿 GitHub 文件列表） */
+export async function getTreeRich(
+  repoId: number,
+  params: { ref?: string; path?: string } = {},
+): Promise<TreeRichResp> {
+  const { data } = await client.get<TreeRichResp>(`/repos/${repoId}/tree-rich`, { params })
+  return data
+}
+
 export interface BlobContent {
   path: string
   size: number

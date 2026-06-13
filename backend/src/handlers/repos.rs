@@ -494,6 +494,45 @@ pub async fn get_tree(
     ))
 }
 
+pub async fn get_tree_rich(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let path = q.path.unwrap_or_default();
+    let ref_for_resp = r#ref.clone();
+    let path_for_resp = path.clone();
+    let mut entries = match tokio::task::spawn_blocking(move || {
+        repo_browse::tree_with_last_commits(&disk_path, &r#ref, &path)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+    {
+        Ok(v) => v,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Vec::new(),
+        Err(e) => return Err(git_err(e)),
+    };
+    // 批量解析每个 entry 最后提交的作者
+    let emails: Vec<String> = entries
+        .iter()
+        .filter_map(|e| e.last_commit.as_ref().map(|c| c.author_email.clone()))
+        .collect();
+    let map = crate::services::git_identity::resolve_by_emails(&state.db, &emails).await?;
+    for e in entries.iter_mut() {
+        if let Some(lc) = e.last_commit.as_mut() {
+            lc.author_user = map
+                .get(&crate::services::git_identity::email_key(&lc.author_email))
+                .cloned();
+        }
+    }
+    Ok(Json(
+        json!({ "ref": ref_for_resp, "path": path_for_resp, "entries": entries }),
+    ))
+}
+
 pub async fn get_blob(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,
