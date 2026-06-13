@@ -7,8 +7,8 @@ use axum::{
 };
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, Statement, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use validator::Validate;
@@ -159,6 +159,8 @@ pub async fn create_user(
     if role != ROLE_MEMBER && role != ROLE_SUPER_ADMIN {
         return Err(ApiError::BadRequest(format!("无效的系统角色：{role}")));
     }
+    // email 小写归一，对齐 auth::register
+    let email = payload.email.trim().to_lowercase();
     let dup_username = user::Entity::find()
         .filter(user::Column::Username.eq(&payload.username))
         .count(&state.db)
@@ -167,7 +169,7 @@ pub async fn create_user(
         return Err(ApiError::Conflict("用户名已被占用"));
     }
     let dup_email = user::Entity::find()
-        .filter(user::Column::Email.eq(&payload.email))
+        .filter(user::Column::Email.eq(&email))
         .count(&state.db)
         .await?;
     if dup_email > 0 {
@@ -179,7 +181,7 @@ pub async fn create_user(
     let inserted = user::ActiveModel {
         org_id: Set(current.org_id),
         username: Set(payload.username.clone()),
-        email: Set(payload.email.clone()),
+        email: Set(email.clone()),
         password_hash: Set(hash),
         display_name: Set(payload.display_name.clone()),
         avatar_url: Set(None),
@@ -222,9 +224,17 @@ pub async fn update_user(
             return Err(ApiError::BadRequest("新密码长度须为 6~64".into()));
         }
     }
+    // 事务 + 锁全部启用超管行：把并发的"互相降级/禁用"串行化，杜绝超管清零（TOCTOU）
+    let txn = state.db.begin().await?;
+    txn.query_all(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT id FROM users WHERE system_role = 'super_admin' AND is_active = TRUE AND deleted_at IS NULL FOR UPDATE".to_string(),
+    ))
+    .await?;
+
     let target = user::Entity::find_by_id(id)
         .filter(user::Column::DeletedAt.is_null())
-        .one(&state.db)
+        .one(&txn)
         .await?
         .ok_or(ApiError::NotFound("用户"))?;
 
@@ -233,14 +243,14 @@ pub async fn update_user(
         && target.system_role == ROLE_SUPER_ADMIN;
     guard_not_self(target.id, current.id, deactivating, demoting)?;
 
-    // 保底：禁用/降级一个超管前，确认还有别的启用超管
+    // 保底：禁用/降级一个超管前，确认还有别的启用超管（行锁内计数，提前 return 即回滚）
     if target.system_role == ROLE_SUPER_ADMIN && (deactivating || demoting) {
         let other_admins = user::Entity::find()
             .filter(user::Column::SystemRole.eq(ROLE_SUPER_ADMIN))
             .filter(user::Column::IsActive.eq(true))
             .filter(user::Column::DeletedAt.is_null())
             .filter(user::Column::Id.ne(target.id))
-            .count(&state.db)
+            .count(&txn)
             .await?;
         if other_admins == 0 {
             return Err(ApiError::Conflict(
@@ -261,7 +271,8 @@ pub async fn update_user(
         am.password_hash = Set(hash);
     }
     am.updated_at = Set(time::now());
-    let updated = am.update(&state.db).await?;
+    let updated = am.update(&txn).await?;
+    txn.commit().await?;
     Ok(Json(AdminUser::from(updated)))
 }
 

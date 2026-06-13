@@ -72,7 +72,8 @@ pub async fn register(
         ));
     }
 
-    // 唯一性检查
+    // 唯一性检查（email 统一小写归一，防大小写变体绕过唯一性）
+    let email = payload.email.trim().to_lowercase();
     let dup_username = user::Entity::find()
         .filter(user::Column::Username.eq(&payload.username))
         .count(&state.db)
@@ -81,7 +82,7 @@ pub async fn register(
         return Err(ApiError::Conflict("用户名已被占用"));
     }
     let dup_email = user::Entity::find()
-        .filter(user::Column::Email.eq(&payload.email))
+        .filter(user::Column::Email.eq(&email))
         .count(&state.db)
         .await?;
     if dup_email > 0 {
@@ -95,7 +96,7 @@ pub async fn register(
     let new_user = user::ActiveModel {
         org_id: Set(1),
         username: Set(payload.username.clone()),
-        email: Set(payload.email.clone()),
+        email: Set(email.clone()),
         password_hash: Set(hash),
         display_name: Set(payload.display_name.clone()),
         avatar_url: Set(None),
@@ -132,7 +133,7 @@ pub async fn login(
         .filter(
             user::Column::Username
                 .eq(&payload.account)
-                .or(user::Column::Email.eq(&payload.account)),
+                .or(user::Column::Email.eq(payload.account.trim().to_lowercase())),
         )
         .one(&state.db)
         .await?
@@ -216,7 +217,8 @@ pub async fn update_me(
         .one(&state.db)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    if let Some(email) = &payload.email {
+    let email_norm = payload.email.as_deref().map(|e| e.trim().to_lowercase());
+    if let Some(email) = &email_norm {
         if email != &row.email {
             let dup = user::Entity::find()
                 .filter(user::Column::Email.eq(email))
@@ -232,7 +234,7 @@ pub async fn update_me(
     if let Some(v) = payload.display_name {
         am.display_name = Set(v);
     }
-    if let Some(v) = payload.email {
+    if let Some(v) = email_norm {
         am.email = Set(v);
     }
     if let Some(v) = &payload.avatar_url {

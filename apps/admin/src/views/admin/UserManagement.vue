@@ -107,6 +107,7 @@ async function resetPassword(u: AdminUser) {
     title: `重置「${u.display_name}」的密码`,
     message: '输入新密码（6~64 位），重置后请线下告知本人并提醒尽快修改。',
     placeholder: '新密码',
+    inputType: 'password',
   })
   if (pw === null) return
   if (pw.length < 6 || pw.length > 64) {

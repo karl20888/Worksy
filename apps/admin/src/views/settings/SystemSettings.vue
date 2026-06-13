@@ -91,8 +91,8 @@ onMounted(load)
           <UiBadge v-else class="!text-[var(--color-text-faint)]">已关闭</UiBadge>
         </div>
         <p class="text-xs text-[var(--color-text-faint)]">
-          关闭后登录页的「注册」入口将不可用（接口返回 403），新成员只能由管理员在
-          <b>用户管理</b> 中创建。生产环境建议关闭。
+          关闭后新注册一律被拒（接口返回 403，登录页注册入口仍可见但提交会被拦截），
+          新成员只能由管理员在 <b>用户管理</b> 中创建。生产环境建议关闭。
         </p>
         <div class="flex items-center justify-between">
           <label class="flex items-center gap-2 text-sm text-[var(--color-text)] cursor-pointer">

@@ -30,8 +30,16 @@ pub fn build_app(state: AppState) -> Router {
     let cors = match &state.config.allowed_origins {
         None => CorsLayer::permissive(),
         Some(origins) => {
-            let parsed: Vec<axum::http::HeaderValue> =
-                origins.iter().filter_map(|o| o.parse().ok()).collect();
+            let parsed: Vec<axum::http::HeaderValue> = origins
+                .iter()
+                .filter_map(|o| match o.parse() {
+                    Ok(v) => Some(v),
+                    Err(_) => {
+                        tracing::warn!(origin = %o, "ALLOWED_ORIGINS 含无法解析的项，已忽略");
+                        None
+                    }
+                })
+                .collect();
             CorsLayer::new()
                 .allow_origin(parsed)
                 .allow_methods(Any)

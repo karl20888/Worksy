@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 个人设置：头像 / 基本资料 / 修改密码，所有登录用户可用。
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { UserRound, Save, Upload, Trash2, KeyRound } from 'lucide-vue-next'
 import { UiButton, UiInput, UiCard, UiAvatar, toast } from '@/ui'
 import { updateMe, changePassword } from '@/api/auth'
@@ -19,6 +19,8 @@ function pickAvatar() {
 
 async function onAvatarChosen(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
+  // 立即复位：同一文件再次选择也能触发 change（含非图片早退路径）
+  if (fileInput.value) fileInput.value.value = ''
   if (!file) return
   if (!file.type.startsWith('image/')) {
     toast.warning('请选择图片文件')
@@ -32,7 +34,6 @@ async function onAvatarChosen(e: Event) {
     toast.success('头像已更新')
   } finally {
     uploading.value = false
-    if (fileInput.value) fileInput.value.value = ''
   }
 }
 
@@ -46,6 +47,19 @@ async function removeAvatar() {
 const draftName = ref(auth.user?.display_name ?? '')
 const draftEmail = ref(auth.user?.email ?? '')
 const savingProfile = ref(false)
+
+// 整页刷新/直链进入时 auth.user 尚未恢复：先拉 me 再回填，避免表单空+dirty 误判
+onMounted(async () => {
+  if (!auth.user) {
+    try {
+      await auth.fetchMe()
+    } catch {
+      /* 401 由 axios 拦截器接管跳登录 */
+    }
+  }
+  draftName.value = auth.user?.display_name ?? ''
+  draftEmail.value = auth.user?.email ?? ''
+})
 
 const profileDirty = computed(
   () =>
