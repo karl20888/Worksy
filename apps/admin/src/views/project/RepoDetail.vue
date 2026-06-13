@@ -5,8 +5,8 @@ import { Loader2, Pencil, Trash2, Copy } from 'lucide-vue-next'
 import { UiTabs, UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
-  listBranches, getRepo, updateRepo, deleteRepo, getReadme,
-  type BranchItem, type RepoListItem, type RepoReadme,
+  listBranches, listTags, getRepo, updateRepo, deleteRepo, getReadme,
+  type BranchItem, type TagItem, type RepoListItem, type RepoReadme,
 } from '@/api/repos'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
@@ -28,6 +28,7 @@ const canWrite = computed(() => {
 
 const repo = ref<RepoListItem | null>(null)
 const branches = ref<BranchItem[]>([])
+const tags = ref<TagItem[]>([])
 const currentRef = ref('')
 const loading = ref(false)
 const subTab = ref('files')
@@ -85,6 +86,7 @@ async function init() {
     const b = await listBranches(repoId.value)
     branches.value = b.branches
     currentRef.value = b.default_branch
+    tags.value = await listTags(repoId.value).catch(() => [])
     await loadReadme()
   } finally {
     loading.value = false
@@ -164,6 +166,7 @@ async function onDelete() {
           v-if="branches.length"
           v-model="currentRef"
           :branches="branches"
+          :tags="tags"
         />
         <UiButton v-if="canWrite" variant="ghost" size="sm" @click="openEdit">
           <Pencil :size="14" /> 编辑

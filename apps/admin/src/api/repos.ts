@@ -18,6 +18,19 @@ export interface BranchItem {
   target_sha: string | null
 }
 
+export interface TagItem {
+  name: string
+  target_sha: string
+  short_sha: string
+  message: string | null
+  tagged_at: string | null
+}
+/** 仓库标签列表（轻量+annotated），按名排序 */
+export async function listTags(repoId: number): Promise<TagItem[]> {
+  const { data } = await client.get<TagItem[]>(`/repos/${repoId}/tags`)
+  return data
+}
+
 export interface BranchesResp {
   default_branch: string
   branches: BranchItem[]

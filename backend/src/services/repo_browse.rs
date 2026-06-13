@@ -407,6 +407,51 @@ pub fn get_blob(disk_path: &str, r#ref: &str, path: &str) -> Result<BlobContent,
     })
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct TagItem {
+    pub name: String,
+    pub target_sha: String,
+    pub short_sha: String,
+    pub message: Option<String>,
+    pub tagged_at: Option<String>,
+}
+
+/// 列出全部 tag（轻量 tag 与 annotated tag 均支持），按名排序。空仓返回空。
+pub fn list_tags(disk_path: &str) -> Result<Vec<TagItem>, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let names = repo.tag_names(None)?;
+    let mut out = Vec::new();
+    for name in names.iter().flatten() {
+        let obj = match repo
+            .revparse_single(&format!("refs/tags/{name}"))
+            .or_else(|_| repo.revparse_single(name))
+        {
+            Ok(o) => o,
+            Err(_) => continue,
+        };
+        // annotated tag：取 tag message + tagger 时间；轻量 tag：peel 到 commit。
+        let (message, tagged_at) = match obj.as_tag() {
+            Some(tag) => (
+                tag.message().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()),
+                tag.tagger()
+                    .map(|sig| commit_time_to_shanghai_rfc3339(sig.when().seconds())),
+            ),
+            None => (None, None),
+        };
+        let commit = obj.peel_to_commit()?;
+        let sha = commit.id().to_string();
+        out.push(TagItem {
+            name: name.to_string(),
+            short_sha: sha.chars().take(7).collect(),
+            target_sha: sha,
+            message,
+            tagged_at,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
 /// 根目录 README（大小写不敏感，优先 .md/.markdown）。无 / 二进制 / 空仓返回 None。
 pub fn get_readme(disk_path: &str, r#ref: &str) -> Result<Option<(String, String)>, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;
@@ -691,5 +736,32 @@ mod tests {
             &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
         );
         assert!(get_readme(bare.to_str().unwrap(), "main").unwrap().is_none());
+    }
+
+    #[test]
+    fn tags_lists_lightweight_and_annotated() {
+        let (tmp, bare) = fixture_bare_repo(&["c0"]);
+        let work = tmp.path().join("tagwork");
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "t@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        run_git(&work, &["tag", "v1.0"]); // 轻量 tag
+        run_git(&work, &["tag", "-a", "v2.0", "-m", "release two"]); // annotated
+        run_git(&work, &["push", "origin", "--tags"]);
+        let tags = list_tags(bare.to_str().unwrap()).expect("tags");
+        assert_eq!(tags.len(), 2);
+        // 按名排序：v1.0 在前
+        assert_eq!(tags[0].name, "v1.0");
+        assert_eq!(tags[1].name, "v2.0");
+        assert_eq!(tags[0].short_sha.len(), 7);
+        // annotated 带 message
+        assert_eq!(tags[1].message.as_deref(), Some("release two"));
+        assert!(tags[1].tagged_at.is_some());
+    }
+
+    #[test]
+    fn tags_empty_when_none() {
+        let (_tmp, bare) = fixture_bare_repo(&["c0"]);
+        assert!(list_tags(bare.to_str().unwrap()).unwrap().is_empty());
     }
 }

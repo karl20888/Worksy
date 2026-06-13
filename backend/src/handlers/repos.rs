@@ -376,6 +376,19 @@ pub async fn get_commit(
     Ok(Json(detail))
 }
 
+pub async fn list_tags(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<repo_browse::TagItem>>> {
+    let (disk_path, _) = load_repo_for_read(&state, repo_id, &user).await?;
+    let tags = tokio::task::spawn_blocking(move || repo_browse::list_tags(&disk_path))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    Ok(Json(tags))
+}
+
 pub async fn get_readme(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,
