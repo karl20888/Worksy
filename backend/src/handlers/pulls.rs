@@ -135,6 +135,8 @@ pub struct ReviewSummaryItem {
     pub reviewer_id: i64,
     pub state: String,
     pub created_at: String,
+    /// 解析后的审查人（由 handler enrich）。
+    pub reviewer_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 #[derive(Debug, Serialize)]
@@ -146,6 +148,8 @@ pub struct PrCommentView {
     pub commit_sha: Option<String>,
     pub body: String,
     pub created_at: String,
+    /// 解析后的评论作者（由 handler enrich）。
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 impl From<pr_comment::Model> for PrCommentView {
@@ -158,6 +162,7 @@ impl From<pr_comment::Model> for PrCommentView {
             commit_sha: m.commit_sha,
             body: m.body,
             created_at: m.created_at.to_rfc3339(),
+            author_user: None,
         }
     }
 }
@@ -183,6 +188,8 @@ pub struct PrDetail {
     pub updated_at: String,
     pub reviews: Vec<ReviewSummaryItem>,
     pub overview_comments: Vec<PrCommentView>,
+    /// 解析后的 PR 作者（由 handler enrich）。
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,6 +213,7 @@ pub(crate) fn latest_review_per_reviewer(
                 reviewer_id,
                 state,
                 created_at,
+                reviewer_user: None,
             });
         }
     }
@@ -341,6 +349,21 @@ pub async fn get_pull(
         }
     }
 
+    // 身份映射：PR 作者 + 各审查人 + 各概览评论作者，批量解析成 Worksy 用户。
+    let mut reviews = reviews;
+    let mut overview_comments = overview_comments;
+    let mut ids: Vec<i64> = vec![pr.author_id];
+    ids.extend(reviews.iter().map(|r| r.reviewer_id));
+    ids.extend(overview_comments.iter().map(|c| c.author_id));
+    let umap = crate::services::git_identity::resolve_by_ids(&state.db, &ids).await?;
+    for r in reviews.iter_mut() {
+        r.reviewer_user = umap.get(&r.reviewer_id).cloned();
+    }
+    for c in overview_comments.iter_mut() {
+        c.author_user = umap.get(&c.author_id).cloned();
+    }
+    let author_user = umap.get(&pr.author_id).cloned();
+
     Ok(Json(PrDetail {
         id: pr.id,
         repo_id: pr.repo_id,
@@ -361,6 +384,7 @@ pub async fn get_pull(
         updated_at: pr.updated_at.to_rfc3339(),
         reviews,
         overview_comments,
+        author_user,
     }))
 }
 
@@ -978,6 +1002,7 @@ pub async fn create_review(
         reviewer_id: inserted.reviewer_id,
         state: inserted.state,
         created_at: inserted.created_at.to_rfc3339(),
+        reviewer_user: None,
     }))
 }
 
@@ -1004,7 +1029,13 @@ pub async fn list_comments(
         .order_by_asc(pr_comment::Column::CreatedAt)
         .all(&state.db)
         .await?;
-    Ok(Json(rows.into_iter().map(Into::into).collect()))
+    let mut views: Vec<PrCommentView> = rows.into_iter().map(Into::into).collect();
+    let ids: Vec<i64> = views.iter().map(|c| c.author_id).collect();
+    let umap = crate::services::git_identity::resolve_by_ids(&state.db, &ids).await?;
+    for c in views.iter_mut() {
+        c.author_user = umap.get(&c.author_id).cloned();
+    }
+    Ok(Json(views))
 }
 
 // POST /api/pulls/:id/comments
