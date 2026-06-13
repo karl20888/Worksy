@@ -160,6 +160,7 @@ pub struct PrCommentView {
     pub line_number: Option<i32>,
     pub commit_sha: Option<String>,
     pub body: String,
+    pub resolved: bool,
     pub created_at: String,
     /// 解析后的评论作者（由 handler enrich）。
     pub author_user: Option<crate::services::git_identity::ResolvedUser>,
@@ -174,6 +175,7 @@ impl From<pr_comment::Model> for PrCommentView {
             line_number: m.line_number,
             commit_sha: m.commit_sha,
             body: m.body,
+            resolved: m.resolved,
             created_at: m.created_at.to_rfc3339(),
             author_user: None,
         }
@@ -1159,6 +1161,32 @@ pub async fn list_comments(
         c.author_user = umap.get(&c.author_id).cloned();
     }
     Ok(Json(views))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveCommentPayload {
+    pub resolved: bool,
+}
+
+// PATCH /api/pr-comments/:comment_id —— 切换行内评论的已解决标记（项目成员可操作）。
+pub async fn set_comment_resolved(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(comment_id): Path<i64>,
+    Json(payload): Json<ResolveCommentPayload>,
+) -> ApiResult<Json<PrCommentView>> {
+    let comment = pr_comment::Entity::find_by_id(comment_id)
+        .filter(pr_comment::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("评论"))?;
+    // 经 PR → repo 校验成员资格
+    let (_pr, _repo) = load_pr_as_member(&state, comment.pr_id, &user).await?;
+    let mut am: pr_comment::ActiveModel = comment.into();
+    am.resolved = Set(payload.resolved);
+    am.updated_at = Set(time::now());
+    let updated = am.update(&state.db).await?;
+    Ok(Json(PrCommentView::from(updated)))
 }
 
 // POST /api/pulls/:id/comments

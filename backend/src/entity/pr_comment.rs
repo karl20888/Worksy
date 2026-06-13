@@ -17,6 +17,8 @@ pub struct Model {
     pub commit_sha: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub body: String,
+    /// 行内评论已解决标记（resolve thread）。概览评论恒 false。
+    pub resolved: bool,
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
     pub deleted_at: Option<DateTime<FixedOffset>>,

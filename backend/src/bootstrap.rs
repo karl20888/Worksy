@@ -164,6 +164,8 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         // ============ iter/1 产品文档 ============
         // projects 增加 next_requirement_seq（对齐 next_work_item_seq 模式）
         "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_requirement_seq BIGINT NOT NULL DEFAULT 1",
+        // iter/15：PR 行内评论 resolve 标记
+        "ALTER TABLE pr_comments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT FALSE",
 
         // requirements 主表
         r#"CREATE TABLE IF NOT EXISTS requirements (
