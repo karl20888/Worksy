@@ -501,6 +501,77 @@ pub fn get_readme(disk_path: &str, r#ref: &str) -> Result<Option<(String, String
     Ok(Some((path, content)))
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct BlameLine {
+    pub line_no: usize,
+    pub content: String,
+    pub commit_sha: String,
+    pub short_sha: String,
+    pub author_name: String,
+    pub committed_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BlameResult {
+    pub path: String,
+    pub r#ref: String,
+    pub too_large: bool,
+    pub lines: Vec<BlameLine>,
+}
+
+/// 文件逐行 blame。二进制 / 超 MAX_BLOB_BYTES 返回 too_large=true、空 lines。
+pub fn blame_file(disk_path: &str, r#ref: &str, path: &str) -> Result<BlameResult, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let commit = repo.revparse_single(r#ref)?.peel_to_commit()?;
+    let entry = commit.tree()?.get_path(std::path::Path::new(path))?;
+    let blob = repo.find_blob(entry.id())?;
+    if blob.is_binary() || blob.size() as u64 > MAX_BLOB_BYTES {
+        return Ok(BlameResult {
+            path: path.to_string(),
+            r#ref: r#ref.to_string(),
+            too_large: true,
+            lines: Vec::new(),
+        });
+    }
+    let text = String::from_utf8_lossy(blob.content()).into_owned();
+    let mut opts = git2::BlameOptions::new();
+    opts.newest_commit(commit.id());
+    let blame = repo.blame_file(std::path::Path::new(path), Some(&mut opts))?;
+    let mut lines = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line_no = i + 1;
+        match blame.get_line(line_no) {
+            Some(hunk) => {
+                let sig = hunk.final_signature();
+                let oid = hunk.final_commit_id();
+                let sha = oid.to_string();
+                lines.push(BlameLine {
+                    line_no,
+                    content: line.to_string(),
+                    short_sha: sha.chars().take(7).collect(),
+                    commit_sha: sha,
+                    author_name: sig.name().unwrap_or("").to_string(),
+                    committed_at: commit_time_to_shanghai_rfc3339(sig.when().seconds()),
+                });
+            }
+            None => lines.push(BlameLine {
+                line_no,
+                content: line.to_string(),
+                commit_sha: String::new(),
+                short_sha: String::new(),
+                author_name: String::new(),
+                committed_at: String::new(),
+            }),
+        }
+    }
+    Ok(BlameResult {
+        path: path.to_string(),
+        r#ref: r#ref.to_string(),
+        too_large: false,
+        lines,
+    })
+}
+
 /// 原始下载用：直接返回 blob 字节（不受 5MB 文本限制；二进制/超限走流式下载）。
 pub fn raw_blob_bytes(disk_path: &str, r#ref: &str, path: &str) -> Result<Vec<u8>, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;
@@ -763,5 +834,24 @@ mod tests {
     fn tags_empty_when_none() {
         let (_tmp, bare) = fixture_bare_repo(&["c0"]);
         assert!(list_tags(bare.to_str().unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn blame_maps_each_line_to_commit() {
+        // f0.txt 内容 "content 0\n"（fixture 写法），单行
+        let (_tmp, bare) = fixture_bare_repo(&["c0"]);
+        let r = blame_file(bare.to_str().unwrap(), "main", "f0.txt").expect("blame");
+        assert!(!r.too_large);
+        assert_eq!(r.lines.len(), 1);
+        assert_eq!(r.lines[0].line_no, 1);
+        assert_eq!(r.lines[0].content, "content 0");
+        assert_eq!(r.lines[0].commit_sha.len(), 40);
+        assert_eq!(r.lines[0].author_name, "Tester");
+    }
+
+    #[test]
+    fn blame_missing_path_errors() {
+        let (_tmp, bare) = fixture_bare_repo(&["c0"]);
+        assert!(blame_file(bare.to_str().unwrap(), "main", "no-such.txt").is_err());
     }
 }

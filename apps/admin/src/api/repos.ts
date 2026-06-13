@@ -212,6 +212,29 @@ export async function getBlob(
   const { data } = await client.get<BlobContent>(`/repos/${repoId}/blob`, { params })
   return data
 }
+
+export interface BlameLine {
+  line_no: number
+  content: string
+  commit_sha: string
+  short_sha: string
+  author_name: string
+  committed_at: string
+}
+export interface BlameResult {
+  path: string
+  ref: string
+  too_large: boolean
+  lines: BlameLine[]
+}
+/** 文件逐行 blame（超 5MB/二进制 too_large=true） */
+export async function getBlame(
+  repoId: number,
+  params: { ref?: string; path: string },
+): Promise<BlameResult> {
+  const { data } = await client.get<BlameResult>(`/repos/${repoId}/blame`, { params })
+  return data
+}
 /** 原始下载链接：经 axios client 拉 blob（自动带 Bearer），转成 object URL 触发下载。 */
 export async function fetchRawBlobObjectUrl(
   repoId: number,

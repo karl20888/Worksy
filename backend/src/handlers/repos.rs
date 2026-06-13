@@ -376,6 +376,23 @@ pub async fn get_commit(
     Ok(Json(detail))
 }
 
+pub async fn get_blame(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<repo_browse::BlameResult>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let path = q.path.ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
+    let result =
+        tokio::task::spawn_blocking(move || repo_browse::blame_file(&disk_path, &r#ref, &path))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
+    Ok(Json(result))
+}
+
 pub async fn list_tags(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,
