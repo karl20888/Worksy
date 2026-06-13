@@ -123,6 +123,18 @@ export async function getRepo(repoId: number): Promise<RepoListItem> {
   return data
 }
 
+export interface RepoReadme {
+  path: string
+  content: string
+}
+/** 根目录 README（大小写不敏感，优先 .md）；无则 null */
+export async function getReadme(repoId: number, ref?: string): Promise<RepoReadme | null> {
+  const { data } = await client.get<RepoReadme | null>(`/repos/${repoId}/readme`, {
+    params: ref ? { ref } : {},
+  })
+  return data
+}
+
 export interface CreateRepoPayload {
   slug: string
   name: string

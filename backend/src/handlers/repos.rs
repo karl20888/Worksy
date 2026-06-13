@@ -376,6 +376,24 @@ pub async fn get_commit(
     Ok(Json(detail))
 }
 
+pub async fn get_readme(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let found = tokio::task::spawn_blocking(move || repo_browse::get_readme(&disk_path, &r#ref))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    match found {
+        Some((path, content)) => Ok(Json(json!({ "path": path, "content": content }))),
+        None => Ok(Json(serde_json::Value::Null)),
+    }
+}
+
 pub async fn get_tree(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,

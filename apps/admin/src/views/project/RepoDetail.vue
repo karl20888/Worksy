@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Loader2, Pencil, Trash2 } from 'lucide-vue-next'
 import { UiTabs, UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
-  listBranches, getRepo, updateRepo, deleteRepo,
-  type BranchItem, type RepoListItem,
+  listBranches, getRepo, updateRepo, deleteRepo, getReadme,
+  type BranchItem, type RepoListItem, type RepoReadme,
 } from '@/api/repos'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
+import RichViewer from '@/components/rich/RichViewer.vue'
 import BranchSwitcher from './BranchSwitcher.vue'
 import RepoFileBrowser from './RepoFileBrowser.vue'
 import CommitList from './CommitList.vue'
@@ -36,6 +37,19 @@ const SUB_TABS = [
   { value: 'commits', label: '提交' },
 ]
 
+const readme = ref<RepoReadme | null>(null)
+async function loadReadme() {
+  if (!currentRef.value) {
+    readme.value = null
+    return
+  }
+  try {
+    readme.value = await getReadme(repoId.value, currentRef.value)
+  } catch {
+    readme.value = null
+  }
+}
+
 async function init() {
   loading.value = true
   try {
@@ -43,11 +57,15 @@ async function init() {
     const b = await listBranches(repoId.value)
     branches.value = b.branches
     currentRef.value = b.default_branch
+    await loadReadme()
   } finally {
     loading.value = false
   }
 }
 onMounted(init)
+
+// 切换 ref 后重载 README（文件浏览/提交列表各自 watch props 自重载）
+watch(currentRef, loadReadme)
 
 // ── 编辑仓库 ──────────────────────────────────────────
 const editOpen = ref(false)
@@ -152,6 +170,19 @@ async function onDelete() {
       <template v-else>
         <RepoFileBrowser v-if="subTab === 'files'" :repo-id="repoId" :current-ref="currentRef" />
         <CommitList v-else :repo-id="repoId" :current-ref="currentRef" />
+
+        <!-- README：仅代码 tab 且存在时渲染 -->
+        <div
+          v-if="readme && subTab === 'files'"
+          class="mt-4 border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] overflow-hidden"
+        >
+          <div class="px-4 py-2 border-b border-[var(--color-border)] text-xs font-mono text-[var(--color-text-muted)] bg-[var(--color-surface-soft)]">
+            {{ readme.path }}
+          </div>
+          <div class="p-5">
+            <RichViewer :model-value="readme.content" />
+          </div>
+        </div>
       </template>
     </template>
 

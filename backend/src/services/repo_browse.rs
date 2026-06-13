@@ -407,6 +407,55 @@ pub fn get_blob(disk_path: &str, r#ref: &str, path: &str) -> Result<BlobContent,
     })
 }
 
+/// 根目录 README（大小写不敏感，优先 .md/.markdown）。无 / 二进制 / 空仓返回 None。
+pub fn get_readme(disk_path: &str, r#ref: &str) -> Result<Option<(String, String)>, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    // 空仓 / ref 不存在：吞为 None
+    let commit = match repo.revparse_single(r#ref).and_then(|o| o.peel_to_commit()) {
+        Ok(c) => c,
+        Err(_) => return Ok(None),
+    };
+    let tree = commit.tree()?;
+    let mut candidate: Option<(String, git2::Oid)> = None;
+    for entry in tree.iter() {
+        if entry.kind() != Some(git2::ObjectType::Blob) {
+            continue;
+        }
+        let name = match entry.name() {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        let lower = name.to_lowercase();
+        let is_readme =
+            lower == "readme" || lower == "readme.md" || lower == "readme.markdown" || lower == "readme.txt";
+        if !is_readme {
+            continue;
+        }
+        // 优先 .md/.markdown：若已有候选且非 markdown 而当前是，则替换
+        let cur_is_md = candidate
+            .as_ref()
+            .map(|(n, _)| {
+                let l = n.to_lowercase();
+                l.ends_with(".md") || l.ends_with(".markdown")
+            })
+            .unwrap_or(false);
+        let new_is_md = lower.ends_with(".md") || lower.ends_with(".markdown");
+        if candidate.is_none() || (!cur_is_md && new_is_md) {
+            candidate = Some((name, entry.id()));
+        }
+    }
+    let (path, oid) = match candidate {
+        Some(c) => c,
+        None => return Ok(None),
+    };
+    let blob = repo.find_blob(oid)?;
+    if blob.is_binary() {
+        return Ok(None);
+    }
+    let content = String::from_utf8_lossy(blob.content()).into_owned();
+    Ok(Some((path, content)))
+}
+
 /// 原始下载用：直接返回 blob 字节（不受 5MB 文本限制；二进制/超限走流式下载）。
 pub fn raw_blob_bytes(disk_path: &str, r#ref: &str, path: &str) -> Result<Vec<u8>, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;
@@ -591,5 +640,56 @@ mod tests {
     fn blob_missing_path_errors() {
         let (_tmp, bare) = fixture_bare_repo(&["x"]);
         assert!(get_blob(bare.to_str().unwrap(), "main", "no-such.txt").is_err());
+    }
+
+    /// 建带指定根文件的裸仓库（用于 README / tag / blame 等针对性测试）。
+    fn fixture_repo_with_files(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bare = tmp.path().join("repo.git");
+        let work = tmp.path().join("work");
+        run_git(
+            tmp.path(),
+            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+        );
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "t@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        for (name, content) in files {
+            std::fs::write(work.join(name), content).unwrap();
+        }
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "seed"]);
+        run_git(&work, &["push", "origin", "main"]);
+        (tmp, bare)
+    }
+
+    #[test]
+    fn readme_found_case_insensitive_prefers_md() {
+        let (_tmp, bare) = fixture_repo_with_files(&[
+            ("README.md", "# Hello\n\nworld\n"),
+            ("readme.txt", "plain"),
+        ]);
+        let (path, content) = get_readme(bare.to_str().unwrap(), "main")
+            .expect("ok")
+            .expect("some");
+        assert_eq!(path, "README.md"); // .md 优先于 .txt
+        assert!(content.contains("# Hello"));
+    }
+
+    #[test]
+    fn readme_none_when_absent() {
+        let (_tmp, bare) = fixture_bare_repo(&["no readme"]);
+        assert!(get_readme(bare.to_str().unwrap(), "main").unwrap().is_none());
+    }
+
+    #[test]
+    fn readme_empty_repo_returns_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("empty.git");
+        run_git(
+            tmp.path(),
+            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+        );
+        assert!(get_readme(bare.to_str().unwrap(), "main").unwrap().is_none());
     }
 }
