@@ -159,10 +159,32 @@ mod tests {
         .unwrap();
 
         // 串行取两次：number 应为 1 再 2。
-        let pr1 = create_pull_request(&db, 1, repo.id, "t1".into(), None,
-            "feature".into(), "main".into(), uid, None).await.unwrap();
-        let pr2 = create_pull_request(&db, 1, repo.id, "t2".into(), None,
-            "feature".into(), "main".into(), uid, None).await.unwrap();
+        let pr1 = create_pull_request(
+            &db,
+            1,
+            repo.id,
+            "t1".into(),
+            None,
+            "feature".into(),
+            "main".into(),
+            uid,
+            None,
+        )
+        .await
+        .unwrap();
+        let pr2 = create_pull_request(
+            &db,
+            1,
+            repo.id,
+            "t2".into(),
+            None,
+            "feature".into(),
+            "main".into(),
+            uid,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(pr1.number, 1);
         assert_eq!(pr2.number, 2);
 
@@ -172,14 +194,49 @@ mod tests {
             let db2 = db.clone();
             let rid = repo.id;
             handles.push(tokio::spawn(async move {
-                create_pull_request(&db2, 1, rid, format!("c{i}"), None,
-                    "feature".into(), "main".into(), uid, None).await.unwrap().number
+                create_pull_request(
+                    &db2,
+                    1,
+                    rid,
+                    format!("c{i}"),
+                    None,
+                    "feature".into(),
+                    "main".into(),
+                    uid,
+                    None,
+                )
+                .await
+                .unwrap()
+                .number
             }));
         }
         let mut nums = vec![];
-        for h in handles { nums.push(h.await.unwrap()); }
+        for h in handles {
+            nums.push(h.await.unwrap());
+        }
         nums.sort();
         assert_eq!(nums, vec![3, 4, 5, 6, 7, 8, 9, 10]);
+
+        // 自清理（成功路径）：精确硬删本测试创建的行，不在 dev 库留垃圾；
+        // 失败时保留现场便于调试。并发取号需真实行锁，无法用事务回滚替代。
+        use sea_orm::{ColumnTrait, QueryFilter};
+        pull_request::Entity::delete_many()
+            .filter(pull_request::Column::RepoId.eq(repo.id))
+            .exec(&db)
+            .await
+            .unwrap();
+        repository::Entity::delete_by_id(repo.id)
+            .exec(&db)
+            .await
+            .unwrap();
+        crate::entity::project::Entity::delete_by_id(pid)
+            .exec(&db)
+            .await
+            .unwrap();
+        crate::entity::user::Entity::delete_by_id(uid)
+            .exec(&db)
+            .await
+            .unwrap();
     }
 
     /// 真 git：source 比 target 多 2 个 commit，断言 pr_commits=2、diff 非空。
@@ -194,11 +251,21 @@ mod tests {
         let bs = bare.to_str().unwrap();
         let ws = work.to_str().unwrap();
         let run = |args: &[&str], cwd: &str| {
-            let st = Command::new("git").args(args).current_dir(cwd).status().unwrap();
+            let st = Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .status()
+                .unwrap();
             assert!(st.success(), "git {:?} 失败", args);
         };
-        Command::new("git").args(["init", "--bare", bs]).status().unwrap();
-        Command::new("git").args(["clone", bs, ws]).status().unwrap();
+        Command::new("git")
+            .args(["init", "--bare", bs])
+            .status()
+            .unwrap();
+        Command::new("git")
+            .args(["clone", bs, ws])
+            .status()
+            .unwrap();
         run(&["config", "user.email", "t@e.com"], ws);
         run(&["config", "user.name", "t"], ws);
         std::fs::write(work.join("a.txt"), "base\n").unwrap();
@@ -228,7 +295,10 @@ mod tests {
         let now = time::now();
         project::ActiveModel {
             org_id: Set(1),
-            key: Set(format!("P{}", &uuid::Uuid::new_v4().simple().to_string()[..4].to_uppercase())),
+            key: Set(format!(
+                "P{}",
+                uuid::Uuid::new_v4().simple().to_string()[..4].to_uppercase()
+            )),
             name: Set("pr-test-proj".into()),
             status: Set("active".into()),
             owner_id: Set(owner_id),

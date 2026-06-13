@@ -144,21 +144,19 @@ pub async fn link_commits_for_push(
         let path = disk_path.clone();
         let old = ru.old_sha.clone();
         let new = ru.new_sha.clone();
-        let commits = match tokio::task::spawn_blocking(move || {
-            revwalk_new_commits(&path, &old, &new)
-        })
-        .await
-        {
-            Ok(Ok(c)) => c,
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, ref_name = %ru.ref_name, "push 钩子：revwalk 失败");
-                continue;
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "push 钩子：spawn_blocking join 失败");
-                continue;
-            }
-        };
+        let commits =
+            match tokio::task::spawn_blocking(move || revwalk_new_commits(&path, &old, &new)).await
+            {
+                Ok(Ok(c)) => c,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, ref_name = %ru.ref_name, "push 钩子：revwalk 失败");
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "push 钩子：spawn_blocking join 失败");
+                    continue;
+                }
+            };
         for (sha, msg) in commits {
             let hit_ids =
                 link_one_commit(&state.db, repo.id, repo.org_id, repo.project_id, &sha, &msg).await;
@@ -177,7 +175,10 @@ async fn notify_assignee(
     commit_sha: &str,
     pusher_id: i64,
 ) {
-    let wi = match work_item::Entity::find_by_id(work_item_id).one(&state.db).await {
+    let wi = match work_item::Entity::find_by_id(work_item_id)
+        .one(&state.db)
+        .await
+    {
         Ok(Some(wi)) => wi,
         _ => return,
     };
@@ -297,7 +298,10 @@ mod tests {
         // 小写不中
         assert_eq!(extract_keys("fe-12 lowercase"), Vec::<String>::new());
         // 1 位字母不中、7 位字母不中
-        assert_eq!(extract_keys("A-1 and ABCDEFG-1 boundary"), Vec::<String>::new());
+        assert_eq!(
+            extract_keys("A-1 and ABCDEFG-1 boundary"),
+            Vec::<String>::new()
+        );
         // '-' 后非数字不中
         assert_eq!(extract_keys("FE-x not a key"), Vec::<String>::new());
         // 边界：2 位与 6 位字母都中
@@ -317,8 +321,18 @@ mod range_tests {
     use tempfile::TempDir;
 
     fn run(dir: &str, args: &[&str]) -> String {
-        let out = StdCommand::new("git").arg("-C").arg(dir).args(args).output().unwrap();
-        assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        let out = StdCommand::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?}: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
@@ -332,7 +346,10 @@ mod range_tests {
             .unwrap();
         let work = TempDir::new().unwrap();
         let wp = work.path().to_str().unwrap();
-        StdCommand::new("git").args(["clone", bp.to_str().unwrap(), wp]).output().unwrap();
+        StdCommand::new("git")
+            .args(["clone", bp.to_str().unwrap(), wp])
+            .output()
+            .unwrap();
         run(wp, &["config", "user.email", "t@t.t"]);
         run(wp, &["config", "user.name", "t"]);
         std::fs::write(work.path().join("a"), "1").unwrap();

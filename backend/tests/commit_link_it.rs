@@ -100,7 +100,6 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
         user_id: Set(u.id),
         role: Set("dev".into()),
         joined_at: Set(now),
-        ..Default::default()
     }
     .insert(&db)
     .await
@@ -168,12 +167,8 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
     let new_sha = String::from_utf8(out.stdout).unwrap().trim().to_string();
 
     // 7) 直接调 revwalk + link_one_commit（等价 push 钩子对新分支的处理）
-    let commits = svc::revwalk_new_commits(
-        &bare.to_string_lossy(),
-        &"0".repeat(40),
-        &new_sha,
-    )
-    .expect("revwalk");
+    let commits = svc::revwalk_new_commits(&bare.to_string_lossy(), &"0".repeat(40), &new_sha)
+        .expect("revwalk");
     assert!(
         commits.iter().any(|(_, m)| m.contains(&wi_key)),
         "should walk the new commit"
@@ -191,7 +186,10 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
         .one(&db)
         .await
         .expect("query link");
-    assert!(link.is_some(), "commit_links 应建立 (repo,sha,work_item) 三元组");
+    assert!(
+        link.is_some(),
+        "commit_links 应建立 (repo,sha,work_item) 三元组"
+    );
 
     // 9) 幂等：再跑一遍 link_one_commit，三元组条数仍是 1
     for (sha, message) in &commits {
@@ -230,4 +228,25 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
         .unwrap()
         .len();
     assert_eq!(before, after, "不存在的 key 不应建立 link");
+
+    // 自清理（成功路径）：精确硬删本测试创建的行，不在 dev 库留垃圾；失败时保留现场。
+    commit_link::Entity::delete_many()
+        .filter(commit_link::Column::RepoId.eq(repo.id))
+        .exec(&db)
+        .await
+        .unwrap();
+    repository::Entity::delete_by_id(repo.id)
+        .exec(&db)
+        .await
+        .unwrap();
+    work_item::Entity::delete_by_id(wi.id)
+        .exec(&db)
+        .await
+        .unwrap();
+    project_member::Entity::delete_by_id((p.id, u.id))
+        .exec(&db)
+        .await
+        .unwrap();
+    project::Entity::delete_by_id(p.id).exec(&db).await.unwrap();
+    user::Entity::delete_by_id(u.id).exec(&db).await.unwrap();
 }

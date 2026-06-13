@@ -43,4 +43,12 @@ client.interceptors.response.use(
   },
 )
 
+/** 从未知异常中提取后端 message（axios 错误优先），供 catch 块做类型安全提示。 */
+export function errMsg(e: unknown, fallback: string): string {
+  if (axios.isAxiosError<ApiErrorBody>(e)) {
+    return e.response?.data?.message ?? fallback
+  }
+  return fallback
+}
+
 export default client

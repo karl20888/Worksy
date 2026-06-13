@@ -241,7 +241,7 @@ function onKeydownInput(e: KeyboardEvent) {
         💬 还没有评论，做第一个发声的人吧
       </div>
       <div v-for="c in comments" :key="c.id" class="flex gap-2.5 group">
-        <UiAvatar :name="c.author_name" :size="32" />
+        <UiAvatar :name="c.author_name" :src="c.author_avatar" :size="32" />
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-1.5 text-xs mb-1">
             <span class="font-semibold text-[13px] text-[var(--color-text)]">{{ c.author_name }}</span>
@@ -288,7 +288,7 @@ function onKeydownInput(e: KeyboardEvent) {
     </div>
 
     <div class="flex gap-2.5 pt-2 border-t border-[var(--color-border)]">
-      <UiAvatar :name="auth.user?.display_name ?? '我'" :size="32" />
+      <UiAvatar :name="auth.user?.display_name ?? '我'" :src="auth.user?.avatar_url" :size="32" />
       <div class="flex-1">
         <PopoverRoot :open="showMention" @update:open="(v) => !v && closeMentionDropdown()">
           <PopoverAnchor as-child>
@@ -327,7 +327,7 @@ function onKeydownInput(e: KeyboardEvent) {
                 @mousedown.prevent="insertMention(m.username)"
                 @mouseenter="mentionCursor = idx"
               >
-                <UiAvatar :name="m.display_name" :size="22" />
+                <UiAvatar :name="m.display_name" :src="m.avatar_url" :size="22" />
                 <span class="font-medium text-[var(--color-text)]">{{ m.display_name }}</span>
                 <span class="text-[11px] text-[var(--color-text-faint)]">@{{ m.username }}</span>
               </button>

@@ -23,12 +23,12 @@
 
 | 模块 | 主要能力 |
 |---|---|
-| 👤 账号与权限 | 注册（首位自动 super_admin）/ JWT 登录 / 个人资料；项目角色 Owner / PM / Dev / QA / PO / Guest |
+| 👤 账号与权限 | 注册（超管可关闭开关）/ JWT 登录 / 个人设置（头像·资料·自助改密）/ 超管用户管理（启停·调角·重置密码·新建）；项目角色 Owner / PM / Dev / QA / PO / Guest |
 | 📋 项目管理 | 项目 CRUD（key 唯一）/ 成员管理 / 迭代 CRUD / 工作项（需求/任务/Bug）/ 拖拽看板 / 列表筛选 |
 | 📚 文档与附件 | 文档目录树 + Markdown 编辑 / 显式版本快照 / 历史预览与回灌 / 工作项与文档附件上传下载 |
 | 🔔 通知与邮件 | SSE 实时推送 / 站内通知中心 / 出站邮件队列（pending / sent / failed / dead）/ 指数退避重试 |
 | 📊 老板驾驶舱 | 跨项目卡片 / 全公司或个人甘特图 / 迭代燃尽 / 30 天 Bug 趋势 / 项目内甘特 Tab / 审计时间线 |
-| 🤖 AI 辅助 | 工作项智能起草（一句话→流式生成结构化草稿填表）；LLM 供应商/模型可配置（双协议 openai/anthropic，可纯本地 Ollama） |
+| 🤖 AI 辅助 | 工作项智能起草（一句话→流式生成结构化草稿填表）/ 需求拆解（Story→子任务流式拆解+批量创建）/ 每用户限流可配置；LLM 供应商/模型可配置（双协议 openai/anthropic，可纯本地 Ollama） |
 | 🔀 代码托管 | 内置 Git 仓库（HTTP smart protocol + PAT 鉴权）/ 代码浏览（分支·提交·diff）/ 提交关联工作项 / Pull Request 评审与合并 |
 
 ## 快速开始
@@ -74,9 +74,9 @@ pnpm dev
 
 打开 [http://localhost:5173](http://localhost:5173)：
 
-- 跳到 `/auth/login` → 点"立即注册"
-- **第一个注册的账号自动成为系统管理员**
-- 注册成功后进入工作台
+- 后端启动时已自动创建超管 **boss / boss123**（仅本地演示，生产请第一时间改密）
+- 用 boss 登录，或点"立即注册"自助注册成普通成员（超管可在参数设置里关闭注册）
+- 登录成功后进入工作台
 
 ## 目录速览
 
@@ -93,9 +93,9 @@ working/
 │       ├── error.rs                  统一 ApiError
 │       ├── bootstrap.rs              建表 + 种子 + 上传目录
 │       ├── auth/                     JWT / bcrypt / 中间件 / 项目角色
-│       ├── entity/                   SeaORM 实体 (11 张表)
+│       ├── entity/                   SeaORM 实体 (27 张表)
 │       ├── handlers/                 HTTP 处理器
-│       ├── services/notify.rs        NotifyDispatcher
+│       ├── services/                 notify / audit / git_* / rate_limit / llm_client
 │       ├── workers/mailer.rs         邮件 worker
 │       └── utils/time.rs             时区工具
 ├── apps/admin/                       管理后台
@@ -111,20 +111,22 @@ working/
 │       └── views/
 │           ├── auth/                 Login / Register
 │           ├── workspace/Index.vue   工作台
-│           ├── project/              7 Tab（概览/看板/列表/迭代/甘特/文档/成员）
-│           └── dashboard/            老板驾驶舱 3 Tab
+│           ├── project/              11 Tab（概览/看板/列表/迭代/测试用例/文档/画板/代码/甘特/成员/活动）
+│           ├── dashboard/            老板驾驶舱（概览/甘特/燃尽/速率/审计/邮件队列）
+│           ├── settings/             个人设置 / Git 令牌 / LLM 供应商 / 模型配置 / 参数设置
+│           └── admin/                用户管理（super_admin）
 ├── docker-compose.yml                PostgreSQL 5434
 ├── CLAUDE.md                         给 Claude Code 的项目说明
 └── README.md
 ```
 
-## 端到端验收（M5 通过 18 项）
+## 端到端验收（M5 时代 11 条必测路径）
 
-启动后端 + 前端，按以下脚本式手动流程逐项触摸：
+启动后端 + 前端，按以下脚本式手动流程逐项触摸（写于 v0.1.0，注册逻辑已按 v0.7.0 更新）：
 
-1. 注册首位账号 → 自动获得 `super_admin`
-2. 注册第二位账号 → 普通 `member`
-3. 第一位创建项目（key 如 `TEST`），邀请第二位为 `Dev`
+1. 用 bootstrap 超管 `boss / boss123` 登录
+2. 注册一位新账号 → 普通 `member`
+3. boss 创建项目（key 如 `TEST`），邀请新账号为 `Dev`
 4. 项目下新建迭代（5 天）
 5. 在迭代里建 3 条工作项：需求 / 任务 / Bug，全分配给 `Dev`
 6. 切换 `Dev`：工作台首页应看到 3 条 / 铃铛角标 +3
@@ -150,8 +152,15 @@ working/
 | v0.2.0 | ✅ | 测试端建设 + 轻量评审流 + 工作流层级化（iter/1~5） |
 | v0.3.0 | ✅ | Excalidraw 画板集成（iter/6） |
 | v0.4.0 | ✅ | 内置 Git Server：仓库托管 + 提交关联 + PR 评审合并（iter/7） |
+| v0.5.0 | ✅ | AI 工作项起草 + LLM 供应商/模型配置管理（iter/8） |
+| v0.6.0 | ✅ | AI 需求拆解 + 批量建子项 + 系统配置中心（iter/9） |
+| v0.7.0 | ✅ | AI 限流可配置 + 账号生命周期（用户管理/改密/头像/注册开关）+ 安全收口 + 部署文档（iter/10~11） |
 
 详细设计：`/home/karl/.claude/plans/bug-toasty-iverson.md`
+
+## 生产部署
+
+生产环境的 .env 清单（JWT_SECRET / ALLOWED_ORIGINS 等）、两种部署形态（单进程 STATIC_DIR / nginx 反代）、**三处持久化数据**（PostgreSQL + `storage/uploads/` + `storage/repos/` 裸仓库）的备份恢复与上线检查清单，见 **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**。
 
 ## 显式不做（MVP 边界）
 
@@ -163,7 +172,7 @@ working/
 - 移动端 App（仅响应式 Web）
 - 报表导出（Excel / PDF）
 - SSO / LDAP
-- 文档评论 / @ 提及通知
+- 忘记密码邮件自助重置（自助改密 + 超管重置已覆盖；邮件链路留待需要时再加）
 
 ## 设计要点 cheatsheet
 

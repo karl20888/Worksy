@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```
 working/
 ├── backend/         Rust + Axum + SeaORM + PostgreSQL
-├── apps/admin/      Vue 3 + Vite + Element Plus 管理后台
+├── apps/admin/      Vue 3 + Vite + reka-ui/Tailwind v4 管理后台（@/ui 自封装）
 └── docker-compose.yml  本地 PostgreSQL (端口 5434)
 ```
 
@@ -84,7 +84,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `db.rs` — SeaORM `DatabaseConnection` 池
 - `state.rs` — `AppState { db, config, notifier }`，注入所有 handler
 - `error.rs` — 统一 `ApiError → IntoResponse`：`{ code, message, details }` JSON
-- `bootstrap.rs` — 启动时建 24 张表（实体 create_table + PR/git 迁移）+ 种子 + 上传目录
+- `bootstrap.rs` — 启动时建 27 张表（实体 create_table + PR/git 迁移）+ 种子 + 上传目录
 - `services/notify.rs` — `NotifyDispatcher`（DB 入库 + 出站邮件 + 内存 broadcast 三合一）
 - `workers/mailer.rs` — Tokio 后台扫表 + lettre SMTP + 指数退避
 
@@ -96,7 +96,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `auth/` — `jwt.rs` + `password.rs` + `middleware.rs`（`CurrentUser` 提取器）+ `project_role.rs`（成员/角色门槛）
 - `utils/` — 通用工具（`time::now()` 默认 Asia/Shanghai 时区）
 
-**已实现实体（24 张表，一表一文件）**：
+**已实现实体（27 张表，一表一文件）**：
 
 核心（M0~M5）：
 - `organizations` — 多租户预留（MVP 仅 1 条）
@@ -125,12 +125,23 @@ Git Server（iter/7，v0.4.0）：
 - `commit_links` — commit↔工作项关联（push 钩子 revwalk 写入）
 - `pull_requests` / `pr_reviews` / `pr_comments` — PR + 审批 + 行内/概览评论
 
+AI 能力（iter/8~9，v0.5.0~v0.6.0）：
+- `llm_providers` — LLM 供应商（openai/anthropic 双协议，api_key 永不回传仅打码 hint，preferred_model 默认模型）
+- `model_configs` — task_type → 供应商+模型绑定，槽位语义（每 task_type 最多 1 条激活，partial unique index 兜底）
+
+系统配置（iter/10~11，v0.7.0）：
+- `system_settings` — 通用 KV（org 内 key 唯一 + 白名单校验）；现有键：`ai_rate_limit_per_minute`（AI 限流）、`registration_enabled`（注册开关）
+
 **主要接口（前缀 `/api`）**：
 
 | 模块 | 路径 |
 |---|---|
-| Auth | `POST /auth/register`、`POST /auth/login`、`GET /auth/me` |
+| Auth | `POST /auth/register`（受注册开关控制）、`POST /auth/login`、`GET/PATCH /auth/me`（资料/头像自助编辑）、`POST /auth/me/password`（自助改密） |
 | Users | `GET /users?q=` 模糊搜索 |
+| Admin | `GET/POST /admin/users`、`PATCH /admin/users/:id`（超管用户管理：禁用/调角/重置密码，防呆保底超管）、`GET /admin/outbound-emails{,/summary}`（邮件队列） |
+| System Settings | `GET/PUT /system-settings`（super_admin，KV 白名单：AI 限流 / 注册开关） |
+| Search | `GET /search?q=`（跨项目/工作项/文档/用户全局搜索，带可见性过滤） |
+| Uploads | `POST /uploads/image`（Markdown 内联图床）、`GET /uploads/inline/*path`（公开半隐藏）、`GET /uploads/preview/:attachment_id`（附件内联预览） |
 | Projects | `GET/POST /projects`、`GET/PATCH/DELETE /projects/:id` |
 | Members | `GET/POST /projects/:id/members`、`PATCH/DELETE /projects/:id/members/:user_id` |
 | Iterations | `GET/POST /projects/:id/iterations`、`GET/PATCH/DELETE /iterations/:id` |
@@ -141,10 +152,12 @@ Git Server（iter/7，v0.4.0）：
 | Comments | `GET/POST /comments?target_type=&target_id=`、`PATCH/DELETE /comments/:id`（多态评论 + @ 提及） |
 | Test Cases | `GET/POST /projects/:id/test-cases`、`GET/PATCH/DELETE /test-cases/:id` |
 | Drawings | `GET/POST /projects/:id/drawings`、`GET/PATCH/DELETE /drawings/:id`、`GET /drawings/:id/revisions` |
-| Repos | `GET/POST /projects/:id/repos`、`GET/DELETE /repos/:id`、浏览 `/repos/:id/{branches,commits,commits/:sha,tree,blob}` |
+| Repos | `GET/POST /projects/:id/repos`、`GET/PATCH/DELETE /repos/:id`、浏览 `/repos/:id/{branches,commits,commits/:sha,tree,blob}` |
 | Git Smart HTTP | `/git/:project_key/:repo_slug/{info/refs,git-upload-pack,git-receive-pack}`（PAT basic auth） |
 | Git Tokens | `GET/POST /git-tokens`、`DELETE /git-tokens/:id`（PAT 签发/吊销） |
-| Pull Requests | `GET/POST /projects/:id/pulls`、`GET/PATCH /pulls/:id`、`/pulls/:id/{commits,diff,reviews,comments,merge}` |
+| Pull Requests | `GET/POST /repos/:id/pulls`（PR 挂在仓库下，非项目）、`GET/PATCH /pulls/:id`、`/pulls/:id/{commits,diff,reviews,comments,merge}` |
+| AI | `POST /ai/work-item-draft`、`POST /ai/work-item-breakdown`（SSE 流式）、`POST /work-items/batch`（拆解结果批量建子项，上限 50） |
+| LLM Admin | `GET/POST /llm/providers`、`PATCH/DELETE /llm/providers/:id`、`POST /llm/providers/:id/test`（免填模型探活）、`GET /llm/providers/:id/models`（拉模型列表）、`GET/POST /llm/models`、`PATCH/DELETE /llm/models/:id`（均 super_admin） |
 | Audit | `GET /audit-logs`（操作审计，按 actor/action/target 过滤） |
 | Dashboard | `GET /dashboard/{overview,gantt,burndown,bug-trend,velocity}`（带 scope/iteration_id/project_id 参数） |
 | Health | `GET /health` |
@@ -163,6 +176,9 @@ Git Server（iter/7，v0.4.0）：
 - 项目 `/projects` — 项目卡片列表 + 新建对话框
 - 项目空间 `/projects/:id/{overview,board,list,iterations,test-cases,docs,drawings,code,gantt,members,activity}` — 11 Tab（含代码托管 / 画板 / 测试用例 / 审计活动）
 - 老板驾驶舱 `/dashboard/{overview,gantt,burndown}` — 跨项目卡片 + 全公司/我经办甘特 + 燃尽与 Bug 趋势
+- 系统配置 `/settings/{llm-providers,llm-models,system,users}` — 超管侧栏一级菜单+二级四项：供应商管理 / 模型配置（槽位卡片）/ 参数设置（AI 限流 + 注册开关）/ 用户管理（启停·调角·重置密码·新建）
+- 个人设置 `/settings/profile` — 所有用户：头像上传 / 资料编辑 / 自助改密（顶栏头像下拉进入）
+- Git 令牌 `/settings/git-tokens` — PAT 签发/吊销（顶栏头像下拉进入）
 
 **通用组件**：
 - `WorkItemDialog.vue` — 工作项创建/编辑统一弹窗，Bug 类型自动出 severity / 复现步骤区段，编辑模式自带附件管理
@@ -177,6 +193,8 @@ Git Server（iter/7，v0.4.0）：
 - 通知事件以"自己改自己不通知"为基本规则；emit 是 fire-and-forget（DB 失败也不影响业务路径）
 - 附件物理文件按 `storage/uploads/{yyyy}/{mm}/{uuid}-{filename}` 落盘
 - 邮件发送：业务层只往 `outbound_emails` 插数据，Tokio worker 异步扫表（SMTP 未配置时停 pending）
+- 全局配置走 `system_settings` KV（key 白名单硬编码）：AI 限流超限返回 429 `TOO_MANY_REQUESTS`；注册开关关闭时 `/auth/register` 返回 403
+- 安全基线：CORS 白名单 `ALLOWED_ORIGINS`（生产必设）；inline/preview 响应带 CSP+nosniff；release 构建检测到弱 JWT_SECRET（占位值或 <32 字节）拒绝启动
 
 ## 里程碑状态
 
@@ -191,6 +209,9 @@ Git Server（iter/7，v0.4.0）：
 > - ✅ **v0.2.0**（iter/1~5）— 测试端建设 + 轻量评审流 + 工作流层级化
 > - ✅ **v0.3.0**（iter/6）— Excalidraw 画板集成
 > - ✅ **v0.4.0**（iter/7）— 内置 Git Server：仓库托管 + 提交关联 + PR 评审合并
+> - ✅ **v0.5.0**（iter/8）— AI 工作项起草（SSE 流式）+ LLM 供应商/模型配置管理
+> - ✅ **v0.6.0**（iter/9）— AI 需求拆解（Story→子任务流式拆解+批量创建）+ 系统配置中心（侧栏二级菜单/槽位式模型配置，对齐 amis-ai）
+> - ✅ **v0.7.0**（iter/10~11）— AI 限流可配置（system_settings KV）+ 上线就绪：账号生命周期（用户管理/自助改密/头像/注册开关）+ 安全收口（CORS 白名单/SVG-XSS CSP/JWT 弱密钥拒启）+ 部署备份文档
 
 ## MVP 显式不做
 

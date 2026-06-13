@@ -19,6 +19,16 @@ async fn main() -> anyhow::Result<()> {
     let config = config::Config::from_env()?;
     tracing::info!("worksy backend booting on {}:{}", config.host, config.port);
 
+    // 弱 JWT 密钥检测：release 拒启，debug 大字警告（照顾本地开发）
+    if config::jwt_secret_is_weak(&config.jwt_secret) {
+        #[cfg(not(debug_assertions))]
+        anyhow::bail!(
+            "JWT_SECRET 是占位值或太短(<32字节)，生产构建拒绝启动；请换成强随机值（如 openssl rand -hex 32）"
+        );
+        #[cfg(debug_assertions)]
+        tracing::error!("⚠️ JWT_SECRET 仍是占位值或太短(<32字节)——上生产前必须换成强随机值！");
+    }
+
     let db = db::connect(&config.database_url).await?;
     bootstrap::ensure_schema(&db).await?;
     bootstrap::seed_initial(&db).await?;

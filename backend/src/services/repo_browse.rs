@@ -123,7 +123,10 @@ pub struct CommitPage {
     pub commits: Vec<CommitSummary>,
 }
 
-pub fn list_branches(disk_path: &str, default_branch: &str) -> Result<Vec<BranchItem>, git2::Error> {
+pub fn list_branches(
+    disk_path: &str,
+    default_branch: &str,
+) -> Result<Vec<BranchItem>, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;
     let mut out = Vec::new();
     for b in repo.branches(Some(git2::BranchType::Local))? {
@@ -222,8 +225,14 @@ pub fn build_file_diffs(diff: &git2::Diff) -> Result<Vec<FileDiff>, git2::Error>
         &mut |delta, _| {
             let is_binary = delta.flags().contains(git2::DiffFlags::BINARY);
             f_file.borrow_mut().push(FileDiff {
-                old_path: delta.old_file().path().map(|p| p.to_string_lossy().into_owned()),
-                new_path: delta.new_file().path().map(|p| p.to_string_lossy().into_owned()),
+                old_path: delta
+                    .old_file()
+                    .path()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                new_path: delta
+                    .new_file()
+                    .path()
+                    .map(|p| p.to_string_lossy().into_owned()),
                 status: delta_status_char(delta.status()).to_string(),
                 is_binary,
                 truncated: false,
@@ -243,7 +252,10 @@ pub fn build_file_diffs(diff: &git2::Diff) -> Result<Vec<FileDiff>, git2::Error>
                     return true;
                 }
                 let header = String::from_utf8_lossy(hunk.header()).into_owned();
-                f.hunks.push(DiffHunk { header: header.trim_end().to_string(), lines: Vec::new() });
+                f.hunks.push(DiffHunk {
+                    header: header.trim_end().to_string(),
+                    lines: Vec::new(),
+                });
             }
             true
         }),
@@ -268,7 +280,9 @@ pub fn build_file_diffs(diff: &git2::Diff) -> Result<Vec<FileDiff>, git2::Error>
                         origin: origin.to_string(),
                         old_lineno: line.old_lineno(),
                         new_lineno: line.new_lineno(),
-                        content: String::from_utf8_lossy(line.content()).trim_end_matches('\n').to_string(),
+                        content: String::from_utf8_lossy(line.content())
+                            .trim_end_matches('\n')
+                            .to_string(),
                     });
                 }
             }
@@ -280,13 +294,14 @@ pub fn build_file_diffs(diff: &git2::Diff) -> Result<Vec<FileDiff>, git2::Error>
     drop(f_bin);
     drop(f_hunk);
     drop(f_line);
-    Ok(Rc::try_unwrap(files).map(|c| c.into_inner()).unwrap_or_default())
+    Ok(Rc::try_unwrap(files)
+        .map(|c| c.into_inner())
+        .unwrap_or_default())
 }
 
 pub fn commit_detail(disk_path: &str, sha: &str) -> Result<CommitDetail, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;
-    let oid = git2::Oid::from_str(sha)
-        .or_else(|_| repo.revparse_single(sha).map(|o| o.id()))?;
+    let oid = git2::Oid::from_str(sha).or_else(|_| repo.revparse_single(sha).map(|o| o.id()))?;
     let commit = repo.find_commit(oid)?;
     let this_tree = commit.tree()?;
     let parent_tree = if commit.parent_count() > 0 {
@@ -360,10 +375,22 @@ pub fn get_blob(disk_path: &str, r#ref: &str, path: &str) -> Result<BlobContent,
     let blob = repo.find_blob(entry.id())?;
     let size = blob.size() as u64;
     if blob.is_binary() {
-        return Ok(BlobContent { path: path.to_string(), size, is_binary: true, too_large: false, content: None });
+        return Ok(BlobContent {
+            path: path.to_string(),
+            size,
+            is_binary: true,
+            too_large: false,
+            content: None,
+        });
     }
     if size > MAX_BLOB_BYTES {
-        return Ok(BlobContent { path: path.to_string(), size, is_binary: false, too_large: true, content: None });
+        return Ok(BlobContent {
+            path: path.to_string(),
+            size,
+            is_binary: false,
+            too_large: true,
+            content: None,
+        });
     }
     Ok(BlobContent {
         path: path.to_string(),
@@ -420,8 +447,19 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let bare = tmp.path().join("repo.git");
         let work = tmp.path().join("work");
-        run_git(tmp.path(), &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()]);
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
+        );
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         for (i, msg) in commits.iter().enumerate() {
@@ -434,8 +472,17 @@ mod tests {
     }
 
     fn run_git(cwd: &Path, args: &[&str]) {
-        let out = Command::new("git").current_dir(cwd).args(args).output().expect("spawn git");
-        assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]
@@ -445,7 +492,11 @@ mod tests {
         assert_eq!(branches.len(), 1);
         assert_eq!(branches[0].name, "main");
         assert!(branches[0].is_default);
-        assert!(branches[0].target_sha.as_ref().map(|s| s.len() == 40).unwrap_or(false));
+        assert!(branches[0]
+            .target_sha
+            .as_ref()
+            .map(|s| s.len() == 40)
+            .unwrap_or(false));
     }
 
     #[test]
@@ -466,7 +517,15 @@ mod tests {
     fn commits_empty_repo_returns_empty() {
         let tmp = tempfile::tempdir().unwrap();
         let bare = tmp.path().join("empty.git");
-        run_git(tmp.path(), &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
+        );
         // 空仓库：revparse 失败应被吞为空列表，不报错
         let page = list_commits(bare.to_str().unwrap(), "main", 1).expect("empty ok");
         assert!(page.commits.is_empty());
@@ -483,7 +542,10 @@ mod tests {
         let detail = commit_detail(bare.to_str().unwrap(), &head_sha).expect("detail");
         assert_eq!(detail.sha, head_sha);
         assert_eq!(detail.parents.len(), 1);
-        assert!(detail.files.iter().any(|f| f.new_path.as_deref() == Some("f1.txt") && f.status == "A"));
+        assert!(detail
+            .files
+            .iter()
+            .any(|f| f.new_path.as_deref() == Some("f1.txt") && f.status == "A"));
         assert!(detail.stats.files_changed >= 1);
         assert!(detail.stats.insertions >= 1);
     }
@@ -495,7 +557,10 @@ mod tests {
         let sha = page.commits[0].sha.clone();
         let detail = commit_detail(bare.to_str().unwrap(), &sha).expect("first detail");
         assert!(detail.parents.is_empty());
-        assert!(detail.files.iter().any(|f| f.new_path.as_deref() == Some("f0.txt")));
+        assert!(detail
+            .files
+            .iter()
+            .any(|f| f.new_path.as_deref() == Some("f0.txt")));
     }
 
     #[test]

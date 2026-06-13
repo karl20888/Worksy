@@ -166,17 +166,14 @@ pub async fn upload_attachment(
     ensure_member(&state.db, project_id, &user).await?;
 
     // 对测试类目(测试用例)额外做角色门槛
-    match q.target_type.as_str() {
-        TARGET_TEST_CASE => {
-            ensure_role_in(
-                &state.db,
-                project_id,
-                &user,
-                &[ROLE_OWNER, ROLE_PM, ROLE_QA, ROLE_DEV],
-            )
-            .await?;
-        }
-        _ => {}
+    if q.target_type.as_str() == TARGET_TEST_CASE {
+        ensure_role_in(
+            &state.db,
+            project_id,
+            &user,
+            &[ROLE_OWNER, ROLE_PM, ROLE_QA, ROLE_DEV],
+        )
+        .await?;
     }
 
     let max_bytes = state.config.max_upload_bytes;

@@ -10,6 +10,8 @@ pub struct Config {
     pub upload_dir: String,
     pub max_upload_bytes: usize,
     pub static_dir: Option<String>,
+    /// CORS 来源白名单（逗号分隔）；None = permissive（仅限开发）
+    pub allowed_origins: Option<Vec<String>>,
     pub smtp: SmtpConfig,
     pub mailer: MailerConfig,
 }
@@ -50,6 +52,15 @@ impl Config {
             .unwrap_or_else(|_| "20971520".into())
             .parse()?;
         let static_dir = env::var("STATIC_DIR").ok().filter(|s| !s.is_empty());
+        let allowed_origins = env::var("ALLOWED_ORIGINS")
+            .ok()
+            .map(|s| {
+                s.split(',')
+                    .map(|o| o.trim().to_string())
+                    .filter(|o| !o.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty());
 
         let smtp = SmtpConfig {
             host: env::var("SMTP_HOST").ok().filter(|s| !s.is_empty()),
@@ -86,8 +97,33 @@ impl Config {
             upload_dir,
             max_upload_bytes,
             static_dir,
+            allowed_origins,
             smtp,
             mailer,
         })
+    }
+}
+
+/// .env.example 自带的占位密钥；照抄上线等于密钥公开。
+pub const JWT_PLACEHOLDER: &str = "please-change-me-in-production";
+
+/// 占位值或 <32 字节视为弱密钥（HS256 建议至少 32 字节随机）。
+pub fn jwt_secret_is_weak(secret: &str) -> bool {
+    secret == JWT_PLACEHOLDER || secret.len() < 32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weak_jwt_secret_detection() {
+        assert!(jwt_secret_is_weak(JWT_PLACEHOLDER));
+        assert!(jwt_secret_is_weak(""));
+        assert!(jwt_secret_is_weak("short-secret"));
+        assert!(!jwt_secret_is_weak(&"x".repeat(32)));
+        assert!(!jwt_secret_is_weak(
+            "f3a9c2e8b1d4076a5e9c8b2d4f6a1e3c5b7d9f0a2c4e6b8d"
+        ));
     }
 }

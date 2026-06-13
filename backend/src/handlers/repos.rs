@@ -25,8 +25,7 @@ use crate::{
     error::{ApiError, ApiResult},
     services::{
         audit::{self, AuditEntry},
-        git_repo_admin,
-        repo_browse,
+        git_repo_admin, repo_browse,
     },
     state::AppState,
     utils::time,
@@ -312,11 +311,14 @@ pub async fn list_branches(
 ) -> ApiResult<Json<serde_json::Value>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
     let db_clone = default_branch.clone();
-    let branches = tokio::task::spawn_blocking(move || repo_browse::list_branches(&disk_path, &db_clone))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-        .map_err(git_err)?;
-    Ok(Json(json!({ "default_branch": default_branch, "branches": branches })))
+    let branches =
+        tokio::task::spawn_blocking(move || repo_browse::list_branches(&disk_path, &db_clone))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
+    Ok(Json(
+        json!({ "default_branch": default_branch, "branches": branches }),
+    ))
 }
 
 pub async fn list_commits(
@@ -328,10 +330,11 @@ pub async fn list_commits(
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
     let r#ref = q.r#ref.unwrap_or(default_branch);
     let page = q.page.unwrap_or(1);
-    let result = tokio::task::spawn_blocking(move || repo_browse::list_commits(&disk_path, &r#ref, page))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-        .map_err(git_err)?;
+    let result =
+        tokio::task::spawn_blocking(move || repo_browse::list_commits(&disk_path, &r#ref, page))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
     Ok(Json(result))
 }
 
@@ -359,15 +362,18 @@ pub async fn get_tree(
     let path = q.path.unwrap_or_default();
     let ref_for_resp = r#ref.clone();
     let path_for_resp = path.clone();
-    let entries = match tokio::task::spawn_blocking(move || repo_browse::get_tree(&disk_path, &r#ref, &path))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-    {
-        Ok(v) => v,
-        Err(e) if e.code() == git2::ErrorCode::NotFound => Vec::new(),
-        Err(e) => return Err(git_err(e)),
-    };
-    Ok(Json(json!({ "ref": ref_for_resp, "path": path_for_resp, "entries": entries })))
+    let entries =
+        match tokio::task::spawn_blocking(move || repo_browse::get_tree(&disk_path, &r#ref, &path))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        {
+            Ok(v) => v,
+            Err(e) if e.code() == git2::ErrorCode::NotFound => Vec::new(),
+            Err(e) => return Err(git_err(e)),
+        };
+    Ok(Json(
+        json!({ "ref": ref_for_resp, "path": path_for_resp, "entries": entries }),
+    ))
 }
 
 pub async fn get_blob(
@@ -378,25 +384,32 @@ pub async fn get_blob(
 ) -> ApiResult<Response> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
     let r#ref = q.r#ref.unwrap_or(default_branch);
-    let path = q.path.ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
+    let path = q
+        .path
+        .ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
     if q.raw == Some(1) {
         let r2 = r#ref.clone();
         let p2 = path.clone();
-        let bytes = tokio::task::spawn_blocking(move || repo_browse::raw_blob_bytes(&disk_path, &r2, &p2))
-            .await
-            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-            .map_err(git_err)?;
+        let bytes =
+            tokio::task::spawn_blocking(move || repo_browse::raw_blob_bytes(&disk_path, &r2, &p2))
+                .await
+                .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+                .map_err(git_err)?;
         let filename = path.rsplit('/').next().unwrap_or("file");
         let mut headers = HeaderMap::new();
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
         if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", filename)) {
             headers.insert(header::CONTENT_DISPOSITION, cd);
         }
         return Ok((StatusCode::OK, headers, Body::from(bytes)).into_response());
     }
-    let blob = tokio::task::spawn_blocking(move || repo_browse::get_blob(&disk_path, &r#ref, &path))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-        .map_err(git_err)?;
+    let blob =
+        tokio::task::spawn_blocking(move || repo_browse::get_blob(&disk_path, &r#ref, &path))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
     Ok(Json(blob).into_response())
 }

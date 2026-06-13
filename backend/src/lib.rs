@@ -16,18 +16,45 @@ use axum::{
     routing::{get, patch, post},
     Router,
 };
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{
+    cors::{Any, CorsLayer},
+    trace::TraceLayer,
+};
 
 use crate::state::AppState;
 
 /// 装配整个应用（main 与集成测试共用）。传入已构造好的 AppState。
 pub fn build_app(state: AppState) -> Router {
     let upload_limit = state.config.max_upload_bytes + 1024 * 1024;
+    // CORS：设置了 ALLOWED_ORIGINS 用白名单，否则 permissive（仅限开发）
+    let cors = match &state.config.allowed_origins {
+        None => CorsLayer::permissive(),
+        Some(origins) => {
+            let parsed: Vec<axum::http::HeaderValue> = origins
+                .iter()
+                .filter_map(|o| match o.parse() {
+                    Ok(v) => Some(v),
+                    Err(_) => {
+                        tracing::warn!(origin = %o, "ALLOWED_ORIGINS 含无法解析的项，已忽略");
+                        None
+                    }
+                })
+                .collect();
+            CorsLayer::new()
+                .allow_origin(parsed)
+                .allow_methods(Any)
+                .allow_headers(Any)
+        }
+    };
     let api = Router::new()
         .route("/health", get(handlers::health::ping))
         .route("/auth/register", post(handlers::auth::register))
         .route("/auth/login", post(handlers::auth::login))
-        .route("/auth/me", get(handlers::auth::me))
+        .route(
+            "/auth/me",
+            get(handlers::auth::me).patch(handlers::auth::update_me),
+        )
+        .route("/auth/me/password", post(handlers::auth::change_password))
         .route("/users", get(handlers::members::search_users))
         .route(
             "/git-tokens",
@@ -63,7 +90,8 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route(
             "/llm/providers/:id",
-            patch(handlers::llm_admin::update_provider).delete(handlers::llm_admin::delete_provider),
+            patch(handlers::llm_admin::update_provider)
+                .delete(handlers::llm_admin::delete_provider),
         )
         .route(
             "/llm/models",
@@ -73,8 +101,34 @@ pub fn build_app(state: AppState) -> Router {
             "/llm/models/:id",
             patch(handlers::llm_admin::update_model).delete(handlers::llm_admin::delete_model),
         )
-        .route("/llm/providers/:id/test", post(handlers::llm_admin::test_provider))
+        .route(
+            "/llm/providers/:id/test",
+            post(handlers::llm_admin::test_provider),
+        )
+        .route(
+            "/llm/providers/:id/models",
+            get(handlers::llm_admin::list_provider_models),
+        )
+        // 系统参数（super_admin）：AI 限流等全局配置
+        .route(
+            "/system-settings",
+            get(handlers::system_settings::list_settings)
+                .put(handlers::system_settings::put_setting),
+        )
         .route("/ai/work-item-draft", post(handlers::ai::work_item_draft))
+        .route(
+            "/ai/work-item-breakdown",
+            post(handlers::ai::work_item_breakdown),
+        )
+        // admin: 用户管理（super_admin）
+        .route(
+            "/admin/users",
+            get(handlers::admin_users::list_users).post(handlers::admin_users::create_user),
+        )
+        .route(
+            "/admin/users/:id",
+            patch(handlers::admin_users::update_user),
+        )
         // admin: outbound emails
         .route(
             "/admin/outbound-emails",
@@ -132,6 +186,11 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::work_items::get_work_item)
                 .patch(handlers::work_items::update_work_item)
                 .delete(handlers::work_items::delete_work_item),
+        )
+        // AI 拆解结果批量挂到父 Story 下
+        .route(
+            "/work-items/batch",
+            post(handlers::work_items::batch_create_work_items),
         )
         // bug state machine
         .route(
@@ -338,6 +397,6 @@ pub fn build_app(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .nest("/git", git_router)
-        .layer(CorsLayer::permissive())
+        .layer(cors)
         .layer(TraceLayer::new_for_http())
 }

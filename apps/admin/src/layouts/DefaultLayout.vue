@@ -9,8 +9,8 @@ import {
   LogOut,
   Search,
   KeyRound,
-  Cpu,
-  Boxes,
+  Settings,
+  UserRound,
   type LucideProps,
 } from 'lucide-vue-next'
 import {
@@ -40,22 +40,51 @@ const roleLabel = computed(() =>
 
 type LucideIcon = FunctionalComponent<LucideProps>
 
+interface NavChild {
+  path: string
+  label: string
+}
+
 interface NavItem {
   path: string
   label: string
   icon: LucideIcon
   desc: string
+  /** 激活判断前缀集（默认用 path） */
+  activePrefixes?: string[]
+  /** 仅系统管理员可见 */
+  superAdminOnly?: boolean
+  /** 二级菜单：父项激活时展开 */
+  children?: NavChild[]
 }
 
 const NAV: NavItem[] = [
   { path: '/',          label: '工作台',  icon: Home,             desc: '我的一天' },
   { path: '/projects',  label: '项目',    icon: FolderKanban,     desc: '看板/迭代/文档' },
   { path: '/dashboard', label: '驾驶舱',  icon: LayoutDashboard,  desc: '甘特·燃尽·趋势' },
+  {
+    path: '/settings/llm-providers',
+    label: '系统配置',
+    icon: Settings,
+    desc: 'LLM·全局设置',
+    activePrefixes: ['/settings/llm', '/settings/system', '/settings/users'],
+    superAdminOnly: true,
+    children: [
+      { path: '/settings/llm-providers', label: '供应商管理' },
+      { path: '/settings/llm-models', label: '模型配置' },
+      { path: '/settings/system', label: '参数设置' },
+      { path: '/settings/users', label: '用户管理' },
+    ],
+  },
 ]
 
-function isActive(p: string): boolean {
-  if (p === '/') return route.path === '/'
-  return route.path.startsWith(p)
+const visibleNav = computed(() =>
+  NAV.filter((i) => !i.superAdminOnly || auth.user?.system_role === 'super_admin'),
+)
+
+function isActive(item: NavItem): boolean {
+  const prefixes = item.activePrefixes ?? [item.path]
+  return prefixes.some((p) => (p === '/' ? route.path === '/' : route.path.startsWith(p)))
 }
 
 function go(p: string) {
@@ -144,7 +173,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
               class="flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer transition-colors
                      hover:bg-[var(--color-surface-soft)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
             >
-              <UiAvatar :name="displayName" :size="32" />
+              <UiAvatar :name="displayName" :src="auth.user?.avatar_url" :size="32" />
               <div class="flex flex-col leading-tight text-left">
                 <span class="text-[13px] font-semibold text-[var(--color-text)]">{{ displayName }}</span>
                 <span class="text-[11px] text-[var(--color-text-faint)]">{{ roleLabel }}</span>
@@ -163,30 +192,19 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
                 class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
                        cursor-pointer outline-none select-none
                        data-[highlighted]:bg-[var(--color-surface-soft)]"
+                @select="router.push({ name: 'profile-settings' })"
+              >
+                <UserRound :size="14" />
+                个人设置
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
+                       cursor-pointer outline-none select-none
+                       data-[highlighted]:bg-[var(--color-surface-soft)]"
                 @select="router.push({ name: 'git-tokens' })"
               >
                 <KeyRound :size="14" />
                 Git 令牌
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                v-if="auth.user?.system_role === 'super_admin'"
-                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
-                       cursor-pointer outline-none select-none
-                       data-[highlighted]:bg-[var(--color-surface-soft)]"
-                @select="router.push({ name: 'llm-providers' })"
-              >
-                <Cpu :size="14" />
-                LLM 供应商
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                v-if="auth.user?.system_role === 'super_admin'"
-                class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
-                       cursor-pointer outline-none select-none
-                       data-[highlighted]:bg-[var(--color-surface-soft)]"
-                @select="router.push({ name: 'llm-models' })"
-              >
-                <Boxes :size="14" />
-                模型配置
               </DropdownMenuItem>
               <DropdownMenuItem
                 class="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-[var(--color-text)]
@@ -215,53 +233,91 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
         </div>
 
         <nav class="flex flex-col gap-1">
-          <button
-            v-for="item in NAV"
-            :key="item.path"
-            type="button"
-            class="group relative flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] overflow-hidden
-                   cursor-pointer transition-colors text-left
-                   hover:bg-[var(--color-surface-soft)]"
-            :class="isActive(item.path) && 'bg-[var(--color-primary-soft)]'"
-            @click="go(item.path)"
-          >
-            <!-- 激活态左侧高亮条 -->
-            <span
-              v-if="isActive(item.path)"
-              class="absolute left-0 top-1/4 bottom-1/4 w-[3px] rounded-r bg-[var(--color-primary)]"
-            />
-
-            <span
-              class="w-9 h-9 rounded-[9px] flex items-center justify-center border transition-colors shrink-0"
-              :class="
-                isActive(item.path)
-                  ? 'bg-[var(--color-primary)] text-white border-transparent'
-                  : 'bg-[var(--color-surface-soft)] text-[var(--color-text-muted)] border-[var(--color-border)]'
-              "
+          <template v-for="item in visibleNav" :key="item.path">
+            <button
+              type="button"
+              class="group relative flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] overflow-hidden
+                     cursor-pointer transition-colors text-left
+                     hover:bg-[var(--color-surface-soft)]"
+              :class="isActive(item) && 'bg-[var(--color-primary-soft)]'"
+              @click="go(item.path)"
             >
-              <component :is="item.icon" :size="18" />
-            </span>
+              <!-- 激活态左侧高亮条 -->
+              <span
+                v-if="isActive(item)"
+                class="absolute left-0 top-1/4 bottom-1/4 w-[3px] rounded-r bg-[var(--color-primary)]"
+              />
 
-            <div class="flex-1 min-w-0">
-              <div
-                class="text-sm font-semibold"
-                :class="isActive(item.path) ? 'text-[var(--color-primary)]' : 'text-[var(--color-text)]'"
+              <span
+                class="w-9 h-9 rounded-[9px] flex items-center justify-center border transition-colors shrink-0"
+                :class="
+                  isActive(item)
+                    ? 'bg-[var(--color-primary)] text-white border-transparent'
+                    : 'bg-[var(--color-surface-soft)] text-[var(--color-text-muted)] border-[var(--color-border)]'
+                "
               >
-                {{ item.label }}
-              </div>
-              <div class="text-[11px] mt-px text-[var(--color-text-faint)]">{{ item.desc }}</div>
-            </div>
+                <component :is="item.icon" :size="18" />
+              </span>
 
-            <ChevronRight
-              :size="16"
-              class="transition-all"
-              :class="
-                isActive(item.path)
-                  ? 'text-[var(--color-primary)] opacity-100 translate-x-0'
-                  : 'text-[var(--color-text-faint)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0'
-              "
-            />
-          </button>
+              <div class="flex-1 min-w-0">
+                <div
+                  class="text-sm font-semibold"
+                  :class="isActive(item) ? 'text-[var(--color-primary)]' : 'text-[var(--color-text)]'"
+                >
+                  {{ item.label }}
+                </div>
+                <div class="text-[11px] mt-px text-[var(--color-text-faint)]">{{ item.desc }}</div>
+              </div>
+
+              <ChevronRight
+                :size="16"
+                class="transition-all"
+                :class="[
+                  isActive(item)
+                    ? 'text-[var(--color-primary)] opacity-100 translate-x-0'
+                    : 'text-[var(--color-text-faint)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0',
+                  item.children && isActive(item) ? 'rotate-90' : '',
+                ]"
+              />
+            </button>
+
+            <!-- 二级菜单：父项激活时展开（树形导轨风） -->
+            <Transition name="submenu">
+              <div
+                v-if="item.children && isActive(item)"
+                class="grid [grid-template-rows:1fr]"
+              >
+                <div class="overflow-hidden min-h-0">
+                  <div class="relative flex flex-col gap-0.5 pt-0.5 pb-1">
+                    <!-- 导轨：对齐父项图标中轴 -->
+                    <span
+                      class="absolute left-[30px] top-1 bottom-1.5 w-px bg-[var(--color-border)] pointer-events-none z-10"
+                    />
+                    <button
+                      v-for="c in item.children"
+                      :key="c.path"
+                      type="button"
+                      class="relative pl-[58px] pr-3 py-1.5 rounded-md text-[13px] text-left cursor-pointer transition-colors
+                             hover:bg-[var(--color-surface-soft)]"
+                      :class="
+                        route.path === c.path
+                          ? 'text-[var(--color-primary)] font-semibold'
+                          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                      "
+                      @click="go(c.path)"
+                    >
+                      <!-- 激活标记：压在导轨上的小亮条，呼应父项 3px 高亮条 -->
+                      <span
+                        v-if="route.path === c.path"
+                        class="absolute left-[29px] top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full bg-[var(--color-primary)] z-20"
+                      />
+                      {{ c.label }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Transition>
+          </template>
         </nav>
 
         <!-- 底部快捷键提示 -->
@@ -312,5 +368,18 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
 .fade-up-leave-to {
   opacity: 0;
   transform: translateY(-4px);
+}
+
+/* 二级菜单展开/收起：grid-rows 0fr→1fr 高度动画 */
+.submenu-enter-active,
+.submenu-leave-active {
+  transition:
+    grid-template-rows 0.2s ease,
+    opacity 0.2s ease;
+}
+.submenu-enter-from,
+.submenu-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
 }
 </style>

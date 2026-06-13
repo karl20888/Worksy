@@ -12,6 +12,9 @@ use worksy_backend::{
 };
 
 fn test_db_url() -> Option<String> {
+    // cargo test 不跑 main 的 dotenvy：此处补加载 .env（cwd=backend/），
+    // 否则 Config::from_env 的必填项（JWT_SECRET 等）在纯净 shell 里缺失。
+    let _ = dotenvy::dotenv();
     std::env::var("WORKSY_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .ok()
@@ -28,6 +31,9 @@ struct TestEnv {
     repo_slug: String,
     write_pat: String,    // owner（boss，super_admin）→ 有写权限
     readonly_pat: String, // 项目内 po 成员 → 只读
+    db: sea_orm::DatabaseConnection,
+    pid: i64,   // 本测试经 HTTP 创建的项目，shutdown 时清理
+    ro_id: i64, // 本测试注册的只读用户，shutdown 时清理
     _tmp: tempfile::TempDir,
     rt: tokio::runtime::Runtime,
     shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
@@ -74,9 +80,9 @@ impl TestEnv {
                     .await
                     .ok();
             });
-            (base_url, (state, tx))
+            (base_url, (state.db.clone(), tx))
         });
-        let (_, shutdown_tx) = state;
+        let (db_conn, shutdown_tx) = state;
 
         // 用 reqwest blocking 走 HTTP API 备好 project/repo/PAT/只读成员。
         let c = reqwest::blocking::Client::new();
@@ -168,6 +174,9 @@ impl TestEnv {
             repo_slug: "app".into(),
             write_pat,
             readonly_pat,
+            db: db_conn,
+            pid,
+            ro_id,
             _tmp: tmp,
             rt,
             shutdown_tx: Some(shutdown_tx),
@@ -183,7 +192,57 @@ impl TestEnv {
         )
     }
 
+    /// 关停服务并自清理（成功路径）：精确硬删本测试经 HTTP 创建的数据与物理裸仓库；
+    /// 失败（panic）不会走到这里，现场保留便于调试。
     fn shutdown(mut self) {
+        let db = self.db.clone();
+        let pid = self.pid;
+        let ro_id = self.ro_id;
+        self.rt.block_on(async move {
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+            use worksy_backend::entity::{
+                commit_link, git_access_token, project, project_member, repository, user,
+            };
+            let repo_ids: Vec<i64> = repository::Entity::find()
+                .filter(repository::Column::ProjectId.eq(pid))
+                .all(&db)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| r.id)
+                .collect();
+            if !repo_ids.is_empty() {
+                commit_link::Entity::delete_many()
+                    .filter(commit_link::Column::RepoId.is_in(repo_ids.clone()))
+                    .exec(&db)
+                    .await
+                    .ok();
+                repository::Entity::delete_many()
+                    .filter(repository::Column::Id.is_in(repo_ids))
+                    .exec(&db)
+                    .await
+                    .ok();
+            }
+            // ro 用户的全部 PAT + boss 在本测试建的 name=itest PAT
+            git_access_token::Entity::delete_many()
+                .filter(
+                    git_access_token::Column::UserId
+                        .eq(ro_id)
+                        .or(git_access_token::Column::Name.eq("itest")),
+                )
+                .exec(&db)
+                .await
+                .ok();
+            project_member::Entity::delete_many()
+                .filter(project_member::Column::ProjectId.eq(pid))
+                .exec(&db)
+                .await
+                .ok();
+            project::Entity::delete_by_id(pid).exec(&db).await.ok();
+            user::Entity::delete_by_id(ro_id).exec(&db).await.ok();
+        });
+        // 物理裸仓库目录（cargo test 的 cwd = backend/，repos_root 默认 ./storage/repos）
+        let _ = std::fs::remove_dir_all(format!("storage/repos/{}", self.project_key));
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }

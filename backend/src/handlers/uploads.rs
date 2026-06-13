@@ -172,6 +172,17 @@ pub async fn serve_inline_image(
         header::CONTENT_LENGTH,
         HeaderValue::from_str(&metadata.len().to_string()).unwrap(),
     );
+    // SVG 等可执行内容的 XSS 防线：CSP 禁脚本 + 禁 MIME 嗅探
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:",
+        ),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
 
     Ok((StatusCode::OK, headers, body).into_response())
 }
@@ -217,6 +228,17 @@ pub async fn preview_attachment(
         HeaderValue::from_str(&metadata.len().to_string()).unwrap(),
     );
     headers.insert("X-Frame-Options", HeaderValue::from_static("SAMEORIGIN"));
+    // SVG 等可执行内容的 XSS 防线：CSP 禁脚本 + 禁 MIME 嗅探
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:",
+        ),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     // 不设 Content-Disposition: attachment —— 让浏览器内联渲染
 
     Ok((StatusCode::OK, headers, body).into_response())

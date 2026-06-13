@@ -34,9 +34,10 @@ const newButtonDefaultType = computed<WorkItemType>(() => {
 })
 const newButtonLabel = computed(() => {
   switch (newButtonDefaultType.value) {
-    case 'story': return '新建需求'
     case 'task':  return '新建任务'
     case 'bug':   return '新建 Bug'
+    case 'story':
+    default:      return '新建需求'
   }
 })
 

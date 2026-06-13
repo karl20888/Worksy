@@ -6,6 +6,7 @@ import { UiButton, UiInput, UiTextarea, UiDialog, UiSelect, toast } from '@/ui'
 import type { SelectOption } from '@/ui'
 import { listPulls, createPull, type PrListItem, type PrStatus } from '@/api/pulls'
 import { listBranches, type BranchItem } from '@/api/repos'
+import { errMsg } from '@/api/client'
 
 const route = useRoute()
 const router = useRouter()
@@ -79,8 +80,8 @@ async function submitCreate() {
       name: 'project-pr-detail',
       params: { id: route.params.id, repoId: repoId.value, prId: pr.id },
     })
-  } catch (e: any) {
-    toast.error(e?.response?.data?.message ?? '创建失败')
+  } catch (e) {
+    toast.error(errMsg(e, '创建失败'))
   } finally {
     creating.value = false
   }

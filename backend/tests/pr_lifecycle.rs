@@ -3,10 +3,13 @@
 
 use std::process::Command;
 
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, Database, DatabaseConnection};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Database, DatabaseConnection, EntityTrait,
+    QueryFilter,
+};
 use worksy_backend::{
     bootstrap,
-    entity::{project, project_member, repository, user},
+    entity::{project, project_member, pull_request, repository, user},
     services::git_pull,
     utils::time,
 };
@@ -26,18 +29,16 @@ fn seed_bare_repo(base: &std::path::Path) -> String {
     let bs = bare.to_str().unwrap().to_string();
     let ws = work.to_str().unwrap();
     let run = |args: &[&str], cwd: &str| {
-        assert!(
-            Command::new("git")
-                .args(args)
-                .current_dir(cwd)
-                .env("GIT_AUTHOR_NAME", "T")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "T")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .status()
-                .unwrap()
-                .success()
-        );
+        assert!(Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap()
+            .success());
     };
     Command::new("git")
         .args(["init", "--bare", &bs])
@@ -100,7 +101,7 @@ async fn pr_create_diff_review_comment() {
         org_id: Set(1),
         key: Set(format!(
             "PB{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..2].to_uppercase()
+            uuid::Uuid::new_v4().simple().to_string()[..2].to_uppercase()
         )),
         name: Set("pr-life".into()),
         status: Set("active".into()),
@@ -122,7 +123,6 @@ async fn pr_create_diff_review_comment() {
         user_id: Set(u.id),
         role: Set(project_member::ROLE_DEV.into()),
         joined_at: Set(now),
-        ..Default::default()
     }
     .insert(&db)
     .await
@@ -182,4 +182,21 @@ async fn pr_create_diff_review_comment() {
         commits.len(),
         files.len()
     );
+
+    // 自清理（成功路径）：精确硬删本测试创建的行，不在 dev 库留垃圾；失败时保留现场。
+    pull_request::Entity::delete_many()
+        .filter(pull_request::Column::RepoId.eq(repo.id))
+        .exec(&db)
+        .await
+        .unwrap();
+    repository::Entity::delete_by_id(repo.id)
+        .exec(&db)
+        .await
+        .unwrap();
+    project_member::Entity::delete_by_id((p.id, u.id))
+        .exec(&db)
+        .await
+        .unwrap();
+    project::Entity::delete_by_id(p.id).exec(&db).await.unwrap();
+    user::Entity::delete_by_id(u.id).exec(&db).await.unwrap();
 }

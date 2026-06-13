@@ -139,7 +139,7 @@ impl Default for NotifyDispatcher {
 
 fn build_email_html(title: &str, body: Option<&str>, payload: &JsonValue) -> String {
     let escaped_title = html_escape(title);
-    let escaped_body = body.map(|s| html_escape(s)).unwrap_or_default();
+    let escaped_body = body.map(html_escape).unwrap_or_default();
     let payload_str = serde_json::to_string_pretty(payload).unwrap_or_default();
     format!(
         r#"<!doctype html>

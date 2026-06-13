@@ -46,6 +46,7 @@ import {
 } from '@/api/workItems'
 import { getTestCase, type TestCase } from '@/api/testCases'
 import { BugTransitionDialog } from '@/components/test'
+import BreakdownDialog from '@/views/project/BreakdownDialog.vue'
 import {
   deleteAttachment,
   downloadAttachment,
@@ -396,6 +397,15 @@ function createChildTask() {
 }
 function createChildBug() {
   if (props.editingId != null) emit('createChild', props.editingId, 'bug')
+}
+
+/** AI 拆解面板（编辑 Story 时由子项区入口打开） */
+const breakdownOpen = ref(false)
+async function onBreakdownCreated() {
+  breakdownOpen.value = false
+  if (loadedWi.value) {
+    await loadStoryChildren(loadedWi.value.id, loadedWi.value.project_id)
+  }
 }
 
 async function refreshAttachments(workItemId: number) {
@@ -972,6 +982,15 @@ const openProxy = computed({
                 <button
                   type="button"
                   class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold
+                         text-white cursor-pointer bg-violet-600 hover:bg-violet-700"
+                  @click="breakdownOpen = true"
+                >
+                  <Sparkles :size="12" />
+                  AI 拆解
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold
                          text-white cursor-pointer hover:opacity-90"
                   :style="{ background: TYPE_META.task.color }"
                   @click="createChildTask"
@@ -1286,6 +1305,14 @@ const openProxy = computed({
     :bug-id="props.editingId ?? null"
     :action="bugTransitionAction"
     @transitioned="onBugTransitioned"
+  />
+
+  <BreakdownDialog
+    v-if="props.editingId != null"
+    v-model:open="breakdownOpen"
+    :story-id="props.editingId"
+    :story-title="form.title"
+    @created="onBreakdownCreated"
   />
 </template>
 

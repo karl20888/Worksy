@@ -48,6 +48,7 @@ function onEnterKey(e: KeyboardEvent) {
       <UiInput
         ref="inputRef"
         v-model="state.value"
+        :type="state.inputType || 'text'"
         :placeholder="state.placeholder"
         @keydown="onEnterKey"
       />

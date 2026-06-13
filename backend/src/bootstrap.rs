@@ -7,8 +7,8 @@ use std::path::Path;
 use crate::{
     entity::{
         attachment, audit_log, comment, document, document_revision, iteration, llm_provider,
-        model_config, notification, organization, outbound_email, project, project_member, user,
-        work_item, work_item_link,
+        model_config, notification, organization, outbound_email, project, project_member,
+        system_setting, user, work_item, work_item_link,
     },
     utils::time,
 };
@@ -36,6 +36,7 @@ pub async fn ensure_schema(db: &DatabaseConnection) -> anyhow::Result<()> {
         schema.create_table_from_entity(work_item_link::Entity),
         schema.create_table_from_entity(llm_provider::Entity),
         schema.create_table_from_entity(model_config::Entity),
+        schema.create_table_from_entity(system_setting::Entity),
     ];
 
     for mut stmt in entities {
@@ -437,6 +438,22 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "CREATE UNIQUE INDEX IF NOT EXISTS commit_links_uq ON commit_links(repo_id, commit_sha, work_item_id)",
         "CREATE INDEX IF NOT EXISTS commit_links_work_item_idx ON commit_links(work_item_id)",
         "CREATE INDEX IF NOT EXISTS commit_links_repo_sha_idx ON commit_links(repo_id, commit_sha)",
+        // ============ iter/9 LLM 供应商对齐 amis-ai ============
+        "ALTER TABLE llm_providers ADD COLUMN IF NOT EXISTS preferred_model TEXT",
+        // 槽位语义：同 task_type 多条 active 只留最新一条（id 最大），其余停用
+        r#"UPDATE model_configs SET is_active = false, updated_at = NOW()
+           WHERE is_active AND deleted_at IS NULL
+             AND id NOT IN (
+               SELECT MAX(id) FROM model_configs
+               WHERE is_active AND deleted_at IS NULL
+               GROUP BY org_id, task_type
+             )"#,
+        // 每个 task_type 最多 1 条激活（对齐 amis-ai 的 partial unique index 兜底）
+        r#"CREATE UNIQUE INDEX IF NOT EXISTS model_configs_active_task_uq
+           ON model_configs(org_id, task_type)
+           WHERE is_active AND deleted_at IS NULL"#,
+        // ============ iter/10 系统参数（AI 限流等全局配置） ============
+        "CREATE UNIQUE INDEX IF NOT EXISTS system_settings_org_key_uq ON system_settings(org_id, key)",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {
@@ -468,20 +485,6 @@ pub async fn seed_initial(db: &DatabaseConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::PR_MIGRATIONS;
-
-    #[test]
-    fn pr_tables_present_in_migrations() {
-        let all = PR_MIGRATIONS.join("\n");
-        assert!(all.contains("CREATE TABLE IF NOT EXISTS pull_requests"));
-        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_reviews"));
-        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_comments"));
-        assert!(all.contains("pull_requests_repo_number_uq"));
-    }
-}
-
 /// 启动时确认上传目录存在。
 pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     let p = Path::new(upload_dir);
@@ -500,4 +503,18 @@ pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     std::fs::create_dir_all(&repos_root)?;
     tracing::info!("已确认 git 仓库目录 {}", repos_root.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PR_MIGRATIONS;
+
+    #[test]
+    fn pr_tables_present_in_migrations() {
+        let all = PR_MIGRATIONS.join("\n");
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pull_requests"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_reviews"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_comments"));
+        assert!(all.contains("pull_requests_repo_number_uq"));
+    }
 }
