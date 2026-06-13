@@ -198,6 +198,15 @@ export async function getCommit(repoId: number, sha: string): Promise<CommitDeta
   const { data } = await client.get<CommitDetail>(`/repos/${repoId}/commits/${sha}`)
   return data
 }
+
+/** 单文件历史：只含改动过该 path 的提交（分页，结构同 commits） */
+export async function getFileHistory(
+  repoId: number,
+  params: { ref?: string; path: string; page?: number },
+): Promise<CommitPage> {
+  const { data } = await client.get<CommitPage>(`/repos/${repoId}/file-history`, { params })
+  return data
+}
 export async function getTree(
   repoId: number,
   params: { ref?: string; path?: string } = {},

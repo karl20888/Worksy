@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Download, FileWarning, Code2, Users } from 'lucide-vue-next'
+import { Download, FileWarning, Code2, Users, History } from 'lucide-vue-next'
 import hljs from 'highlight.js/lib/core'
 import 'highlight.js/styles/github.css'
-import { UiButton } from '@/ui'
+import { UiButton, UiAvatar } from '@/ui'
 import {
-  getBlob, getBlame, fetchRawBlobObjectUrl,
-  type BlobContent, type BlameResult,
+  getBlob, getBlame, getFileHistory, fetchRawBlobObjectUrl,
+  type BlobContent, type BlameResult, type CommitItem,
 } from '@/api/repos'
 
 const props = defineProps<{ repoId: number; currentRef: string; path: string }>()
@@ -15,10 +15,12 @@ const blob = ref<BlobContent | null>(null)
 const highlighted = ref<string>('')
 const loading = ref(false)
 
-// 视图模式：源码 / blame
-const mode = ref<'code' | 'blame'>('code')
+// 视图模式：源码 / blame / 历史
+const mode = ref<'code' | 'blame' | 'history'>('code')
 const blame = ref<BlameResult | null>(null)
 const blameLoading = ref(false)
+const history = ref<CommitItem[]>([])
+const historyLoading = ref(false)
 
 // 扩展名 → highlight.js 语言模块（按需懒加载，未知扩展不高亮）
 const LANG_MAP: Record<string, () => Promise<{ default: unknown }>> = {
@@ -102,10 +104,23 @@ async function loadBlame() {
   }
 }
 
+async function loadHistory() {
+  historyLoading.value = true
+  try {
+    const r = await getFileHistory(props.repoId, { ref: props.currentRef, path: props.path })
+    history.value = r.commits
+  } catch {
+    history.value = []
+  } finally {
+    historyLoading.value = false
+  }
+}
+
 watch(
   () => [props.repoId, props.currentRef, props.path],
   () => {
     blame.value = null
+    history.value = []
     mode.value = 'code'
     load().then(() => requestAnimationFrame(applyHash))
   },
@@ -113,6 +128,7 @@ watch(
 )
 watch(mode, (m) => {
   if (m === 'blame' && !blame.value) loadBlame()
+  if (m === 'history' && history.value.length === 0) loadHistory()
 })
 
 // blame 同提交连续行：仅首行显示 sha/author，其余留空对齐
@@ -179,6 +195,9 @@ const renderable = computed(
           <UiButton :variant="mode === 'blame' ? 'secondary' : 'ghost'" size="sm" @click="mode = 'blame'">
             <Users :size="14" /> blame
           </UiButton>
+          <UiButton :variant="mode === 'history' ? 'secondary' : 'ghost'" size="sm" @click="mode = 'history'">
+            <History :size="14" /> 历史
+          </UiButton>
         </template>
         <UiButton v-if="blob && (blob.is_binary || blob.too_large)" variant="secondary" size="sm" @click="download">
           <Download :size="14" /> 下载
@@ -212,7 +231,7 @@ const renderable = computed(
     </div>
 
     <!-- blame 视图 -->
-    <div v-else>
+    <div v-else-if="mode === 'blame'">
       <div v-if="blameLoading" class="p-6 text-center text-[var(--color-text-faint)]">blame 加载中…</div>
       <div v-else-if="blame?.too_large" class="p-8 text-center text-[var(--color-text-faint)]">
         文件过大，无法 blame
@@ -231,6 +250,23 @@ const renderable = computed(
           <span class="flex-1 px-3 whitespace-pre text-[var(--color-text)]">{{ l.content }}</span>
         </div>
       </div>
+    </div>
+
+    <!-- 文件历史视图 -->
+    <div v-else>
+      <div v-if="historyLoading" class="p-6 text-center text-[var(--color-text-faint)]">历史加载中…</div>
+      <div v-else-if="history.length === 0" class="p-6 text-center text-[var(--color-text-faint)]">该文件暂无提交历史</div>
+      <ul v-else class="divide-y divide-[var(--color-border)]">
+        <li v-for="c in history" :key="c.sha" class="px-4 py-2.5">
+          <div class="text-sm text-[var(--color-text)] truncate">{{ c.summary }}</div>
+          <div class="text-xs text-[var(--color-text-faint)] mt-0.5 flex items-center gap-1">
+            <span class="font-mono">{{ c.short_sha }}</span>
+            · <UiAvatar :name="c.author_user?.display_name ?? c.author_name" :src="c.author_user?.avatar_url ?? null" :size="14" class="inline-block align-middle" />
+            {{ c.author_user?.display_name ?? c.author_name }}
+            · {{ new Date(c.committed_at).toLocaleString('zh-CN') }}
+          </div>
+        </li>
+      </ul>
     </div>
   </div>
 </template>

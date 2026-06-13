@@ -407,6 +407,75 @@ pub fn get_blob(disk_path: &str, r#ref: &str, path: &str) -> Result<BlobContent,
     })
 }
 
+/// 提交是否改动了 path（对比首父；无父则看 path 是否存在于该提交树）。
+fn commit_touches_path(
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    path: &std::path::Path,
+) -> Result<bool, git2::Error> {
+    let tree = commit.tree()?;
+    let parent_tree = commit.parent(0).ok().and_then(|p| p.tree().ok());
+    let mut opts = git2::DiffOptions::new();
+    opts.pathspec(path);
+    let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut opts))?;
+    Ok(diff.deltas().len() > 0)
+}
+
+/// 改动过指定 path 的提交（分页，结构同 CommitPage）。author_user 由 handler enrich。
+pub fn file_history(
+    disk_path: &str,
+    r#ref: &str,
+    path: &str,
+    page: usize,
+) -> Result<CommitPage, git2::Error> {
+    let page = page.max(1);
+    let repo = git2::Repository::open(disk_path)?;
+    let head = match repo.revparse_single(r#ref).and_then(|o| o.peel_to_commit()) {
+        Ok(c) => c,
+        Err(_) => {
+            return Ok(CommitPage {
+                r#ref: r#ref.to_string(),
+                page,
+                per_page: PER_PAGE,
+                has_more: false,
+                commits: Vec::new(),
+            })
+        }
+    };
+    let mut walk = repo.revwalk()?;
+    walk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL)?;
+    walk.push(head.id())?;
+    let target = std::path::Path::new(path);
+    let skip = (page - 1) * PER_PAGE;
+    let mut commits = Vec::with_capacity(PER_PAGE);
+    let mut matched = 0usize; // 命中 path 的提交计数（用于分页 skip）
+    let mut has_more = false;
+    for oid in walk {
+        let oid = oid?;
+        let commit = repo.find_commit(oid)?;
+        if !commit_touches_path(&repo, &commit, target)? {
+            continue;
+        }
+        if matched < skip {
+            matched += 1;
+            continue;
+        }
+        if commits.len() == PER_PAGE {
+            has_more = true;
+            break;
+        }
+        commits.push(CommitSummary::from_commit(&commit));
+        matched += 1;
+    }
+    Ok(CommitPage {
+        r#ref: r#ref.to_string(),
+        page,
+        per_page: PER_PAGE,
+        has_more,
+        commits,
+    })
+}
+
 #[derive(Debug, Serialize, Clone)]
 pub struct TagItem {
     pub name: String,
@@ -853,5 +922,40 @@ mod tests {
     fn blame_missing_path_errors() {
         let (_tmp, bare) = fixture_bare_repo(&["c0"]);
         assert!(blame_file(bare.to_str().unwrap(), "main", "no-such.txt").is_err());
+    }
+
+    #[test]
+    fn file_history_only_commits_touching_path() {
+        // a.txt 改两次、b.txt 改一次：a 的历史应是 2 条，b 是 1 条
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("repo.git");
+        let work = tmp.path().join("work");
+        run_git(
+            tmp.path(),
+            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+        );
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "t@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        std::fs::write(work.join("a.txt"), "v1\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "a v1"]);
+        std::fs::write(work.join("b.txt"), "b\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "add b"]);
+        std::fs::write(work.join("a.txt"), "v2\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "a v2"]);
+        run_git(&work, &["push", "origin", "main"]);
+
+        let a = file_history(bare.to_str().unwrap(), "main", "a.txt", 1).expect("a hist");
+        assert_eq!(a.commits.len(), 2);
+        assert_eq!(a.commits[0].summary, "a v2"); // 最新在前
+        assert_eq!(a.commits[1].summary, "a v1");
+        assert!(!a.has_more);
+
+        let b = file_history(bare.to_str().unwrap(), "main", "b.txt", 1).expect("b hist");
+        assert_eq!(b.commits.len(), 1);
+        assert_eq!(b.commits[0].summary, "add b");
     }
 }

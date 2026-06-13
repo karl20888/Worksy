@@ -82,6 +82,10 @@ pub fn build_app(state: AppState) -> Router {
         .route("/repos/:id/readme", get(handlers::repos::get_readme))
         .route("/repos/:id/tags", get(handlers::repos::list_tags))
         .route("/repos/:id/blame", get(handlers::repos::get_blame))
+        .route(
+            "/repos/:id/file-history",
+            get(handlers::repos::file_history),
+        )
         // global search
         .route("/search", get(handlers::search::search))
         // audit logs
