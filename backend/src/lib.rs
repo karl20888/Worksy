@@ -87,8 +87,7 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route(
             "/repos/:id/protection",
-            get(handlers::branch_protection::list_rules)
-                .put(handlers::branch_protection::put_rule),
+            get(handlers::branch_protection::list_rules).put(handlers::branch_protection::put_rule),
         )
         .route(
             "/repos/:id/protection/:rule_id",

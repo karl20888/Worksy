@@ -113,21 +113,23 @@ pub async fn put_rule(
             am.updated_at = Set(now);
             am.update(&state.db).await?
         }
-        None => bpr::ActiveModel {
-            org_id: Set(user.org_id),
-            repo_id: Set(repo_id),
-            branch: Set(branch),
-            require_pr: Set(require_pr),
-            no_force_push: Set(no_force_push),
-            no_delete: Set(no_delete),
-            required_approvals: Set(approvals),
-            created_at: Set(now),
-            updated_at: Set(now),
-            deleted_at: Set(None),
-            ..Default::default()
+        None => {
+            bpr::ActiveModel {
+                org_id: Set(user.org_id),
+                repo_id: Set(repo_id),
+                branch: Set(branch),
+                require_pr: Set(require_pr),
+                no_force_push: Set(no_force_push),
+                no_delete: Set(no_delete),
+                required_approvals: Set(approvals),
+                created_at: Set(now),
+                updated_at: Set(now),
+                deleted_at: Set(None),
+                ..Default::default()
+            }
+            .insert(&state.db)
+            .await?
         }
-        .insert(&state.db)
-        .await?,
     };
 
     resync_conf(&state, repo.disk_path.clone(), repo_id).await?;

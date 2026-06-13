@@ -7,8 +7,8 @@ import '@git-diff-view/vue/styles/diff-view.css'
 import { UiButton, UiInput, UiTextarea, UiDialog, UiBadge, UiAvatar, toast, confirmDialog } from '@/ui'
 import {
   getPull, listPullCommits, getPullDiff, createReview, listPullComments, createComment,
-  mergePull, updatePull, PR_STATUS_LABEL, REVIEW_STATE_LABEL, prStatusColor,
-  type MergeConflictError,
+  setCommentResolved, mergePull, updatePull, PR_STATUS_LABEL, REVIEW_STATE_LABEL, prStatusColor,
+  type MergeConflictError, type MergeStrategy,
   type PrDetail as PrDetailDto, type PrComment, type ReviewState,
 } from '@/api/pulls'
 import { getRepo, type CommitItem, type FileDiff, type RepoListItem } from '@/api/repos'
@@ -114,6 +114,45 @@ async function submitOverviewComment() {
   }
 }
 
+// ── 行内评论新增 + resolve（iter/15）────────────────────
+// 每个文件一个新增表单态：{ line, body }
+const inlineDraft = ref<Record<string, { line: string; body: string }>>({})
+function draftFor(path: string) {
+  if (!inlineDraft.value[path]) inlineDraft.value[path] = { line: '', body: '' }
+  return inlineDraft.value[path]
+}
+async function submitInlineComment(path: string) {
+  const d = draftFor(path)
+  const line = Number(d.line)
+  if (!Number.isInteger(line) || line < 1) {
+    toast.warning('请填写有效的行号')
+    return
+  }
+  if (!d.body.trim()) {
+    toast.warning('评论内容不能为空')
+    return
+  }
+  submitting.value = true
+  try {
+    await createComment(prId.value, { body: d.body.trim(), file_path: path, line_number: line })
+    inlineDraft.value[path] = { line: '', body: '' }
+    comments.value = await listPullComments(prId.value)
+    toast.success('已添加行内评论')
+  } catch (e) {
+    toast.error(errMsg(e, '评论失败'))
+  } finally {
+    submitting.value = false
+  }
+}
+async function toggleResolved(c: PrComment) {
+  try {
+    await setCommentResolved(c.id, !c.resolved)
+    comments.value = await listPullComments(prId.value)
+  } catch (e) {
+    toast.error(errMsg(e, '操作失败'))
+  }
+}
+
 async function submitReview() {
   submitting.value = true
   try {
@@ -152,11 +191,12 @@ onMounted(reload)
 const merging = ref(false)
 const conflictFiles = ref<string[]>([])
 const showConflict = ref(false)
+const mergeStrategy = ref<MergeStrategy>('merge')
 
 async function onMerge() {
   merging.value = true
   try {
-    const res = await mergePull(pull.value!.id)
+    const res = await mergePull(pull.value!.id, mergeStrategy.value)
     toast.success('合并成功')
     if (res.work_item_review_approved) {
       toast.success('关联工作项已标记代码评审通过')
@@ -341,9 +381,19 @@ async function onClose() {
               <AlertTriangle :size="16" />
               <span>有评审要求修改，请确认后再合并</span>
             </div>
-            <UiButton v-if="canWrite" variant="primary" :loading="merging" @click="onMerge">
-              <GitMerge :size="16" /> 合并 PR
-            </UiButton>
+            <div v-if="canWrite" class="flex items-center gap-3 flex-wrap">
+              <UiButton variant="primary" :loading="merging" @click="onMerge">
+                <GitMerge :size="16" /> {{ mergeStrategy === 'squash' ? 'Squash 合并' : '合并 PR' }}
+              </UiButton>
+              <label class="flex items-center gap-1.5 text-sm text-[var(--color-text-muted)]">
+                <input
+                  type="checkbox"
+                  :checked="mergeStrategy === 'squash'"
+                  @change="mergeStrategy = ($event.target as HTMLInputElement).checked ? 'squash' : 'merge'"
+                />
+                squash（压成一条提交）
+              </label>
+            </div>
             <p v-else class="text-sm text-[var(--color-text-muted)]">仅开发及以上角色可合并</p>
           </template>
           <template v-else-if="pull.status === 'merged'">
@@ -406,16 +456,42 @@ git push origin {{ pull.source_branch }}</pre>
             :diff-view-mode="DiffModeEnum.Unified"
             :diff-view-highlight="true"
           />
-          <!-- 行内评论展示 -->
+          <!-- 行内评论展示 + resolve -->
           <ul v-if="inlineByFile[f.new_path ?? '']?.length" class="px-3 py-2 space-y-1 border-t border-[var(--color-border)]">
             <li
               v-for="c in inlineByFile[f.new_path ?? '']"
               :key="c.id"
-              class="text-xs rounded px-2 py-1 border-l-2 border-amber-500 bg-[var(--color-surface-soft)]"
+              class="text-xs rounded px-2 py-1 border-l-2 bg-[var(--color-surface-soft)] flex items-start gap-2"
+              :class="c.resolved ? 'border-emerald-500 opacity-60' : 'border-amber-500'"
             >
-              <span class="text-[var(--color-text-faint)]">L{{ c.line_number }} {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }}：</span>{{ c.body }}
+              <span class="flex-1 min-w-0">
+                <span class="text-[var(--color-text-faint)]">L{{ c.line_number }} {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }}：</span>
+                <span :class="c.resolved ? 'line-through' : ''">{{ c.body }}</span>
+                <span v-if="c.resolved" class="ml-1 text-emerald-600">✓已解决</span>
+              </span>
+              <button
+                v-if="canWrite"
+                type="button"
+                class="shrink-0 text-[var(--color-primary)] hover:underline"
+                @click="toggleResolved(c)"
+              >
+                {{ c.resolved ? '重开' : '标记已解决' }}
+              </button>
             </li>
           </ul>
+          <!-- 行内评论新增（canWrite，按文件+行号） -->
+          <div v-if="canWrite && !f.is_binary && !f.truncated" class="px-3 py-2 border-t border-[var(--color-border)] flex items-end gap-2">
+            <div class="w-20">
+              <label class="block text-[10px] text-[var(--color-text-faint)] mb-0.5">行号</label>
+              <UiInput v-model="draftFor(f.new_path ?? f.old_path ?? '').line" type="number" placeholder="L#" />
+            </div>
+            <div class="flex-1">
+              <UiInput v-model="draftFor(f.new_path ?? f.old_path ?? '').body" placeholder="对该行加评论…" />
+            </div>
+            <UiButton variant="secondary" size="sm" :disabled="submitting" @click="submitInlineComment(f.new_path ?? f.old_path ?? '')">
+              添加
+            </UiButton>
+          </div>
         </div>
       </section>
 

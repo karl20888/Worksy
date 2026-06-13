@@ -12,12 +12,13 @@ import {
 } from '@/api/repos'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
-import { GitBranch, Tag as TagIcon, GitCommitHorizontal } from 'lucide-vue-next'
+import { GitBranch, Tag as TagIcon, GitCommitHorizontal, Shield } from 'lucide-vue-next'
 import { UiAvatar } from '@/ui'
 import { relTime } from '@/utils/relTime'
 import RichViewer from '@/components/rich/RichViewer.vue'
 import BranchSwitcher from './BranchSwitcher.vue'
 import RepoTabs from './RepoTabs.vue'
+import BranchProtectionDialog from './BranchProtectionDialog.vue'
 import RepoFileBrowser from './RepoFileBrowser.vue'
 import CommitList from './CommitList.vue'
 
@@ -121,6 +122,9 @@ onMounted(init)
 // 切换 ref 后重载 README（文件浏览/提交列表各自 watch props 自重载）
 watch(currentRef, loadReadme)
 
+// ── 分支保护 ──────────────────────────────────────────
+const protectionOpen = ref(false)
+
 // ── 编辑仓库 ──────────────────────────────────────────
 const editOpen = ref(false)
 const submitting = ref(false)
@@ -191,6 +195,9 @@ async function onDelete() {
         :active="repoTabActive"
       >
         <template #actions>
+          <UiButton v-if="projectStore.canManage" variant="ghost" size="sm" @click="protectionOpen = true">
+            <Shield :size="14" /> 分支保护
+          </UiButton>
           <UiButton v-if="canWrite" variant="ghost" size="sm" @click="openEdit">
             <Pencil :size="14" /> 编辑
           </UiButton>
@@ -286,6 +293,8 @@ async function onDelete() {
         </div>
       </template>
     </template>
+
+    <BranchProtectionDialog v-model:open="protectionOpen" :repo-id="repoId" />
 
     <UiDialog v-model:open="editOpen" title="编辑仓库">
       <div class="space-y-3">

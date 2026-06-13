@@ -600,8 +600,15 @@ pub async fn merge_pull(
     };
     let merge_sha = if squash {
         // squash：单父（仅 target），把源分支改动压成一条
-        git_merge::commit_tree_squash(&disk_path, &merged_tree, &target_sha, &subject, &pr.title, &ident)
-            .await?
+        git_merge::commit_tree_squash(
+            &disk_path,
+            &merged_tree,
+            &target_sha,
+            &subject,
+            &pr.title,
+            &ident,
+        )
+        .await?
     } else {
         git_merge::commit_tree(
             &disk_path,

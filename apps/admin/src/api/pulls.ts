@@ -68,6 +68,7 @@ export interface PrComment {
   line_number: number | null
   commit_sha: string | null
   body: string
+  resolved: boolean
   created_at: string
   author_user: ResolvedUser | null
 }
@@ -164,6 +165,14 @@ export async function createComment(
   return data
 }
 
+/** 切换行内评论的已解决标记 */
+export async function setCommentResolved(commentId: number, resolved: boolean): Promise<PrComment> {
+  const { data } = await client.patch<PrComment>(`/pr-comments/${commentId}`, { resolved })
+  return data
+}
+
+export type MergeStrategy = 'merge' | 'squash'
+
 export interface MergeResult {
   status: 'merged'
   merge_commit_sha: string
@@ -175,10 +184,14 @@ export interface MergeConflictError {
   files: string[]
 }
 
-/** 合并 PR。冲突时抛 { kind:'conflict', files } 供调用方弹专门对话框。 */
-export async function mergePull(prId: number): Promise<MergeResult> {
+/** 合并 PR。冲突时抛 { kind:'conflict', files } 供调用方弹专门对话框。strategy 默认 merge。 */
+export async function mergePull(prId: number, strategy: MergeStrategy = 'merge'): Promise<MergeResult> {
   try {
-    const { data } = await client.post<MergeResult>(`/pulls/${prId}/merge`)
+    const { data } = await client.post<MergeResult>(
+      `/pulls/${prId}/merge`,
+      undefined,
+      strategy === 'squash' ? { params: { strategy: 'squash' } } : undefined,
+    )
     return data
   } catch (e) {
     const err = e as AxiosError<{ code?: string; details?: { conflict_files?: string[] } }>
