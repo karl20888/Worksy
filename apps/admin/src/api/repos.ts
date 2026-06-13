@@ -113,6 +113,40 @@ export async function getRepo(repoId: number): Promise<RepoListItem> {
   return data
 }
 
+export interface CreateRepoPayload {
+  slug: string
+  name: string
+  description?: string
+  default_branch?: string
+}
+/** 新建仓库（owner/pm/dev）：后端 git init --bare 并落库 */
+export async function createRepo(
+  projectId: number,
+  payload: CreateRepoPayload,
+): Promise<RepoListItem> {
+  const { data } = await client.post<RepoListItem>(`/projects/${projectId}/repos`, payload)
+  return data
+}
+
+export interface UpdateRepoPayload {
+  name?: string
+  description?: string
+  default_branch?: string
+}
+/** 改仓库元数据（名称/描述/默认分支） */
+export async function updateRepo(
+  repoId: number,
+  payload: UpdateRepoPayload,
+): Promise<RepoListItem> {
+  const { data } = await client.patch<RepoListItem>(`/repos/${repoId}`, payload)
+  return data
+}
+
+/** 删除仓库（软删，owner/pm/dev） */
+export async function deleteRepo(repoId: number): Promise<void> {
+  await client.delete(`/repos/${repoId}`)
+}
+
 // 浏览（M2）
 export async function listBranches(repoId: number): Promise<BranchesResp> {
   const { data } = await client.get<BranchesResp>(`/repos/${repoId}/branches`)

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle } from 'lucide-vue-next'
+import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle, Pencil, XCircle } from 'lucide-vue-next'
 import { DiffView, DiffModeEnum } from '@git-diff-view/vue'
 import '@git-diff-view/vue/styles/diff-view.css'
-import { UiButton, UiTextarea, UiDialog, UiBadge, toast } from '@/ui'
+import { UiButton, UiInput, UiTextarea, UiDialog, UiBadge, toast, confirmDialog } from '@/ui'
 import {
   getPull, listPullCommits, getPullDiff, createReview, listPullComments, createComment,
-  mergePull, type MergeConflictError,
+  mergePull, updatePull, type MergeConflictError,
   type PrDetail as PrDetailDto, type PrComment, type ReviewState,
 } from '@/api/pulls'
 import type { CommitItem, FileDiff } from '@/api/repos'
@@ -42,6 +42,13 @@ const canWrite = computed(() => {
   const m = projectStore.memberOf(authStore.user?.id)
   return !!m && (ROLE_RANK[m.role] ?? 0) >= ROLE_RANK.dev
 })
+
+// 编辑标题/描述：后端 update_pull 仅需 member（本页仅成员可达，故 open 即可编辑）。
+// 关闭 PR：后端限「作者本人 / owner / pm / 超管」，与编辑拆开门控。
+const isAuthor = computed(() => !!pull.value && pull.value.author_id === authStore.user?.id)
+const canClose = computed(
+  () => authStore.isSuperAdmin || isAuthor.value || projectStore.canManage,
+)
 
 const hasChangesRequested = computed(() =>
   (pull.value?.reviews ?? []).some((r) => r.state === 'changes_requested'),
@@ -153,6 +160,59 @@ async function onMerge() {
     merging.value = false
   }
 }
+
+// ── 编辑 / 关闭 PR（M5 补缺）──────────────────────────
+const editOpen = ref(false)
+const editForm = ref({ title: '', description: '' })
+
+function openEdit() {
+  if (!pull.value) return
+  editForm.value = { title: pull.value.title, description: pull.value.description ?? '' }
+  editOpen.value = true
+}
+
+async function onSaveEdit() {
+  if (!pull.value) return
+  if (!editForm.value.title.trim()) {
+    toast.warning('标题不能为空')
+    return
+  }
+  submitting.value = true
+  try {
+    await updatePull(pull.value.id, {
+      title: editForm.value.title.trim(),
+      description: editForm.value.description.trim() || null,
+    })
+    editOpen.value = false
+    await reload()
+    toast.success('已保存')
+  } catch (e) {
+    toast.error(errMsg(e, '保存失败'))
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function onClose() {
+  if (!pull.value) return
+  const ok = await confirmDialog({
+    title: '关闭 PR',
+    message: `确定关闭 #${pull.value.number}「${pull.value.title}」？关闭后可由作者重新开启需另行处理，且不会合并任何代码。`,
+    confirmText: '关闭 PR',
+    type: 'warning',
+  })
+  if (!ok) return
+  submitting.value = true
+  try {
+    await updatePull(pull.value.id, { status: 'closed' })
+    await reload()
+    toast.success('PR 已关闭')
+  } catch (e) {
+    toast.error(errMsg(e, '关闭失败'))
+  } finally {
+    submitting.value = false
+  }
+}
 </script>
 
 <template>
@@ -166,6 +226,22 @@ async function onMerge() {
         <span class="text-gray-400 mr-1">#{{ pull.number }}</span>{{ pull.title }}
       </h2>
       <span class="text-xs px-2 py-0.5 rounded bg-gray-100">{{ pull.status }}</span>
+      <div class="flex-1" />
+      <template v-if="pull.status === 'open'">
+        <UiButton variant="ghost" size="sm" :disabled="submitting" @click="openEdit">
+          <Pencil :size="14" /> 编辑
+        </UiButton>
+        <UiButton
+          v-if="canClose"
+          variant="ghost"
+          size="sm"
+          class="!text-[var(--color-danger)]"
+          :disabled="submitting"
+          @click="onClose"
+        >
+          <XCircle :size="14" /> 关闭
+        </UiButton>
+      </template>
     </div>
     <div class="text-sm text-gray-500">{{ pull.source_branch }} → {{ pull.target_branch }}</div>
 
@@ -338,6 +414,24 @@ git push origin {{ pull.source_branch }}</pre>
         <UiButton :disabled="submitting" @click="submitReview">提交审批</UiButton>
       </template>
     </section>
+
+    <!-- 编辑 PR 对话框 -->
+    <UiDialog :open="editOpen" title="编辑 PR" @update:open="editOpen = $event">
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">标题</label>
+          <UiInput v-model="editForm.title" placeholder="PR 标题" />
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">描述</label>
+          <UiTextarea v-model="editForm.description" placeholder="PR 描述（可选）" :rows="4" />
+        </div>
+      </div>
+      <template #footer>
+        <UiButton variant="ghost" @click="editOpen = false">取消</UiButton>
+        <UiButton variant="primary" :disabled="submitting" @click="onSaveEdit">保存</UiButton>
+      </template>
+    </UiDialog>
   </div>
   <div v-else class="text-sm text-gray-400 py-8 text-center">加载中…</div>
 </template>
