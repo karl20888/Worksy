@@ -304,6 +304,21 @@ fn git_err(e: git2::Error) -> ApiError {
     }
 }
 
+/// 批量把 commit 的 git author_email 解析成 Worksy 用户并回填 author_user。
+async fn enrich_commit_authors(
+    state: &AppState,
+    commits: &mut [repo_browse::CommitSummary],
+) -> ApiResult<()> {
+    let emails: Vec<String> = commits.iter().map(|c| c.author_email.clone()).collect();
+    let map = crate::services::git_identity::resolve_by_emails(&state.db, &emails).await?;
+    for c in commits.iter_mut() {
+        c.author_user = map
+            .get(&crate::services::git_identity::email_key(&c.author_email))
+            .cloned();
+    }
+    Ok(())
+}
+
 pub async fn list_branches(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,
@@ -330,11 +345,12 @@ pub async fn list_commits(
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
     let r#ref = q.r#ref.unwrap_or(default_branch);
     let page = q.page.unwrap_or(1);
-    let result =
+    let mut result =
         tokio::task::spawn_blocking(move || repo_browse::list_commits(&disk_path, &r#ref, page))
             .await
             .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
             .map_err(git_err)?;
+    enrich_commit_authors(&state, &mut result.commits).await?;
     Ok(Json(result))
 }
 
@@ -344,10 +360,19 @@ pub async fn get_commit(
     user: CurrentUser,
 ) -> ApiResult<Json<repo_browse::CommitDetail>> {
     let (disk_path, _) = load_repo_for_read(&state, repo_id, &user).await?;
-    let detail = tokio::task::spawn_blocking(move || repo_browse::commit_detail(&disk_path, &sha))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-        .map_err(git_err)?;
+    let mut detail =
+        tokio::task::spawn_blocking(move || repo_browse::commit_detail(&disk_path, &sha))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
+    let map = crate::services::git_identity::resolve_by_emails(
+        &state.db,
+        std::slice::from_ref(&detail.author_email),
+    )
+    .await?;
+    detail.author_user = map
+        .get(&crate::services::git_identity::email_key(&detail.author_email))
+        .cloned();
     Ok(Json(detail))
 }
 

@@ -46,6 +46,8 @@ pub struct CommitSummary {
     pub author_email: String,
     pub committed_at: String,
     pub parent_count: usize,
+    /// 解析后的 Worksy 用户（git 邮箱→用户），由 handler 层 enrich；纯 git2 构造时为 None。
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 impl CommitSummary {
@@ -62,6 +64,7 @@ impl CommitSummary {
             author_email: author.email().unwrap_or("").to_string(),
             committed_at: commit_time_to_shanghai_rfc3339(commit.time().seconds()),
             parent_count: commit.parent_count(),
+            author_user: None,
         }
     }
 }
@@ -200,6 +203,8 @@ pub struct CommitDetail {
     pub parents: Vec<String>,
     pub stats: DiffStats,
     pub files: Vec<FileDiff>,
+    /// 解析后的 Worksy 用户（git 邮箱→用户），由 handler 层 enrich。
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 #[derive(Debug, Serialize)]
@@ -330,6 +335,7 @@ pub fn commit_detail(disk_path: &str, sha: &str) -> Result<CommitDetail, git2::E
             deletions: s.deletions(),
         },
         files,
+        author_user: None,
     })
 }
 
