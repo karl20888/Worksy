@@ -66,7 +66,7 @@ const specialFiles = computed(() =>
         <div class="text-sm font-semibold text-[var(--color-text)] whitespace-pre-wrap">{{ detail.message }}</div>
         <div class="text-xs text-[var(--color-text-faint)] mt-2">
           <span class="font-mono">{{ detail.short_sha }}</span>
-          · {{ detail.author_name }} &lt;{{ detail.author_email }}&gt;
+          · {{ detail.author_user?.display_name ?? detail.author_name }} &lt;{{ detail.author_email }}&gt;
           · {{ new Date(detail.committed_at).toLocaleString('zh-CN') }}
         </div>
         <div class="text-xs text-[var(--color-text-muted)] mt-2">

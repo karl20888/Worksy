@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle, Pencil, XCircle } from 'lucide-vue-next'
 import { DiffView, DiffModeEnum } from '@git-diff-view/vue'
 import '@git-diff-view/vue/styles/diff-view.css'
-import { UiButton, UiInput, UiTextarea, UiDialog, UiBadge, toast, confirmDialog } from '@/ui'
+import { UiButton, UiInput, UiTextarea, UiDialog, UiBadge, UiAvatar, toast, confirmDialog } from '@/ui'
 import {
   getPull, listPullCommits, getPullDiff, createReview, listPullComments, createComment,
   mergePull, updatePull, type MergeConflictError,
@@ -274,8 +274,9 @@ async function onClose() {
         <ul v-else class="space-y-1">
           <li v-for="r in pull.reviews" :key="r.reviewer_id" class="text-sm flex items-center gap-2">
             <Check v-if="r.state === 'approved'" class="w-4 h-4 text-green-600" />
+            <UiAvatar :name="r.reviewer_user?.display_name ?? ('用户' + r.reviewer_id)" :src="r.reviewer_user?.avatar_url ?? null" :size="18" />
             <span :class="r.state === 'changes_requested' ? 'text-amber-600' : 'text-gray-600'">
-              用户#{{ r.reviewer_id }}：{{ r.state }}
+              {{ r.reviewer_user?.display_name ?? ('用户#' + r.reviewer_id) }}：{{ r.state }}
             </span>
           </li>
         </ul>
@@ -288,7 +289,10 @@ async function onClose() {
         </h4>
         <ul class="space-y-2">
           <li v-for="c in overviewComments" :key="c.id" class="text-sm bg-gray-50 rounded px-3 py-2">
-            <div class="text-xs text-gray-400">用户#{{ c.author_id }} · {{ c.created_at }}</div>
+            <div class="text-xs text-gray-400 flex items-center gap-1">
+              <UiAvatar :name="c.author_user?.display_name ?? ('用户' + c.author_id)" :src="c.author_user?.avatar_url ?? null" :size="16" />
+              {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }} · {{ c.created_at }}
+            </div>
             <div class="whitespace-pre-wrap">{{ c.body }}</div>
           </li>
         </ul>
@@ -389,7 +393,7 @@ git push origin {{ pull.source_branch }}</pre>
             :key="c.id"
             class="text-xs bg-amber-50 rounded px-2 py-1"
           >
-            <span class="text-gray-400">L{{ c.line_number }} 用户#{{ c.author_id }}：</span>{{ c.body }}
+            <span class="text-gray-400">L{{ c.line_number }} {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }}：</span>{{ c.body }}
           </li>
         </ul>
       </div>

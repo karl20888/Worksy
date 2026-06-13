@@ -23,6 +23,14 @@ export interface BranchesResp {
   branches: BranchItem[]
 }
 
+/** git 身份解析后的 Worksy 用户（后端 enrich，匹配不上为 null） */
+export interface ResolvedUser {
+  id: number
+  username: string
+  display_name: string
+  avatar_url: string | null
+}
+
 export interface CommitItem {
   sha: string
   short_sha: string
@@ -32,6 +40,7 @@ export interface CommitItem {
   author_email: string
   committed_at: string
   parent_count: number
+  author_user: ResolvedUser | null
 }
 
 export interface CommitPage {
@@ -79,6 +88,7 @@ export interface CommitDetail {
   parents: string[]
   stats: DiffStats
   files: FileDiff[]
+  author_user: ResolvedUser | null
 }
 
 export interface TreeEntry {

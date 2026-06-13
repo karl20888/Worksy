@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { GitCommit, Loader2 } from 'lucide-vue-next'
-import { UiButton } from '@/ui'
+import { UiButton, UiAvatar } from '@/ui'
 import { listCommits, type CommitItem } from '@/api/repos'
 import CommitDetail from './CommitDetail.vue'
 
@@ -62,7 +62,8 @@ watch(() => [props.repoId, props.currentRef], () => load(true), { immediate: tru
             <div class="text-sm text-[var(--color-text)] truncate">{{ c.summary }}</div>
             <div class="text-xs text-[var(--color-text-faint)] mt-0.5">
               <span class="font-mono">{{ c.short_sha }}</span>
-              · {{ c.author_name }}
+              · <UiAvatar :name="c.author_user?.display_name ?? c.author_name" :src="c.author_user?.avatar_url ?? null" :size="14" class="inline-block align-middle" />
+              {{ c.author_user?.display_name ?? c.author_name }}
               · {{ new Date(c.committed_at).toLocaleString('zh-CN') }}
             </div>
           </div>

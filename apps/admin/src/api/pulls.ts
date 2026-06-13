@@ -1,6 +1,6 @@
 import client from './client'
 import type { AxiosError } from 'axios'
-import type { FileDiff, CommitItem } from './repos'
+import type { FileDiff, CommitItem, ResolvedUser } from './repos'
 
 export type PrStatus = 'open' | 'merged' | 'closed'
 export type ReviewState = 'approved' | 'changes_requested' | 'commented'
@@ -29,6 +29,7 @@ export interface ReviewSummaryItem {
   reviewer_id: number
   state: ReviewState
   created_at: string
+  reviewer_user: ResolvedUser | null
 }
 
 export interface PrComment {
@@ -39,6 +40,7 @@ export interface PrComment {
   commit_sha: string | null
   body: string
   created_at: string
+  author_user: ResolvedUser | null
 }
 
 export interface PrDetail {
@@ -61,6 +63,7 @@ export interface PrDetail {
   updated_at: string
   reviews: ReviewSummaryItem[]
   overview_comments: PrComment[]
+  author_user: ResolvedUser | null
 }
 
 export interface CreatePrPayload {
