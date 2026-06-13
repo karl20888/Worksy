@@ -445,6 +445,153 @@ pub struct RepoOverview {
     pub last_commit: Option<EntryLastCommit>,
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct LanguageStat {
+    pub lang: String,
+    pub bytes: u64,
+    pub percent: f64,
+}
+
+/// 语言统计扫描文件上限。
+pub const LANG_SCAN_FILE_CAP: usize = 10_000;
+
+/// 扩展名 → 语言名（linguist-lite，覆盖常见语言）。
+fn ext_to_lang(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "rs" => "Rust",
+        "ts" | "tsx" => "TypeScript",
+        "js" | "jsx" | "mjs" | "cjs" => "JavaScript",
+        "vue" => "Vue",
+        "py" => "Python",
+        "go" => "Go",
+        "java" => "Java",
+        "rb" => "Ruby",
+        "php" => "PHP",
+        "c" | "h" => "C",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => "C++",
+        "cs" => "C#",
+        "kt" | "kts" => "Kotlin",
+        "swift" => "Swift",
+        "scala" => "Scala",
+        "css" | "scss" | "sass" | "less" => "CSS",
+        "html" | "htm" => "HTML",
+        "json" => "JSON",
+        "yaml" | "yml" => "YAML",
+        "toml" => "TOML",
+        "md" | "markdown" => "Markdown",
+        "sh" | "bash" | "zsh" => "Shell",
+        "sql" => "SQL",
+        "xml" => "XML",
+        _ => return None,
+    })
+}
+
+/// 仓库语言占比（按 blob 字节聚合，文本文件）。空仓返回空。
+pub fn language_stats(disk_path: &str, r#ref: &str) -> Result<Vec<LanguageStat>, git2::Error> {
+    use std::collections::HashMap;
+    let repo = git2::Repository::open(disk_path)?;
+    let commit = match repo.revparse_single(r#ref).and_then(|o| o.peel_to_commit()) {
+        Ok(c) => c,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let tree = commit.tree()?;
+    // 先收集 (name, oid)，再查 blob 体积（避免 walk 闭包里借用 repo）
+    let mut files: Vec<(String, git2::Oid)> = Vec::new();
+    tree.walk(git2::TreeWalkMode::PreOrder, |_root, entry| {
+        if entry.kind() == Some(git2::ObjectType::Blob) {
+            if files.len() >= LANG_SCAN_FILE_CAP {
+                return git2::TreeWalkResult::Abort;
+            }
+            files.push((entry.name().unwrap_or("").to_string(), entry.id()));
+        }
+        git2::TreeWalkResult::Ok
+    })?;
+
+    let mut by_lang: HashMap<&'static str, u64> = HashMap::new();
+    for (name, oid) in files {
+        let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
+        let lang = if name.eq_ignore_ascii_case("dockerfile") {
+            Some("Dockerfile")
+        } else {
+            ext_to_lang(&ext)
+        };
+        if let Some(l) = lang {
+            if let Ok(b) = repo.find_blob(oid) {
+                if !b.is_binary() {
+                    *by_lang.entry(l).or_insert(0) += b.size() as u64;
+                }
+            }
+        }
+    }
+    let total: u64 = by_lang.values().sum();
+    let mut out: Vec<LanguageStat> = by_lang
+        .into_iter()
+        .map(|(lang, bytes)| LanguageStat {
+            lang: lang.to_string(),
+            bytes,
+            percent: if total > 0 {
+                bytes as f64 * 100.0 / total as f64
+            } else {
+                0.0
+            },
+        })
+        .collect();
+    out.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    Ok(out)
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Contributor {
+    pub author_name: String,
+    #[serde(skip_serializing)]
+    pub author_email: String,
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
+    pub commits: usize,
+}
+
+/// 仓库贡献者（按 author 邮箱聚合提交数，降序）。author_user 由 handler enrich。空仓返回空。
+pub fn contributors(disk_path: &str, default_branch: &str) -> Result<Vec<Contributor>, git2::Error> {
+    use std::collections::HashMap;
+    let repo = git2::Repository::open(disk_path)?;
+    let tip = match repo
+        .revparse_single(default_branch)
+        .and_then(|o| o.peel_to_commit())
+    {
+        Ok(c) => c,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut walk = repo.revwalk()?;
+    walk.set_sorting(git2::Sort::TIME)?;
+    walk.push(tip.id())?;
+    // email → (代表名, 次数)
+    let mut agg: HashMap<String, (String, usize)> = HashMap::new();
+    let mut scanned = 0usize;
+    for oid in walk {
+        if scanned >= COMMIT_COUNT_CAP {
+            break;
+        }
+        scanned += 1;
+        let oid = oid?;
+        let c = repo.find_commit(oid)?;
+        let a = c.author();
+        let email = crate::services::git_identity::email_key(a.email().unwrap_or(""));
+        let name = a.name().unwrap_or("").to_string();
+        let e = agg.entry(email).or_insert((name, 0));
+        e.1 += 1;
+    }
+    let mut out: Vec<Contributor> = agg
+        .into_iter()
+        .map(|(email, (name, commits))| Contributor {
+            author_name: name,
+            author_email: email,
+            author_user: None,
+            commits,
+        })
+        .collect();
+    out.sort_by(|a, b| b.commits.cmp(&a.commits));
+    Ok(out)
+}
+
 /// 统计 source 相对 target 的提交数（target..source，即 PR 的 commit 数）。异常返回 None。
 pub fn count_commits_between(disk_path: &str, target: &str, source: &str) -> Option<usize> {
     let repo = git2::Repository::open(disk_path).ok()?;
@@ -1339,6 +1486,57 @@ mod tests {
         assert_eq!(ov.commit_count, 3);
         assert!(!ov.commit_count_capped);
         assert_eq!(ov.last_commit.as_ref().unwrap().summary, "c2");
+    }
+
+    #[test]
+    fn contributors_aggregates_by_author() {
+        // Tester 提 2 次，Other 提 1 次
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("repo.git");
+        let work = tmp.path().join("work");
+        run_git(
+            tmp.path(),
+            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+        );
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "tester@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        std::fs::write(work.join("a"), "1\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "c1"]);
+        std::fs::write(work.join("a"), "2\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "c2"]);
+        run_git(&work, &["config", "user.email", "other@example.com"]);
+        run_git(&work, &["config", "user.name", "Other"]);
+        std::fs::write(work.join("a"), "3\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "c3"]);
+        run_git(&work, &["push", "origin", "main"]);
+
+        let cs = contributors(bare.to_str().unwrap(), "main").expect("contributors");
+        assert_eq!(cs.len(), 2);
+        assert_eq!(cs[0].author_name, "Tester"); // 2 次排第一
+        assert_eq!(cs[0].commits, 2);
+        assert_eq!(cs[1].commits, 1);
+    }
+
+    #[test]
+    fn language_stats_aggregates_by_extension() {
+        let (_tmp, bare) = fixture_repo_with_files(&[
+            ("main.rs", "fn main() { println!(\"hi\"); }\n"),
+            ("lib.rs", "pub fn x() {}\n"),
+            ("app.ts", "export const a = 1\n"),
+            ("README.md", "# doc\n"),
+        ]);
+        let langs = language_stats(bare.to_str().unwrap(), "main").expect("langs");
+        // Rust 两文件字节最多，应排第一
+        assert_eq!(langs[0].lang, "Rust");
+        assert!(langs.iter().any(|l| l.lang == "TypeScript"));
+        assert!(langs.iter().any(|l| l.lang == "Markdown"));
+        // 百分比合计约 100
+        let sum: f64 = langs.iter().map(|l| l.percent).sum();
+        assert!((sum - 100.0).abs() < 0.01);
     }
 
     #[test]

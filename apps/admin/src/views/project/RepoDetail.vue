@@ -6,11 +6,14 @@ import { UiTabs, UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
   listBranches, listTags, getRepo, updateRepo, deleteRepo, getReadme, getRepoOverview,
+  getLanguages, getContributors,
   type BranchItem, type TagItem, type RepoListItem, type RepoReadme, type RepoOverview,
+  type LanguageStat, type Contributor,
 } from '@/api/repos'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 import { GitBranch, Tag as TagIcon, GitCommitHorizontal } from 'lucide-vue-next'
+import { UiAvatar } from '@/ui'
 import { relTime } from '@/utils/relTime'
 import RichViewer from '@/components/rich/RichViewer.vue'
 import BranchSwitcher from './BranchSwitcher.vue'
@@ -69,13 +72,21 @@ async function copyClone() {
 }
 
 const overview = ref<RepoOverview | null>(null)
+const languages = ref<LanguageStat[]>([])
+const contributors = ref<Contributor[]>([])
 async function loadOverview() {
   try {
     overview.value = await getRepoOverview(repoId.value)
   } catch {
     overview.value = null
   }
+  getLanguages(repoId.value).then((l) => (languages.value = l)).catch(() => (languages.value = []))
+  getContributors(repoId.value).then((c) => (contributors.value = c)).catch(() => (contributors.value = []))
 }
+
+// 语言占比条配色（按降序取色）
+const LANG_COLORS = ['#3178c6', '#dea584', '#41b883', '#f1e05a', '#e34c26', '#563d7c', '#b07219', '#89e051']
+const topLanguages = computed(() => languages.value.slice(0, 6))
 
 const readme = ref<RepoReadme | null>(null)
 async function loadReadme() {
@@ -199,6 +210,40 @@ async function onDelete() {
         <span v-if="overview.last_commit" class="text-[var(--color-text-faint)]">
           最后更新 {{ relTime(overview.last_commit.committed_at) }}
         </span>
+      </div>
+
+      <!-- 语言占比条 -->
+      <div v-if="topLanguages.length" class="space-y-1">
+        <div class="flex h-2 rounded-full overflow-hidden">
+          <span
+            v-for="(l, i) in topLanguages"
+            :key="l.lang"
+            :style="{ width: l.percent + '%', background: LANG_COLORS[i % LANG_COLORS.length] }"
+            :title="`${l.lang} ${l.percent.toFixed(1)}%`"
+          />
+        </div>
+        <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-[var(--color-text-faint)]">
+          <span v-for="(l, i) in topLanguages" :key="l.lang" class="inline-flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full" :style="{ background: LANG_COLORS[i % LANG_COLORS.length] }" />
+            {{ l.lang }} {{ l.percent.toFixed(1) }}%
+          </span>
+        </div>
+      </div>
+
+      <!-- 贡献者 -->
+      <div v-if="contributors.length" class="flex items-center gap-2 text-xs text-[var(--color-text-faint)]">
+        <span>贡献者 {{ contributors.length }}</span>
+        <div class="flex items-center -space-x-1">
+          <UiAvatar
+            v-for="c in contributors.slice(0, 8)"
+            :key="c.author_name"
+            :name="c.author_user?.display_name ?? c.author_name"
+            :src="c.author_user?.avatar_url ?? null"
+            :size="22"
+            :title="`${c.author_user?.display_name ?? c.author_name} · ${c.commits} 次提交`"
+            class="ring-2 ring-[var(--color-surface)]"
+          />
+        </div>
       </div>
 
       <!-- clone 地址 -->

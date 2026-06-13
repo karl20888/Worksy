@@ -522,6 +522,46 @@ pub async fn get_tree(
     ))
 }
 
+pub async fn contributors(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<repo_browse::Contributor>>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let db_clone = default_branch.clone();
+    let mut list = tokio::task::spawn_blocking(move || {
+        repo_browse::contributors(&disk_path, &db_clone)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+    .map_err(git_err)?;
+    let emails: Vec<String> = list.iter().map(|c| c.author_email.clone()).collect();
+    let map = crate::services::git_identity::resolve_by_emails(&state.db, &emails).await?;
+    for c in list.iter_mut() {
+        c.author_user = map
+            .get(&crate::services::git_identity::email_key(&c.author_email))
+            .cloned();
+    }
+    Ok(Json(list))
+}
+
+pub async fn language_stats(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<Vec<repo_browse::LanguageStat>>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let langs = tokio::task::spawn_blocking(move || {
+        repo_browse::language_stats(&disk_path, &r#ref)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+    .map_err(git_err)?;
+    Ok(Json(langs))
+}
+
 pub async fn repo_overview(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,

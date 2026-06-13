@@ -176,6 +176,30 @@ export async function getRepoOverview(repoId: number): Promise<RepoOverview> {
   return data
 }
 
+export interface LanguageStat {
+  lang: string
+  bytes: number
+  percent: number
+}
+/** 仓库语言占比（按字节聚合，降序） */
+export async function getLanguages(repoId: number, ref?: string): Promise<LanguageStat[]> {
+  const { data } = await client.get<LanguageStat[]>(`/repos/${repoId}/languages`, {
+    params: ref ? { ref } : {},
+  })
+  return data
+}
+
+export interface Contributor {
+  author_name: string
+  author_user: ResolvedUser | null
+  commits: number
+}
+/** 仓库贡献者（按提交数降序） */
+export async function getContributors(repoId: number): Promise<Contributor[]> {
+  const { data } = await client.get<Contributor[]>(`/repos/${repoId}/contributors`)
+  return data
+}
+
 export interface RepoReadme {
   path: string
   content: string
