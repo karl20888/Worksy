@@ -10,6 +10,8 @@ export interface RepoListItem {
   created_by: number
   created_at: string
   updated_at: string
+  /** 默认分支最后提交（仅列表接口返回） */
+  last_commit?: EntryLastCommit | null
 }
 
 export interface BranchItem {

@@ -425,6 +425,17 @@ pub struct RepoOverview {
     pub last_commit: Option<EntryLastCommit>,
 }
 
+/// 仅取默认分支最后提交（仓库列表卡片用，比 repo_overview 轻，不做 revwalk 计数）。
+/// 打不开/空仓返回 None（不报错，列表不因单仓异常整体失败）。
+pub fn repo_last_commit(disk_path: &str, default_branch: &str) -> Option<EntryLastCommit> {
+    let repo = git2::Repository::open(disk_path).ok()?;
+    let c = repo
+        .revparse_single(default_branch)
+        .and_then(|o| o.peel_to_commit())
+        .ok()?;
+    Some(EntryLastCommit::from_commit(&c))
+}
+
 /// 仓库概览统计（分支/标签/提交数 + 默认分支最后提交）。last_commit.author_user 由 handler enrich。
 pub fn repo_overview(disk_path: &str, default_branch: &str) -> Result<RepoOverview, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;

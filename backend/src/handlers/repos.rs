@@ -57,6 +57,9 @@ pub struct RepoView {
     pub created_by: i64,
     pub created_at: String,
     pub updated_at: String,
+    /// 默认分支最后提交（仅 list_repos 填充，详情接口为 None）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_commit: Option<repo_browse::EntryLastCommit>,
 }
 
 impl RepoView {
@@ -71,6 +74,7 @@ impl RepoView {
             created_by: m.created_by,
             created_at: m.created_at.to_rfc3339(),
             updated_at: m.updated_at.to_rfc3339(),
+            last_commit: None,
         }
     }
 }
@@ -89,7 +93,31 @@ pub async fn list_repos(
         .order_by_desc(repository::Column::UpdatedAt)
         .all(&state.db)
         .await?;
-    Ok(Json(rows.into_iter().map(RepoView::from_model).collect()))
+    // 每仓取默认分支最后提交（git2 同步，丢 spawn_blocking；单仓异常返回 None 不拖垮列表）
+    let mut views: Vec<RepoView> = Vec::with_capacity(rows.len());
+    let mut emails: Vec<String> = Vec::new();
+    for m in rows {
+        let dp = m.disk_path.clone();
+        let db = m.default_branch.clone();
+        let last = tokio::task::spawn_blocking(move || repo_browse::repo_last_commit(&dp, &db))
+            .await
+            .unwrap_or(None);
+        if let Some(lc) = &last {
+            emails.push(lc.author_email.clone());
+        }
+        let mut v = RepoView::from_model(m);
+        v.last_commit = last;
+        views.push(v);
+    }
+    let map = crate::services::git_identity::resolve_by_emails(&state.db, &emails).await?;
+    for v in views.iter_mut() {
+        if let Some(lc) = v.last_commit.as_mut() {
+            lc.author_user = map
+                .get(&crate::services::git_identity::email_key(&lc.author_email))
+                .cloned();
+        }
+    }
+    Ok(Json(views))
 }
 
 pub async fn create_repo(
