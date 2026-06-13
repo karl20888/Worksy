@@ -56,6 +56,7 @@ export interface CommitItem {
   committed_at: string
   parent_count: number
   author_user: ResolvedUser | null
+  stats: DiffStats | null
 }
 
 export interface CommitPage {

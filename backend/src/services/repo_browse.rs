@@ -48,6 +48,8 @@ pub struct CommitSummary {
     pub parent_count: usize,
     /// 解析后的 Worksy 用户（git 邮箱→用户），由 handler 层 enrich；纯 git2 构造时为 None。
     pub author_user: Option<crate::services::git_identity::ResolvedUser>,
+    /// 与首父的 +/- 统计（仅 list_commits 填充，PR commits/file_history 为 None）。
+    pub stats: Option<DiffStats>,
 }
 
 impl CommitSummary {
@@ -65,8 +67,24 @@ impl CommitSummary {
             committed_at: commit_time_to_shanghai_rfc3339(commit.time().seconds()),
             parent_count: commit.parent_count(),
             author_user: None,
+            stats: None,
         }
     }
+}
+
+/// 提交与首父的 +/- 统计（首提交对空树）；异常返回 None 不阻断列表。
+fn commit_diff_stats(repo: &git2::Repository, commit: &git2::Commit) -> Option<DiffStats> {
+    let tree = commit.tree().ok()?;
+    let parent = commit.parent(0).ok().and_then(|p| p.tree().ok());
+    let diff = repo
+        .diff_tree_to_tree(parent.as_ref(), Some(&tree), None)
+        .ok()?;
+    let s = diff.stats().ok()?;
+    Some(DiffStats {
+        files_changed: s.files_changed(),
+        insertions: s.insertions(),
+        deletions: s.deletions(),
+    })
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -110,7 +128,7 @@ pub struct FileDiff {
     pub hunks: Vec<DiffHunk>,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct DiffStats {
     pub files_changed: usize,
     pub insertions: usize,
@@ -181,7 +199,9 @@ pub fn list_commits(disk_path: &str, r#ref: &str, page: usize) -> Result<CommitP
         }
         let oid = oid?;
         let commit = repo.find_commit(oid)?;
-        commits.push(CommitSummary::from_commit(&commit));
+        let mut cs = CommitSummary::from_commit(&commit);
+        cs.stats = commit_diff_stats(&repo, &commit);
+        commits.push(cs);
     }
     Ok(CommitPage {
         r#ref: r#ref.to_string(),
