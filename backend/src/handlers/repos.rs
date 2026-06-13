@@ -93,7 +93,7 @@ pub async fn list_repos(
         .order_by_desc(repository::Column::UpdatedAt)
         .all(&state.db)
         .await?;
-    // 每仓取默认分支最后提交（git2 同步，丢 spawn_blocking；单仓异常返回 None 不拖垮列表）
+    // 每仓取默认分支最后提交（git2 同步，逐仓 spawn_blocking 串行取；单仓异常返回 None 不拖垮列表）
     let mut views: Vec<RepoView> = Vec::with_capacity(rows.len());
     let mut emails: Vec<String> = Vec::new();
     for m in rows {

@@ -963,17 +963,21 @@ pub async fn list_pulls(
         }
     }
 
-    // 每 PR commit 数（git2 target..source，单 PR 异常 None 不拖垮列表）
-    let disk_path = repo.disk_path.clone();
-    for item in items.iter_mut() {
-        let dp = disk_path.clone();
-        let target = item.target_branch.clone();
-        let source = item.source_branch.clone();
-        item.commit_count = tokio::task::spawn_blocking(move || {
-            crate::services::repo_browse::count_commits_between(&dp, &target, &source)
+    // 每 PR commit 数：单次开仓批量算（避免每 PR 重开 Repository + 串行 await）
+    if !items.is_empty() {
+        let dp = repo.disk_path.clone();
+        let pairs: Vec<(String, String)> = items
+            .iter()
+            .map(|i| (i.target_branch.clone(), i.source_branch.clone()))
+            .collect();
+        let counts = tokio::task::spawn_blocking(move || {
+            crate::services::repo_browse::count_commits_between_batch(&dp, &pairs)
         })
         .await
-        .unwrap_or(None);
+        .unwrap_or_else(|_| vec![None; items.len()]);
+        for (item, c) in items.iter_mut().zip(counts) {
+            item.commit_count = c;
+        }
     }
 
     Ok(Json(PrListResponse {

@@ -191,6 +191,7 @@ export async function getLanguages(repoId: number, ref?: string): Promise<Langua
 
 export interface Contributor {
   author_name: string
+  author_email: string
   author_user: ResolvedUser | null
   commits: number
 }

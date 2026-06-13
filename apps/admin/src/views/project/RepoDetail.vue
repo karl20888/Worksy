@@ -236,7 +236,7 @@ async function onDelete() {
         <div class="flex items-center -space-x-1">
           <UiAvatar
             v-for="c in contributors.slice(0, 8)"
-            :key="c.author_name"
+            :key="c.author_email"
             :name="c.author_user?.display_name ?? c.author_name"
             :src="c.author_user?.avatar_url ?? null"
             :size="22"

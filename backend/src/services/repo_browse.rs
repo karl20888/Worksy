@@ -543,7 +543,7 @@ pub fn language_stats(disk_path: &str, r#ref: &str) -> Result<Vec<LanguageStat>,
 #[derive(Debug, Serialize, Clone)]
 pub struct Contributor {
     pub author_name: String,
-    #[serde(skip_serializing)]
+    /// 暴露 git 邮箱（前端按它做稳定 key；与 EntryLastCommit 口径一致——git 邮箱本就在历史里公开）
     pub author_email: String,
     pub author_user: Option<crate::services::git_identity::ResolvedUser>,
     pub commits: usize,
@@ -564,7 +564,7 @@ pub fn contributors(
         Err(_) => return Ok(Vec::new()),
     };
     let mut walk = repo.revwalk()?;
-    walk.set_sorting(git2::Sort::TIME)?;
+    walk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL)?;
     walk.push(tip.id())?;
     // email → (代表名, 次数)
     let mut agg: HashMap<String, (String, usize)> = HashMap::new();
@@ -595,9 +595,8 @@ pub fn contributors(
     Ok(out)
 }
 
-/// 统计 source 相对 target 的提交数（target..source，即 PR 的 commit 数）。异常返回 None。
-pub fn count_commits_between(disk_path: &str, target: &str, source: &str) -> Option<usize> {
-    let repo = git2::Repository::open(disk_path).ok()?;
+/// 单次开仓内算 (target, source) 的提交数（target..source）。
+fn count_between_in_repo(repo: &git2::Repository, target: &str, source: &str) -> Option<usize> {
     let s = repo
         .revparse_single(source)
         .and_then(|o| o.peel_to_commit())
@@ -611,6 +610,22 @@ pub fn count_commits_between(disk_path: &str, target: &str, source: &str) -> Opt
         let _ = walk.hide(t.id());
     }
     Some(walk.count())
+}
+
+/// 批量算多个 (target, source) 的提交数，复用单次开仓（避免每 PR 重开 Repository）。
+/// 仓库打不开时返回等长 None 向量。
+pub fn count_commits_between_batch(
+    disk_path: &str,
+    pairs: &[(String, String)],
+) -> Vec<Option<usize>> {
+    let repo = match git2::Repository::open(disk_path) {
+        Ok(r) => r,
+        Err(_) => return vec![None; pairs.len()],
+    };
+    pairs
+        .iter()
+        .map(|(target, source)| count_between_in_repo(&repo, target, source))
+        .collect()
 }
 
 /// 仅取默认分支最后提交（仓库列表卡片用，比 repo_overview 轻，不做 revwalk 计数）。
@@ -642,7 +657,7 @@ pub fn repo_overview(disk_path: &str, default_branch: &str) -> Result<RepoOvervi
         Some(c) => {
             let last = EntryLastCommit::from_commit(&c);
             let mut walk = repo.revwalk()?;
-            walk.set_sorting(git2::Sort::TIME)?;
+            walk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL)?;
             walk.push(c.id())?;
             let mut n = 0usize;
             let mut capped = false;
