@@ -178,6 +178,16 @@ pub async fn create_repo(
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))??;
 
+    // 装分支保护 pre-receive 钩子（新仓无规则，写空 conf；后续规则变更再重写）
+    let dp_hook = disk_path_str.clone();
+    if let Err(e) =
+        tokio::task::spawn_blocking(move || crate::services::git_protection::sync(&dp_hook, &[]))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))?
+    {
+        tracing::warn!("建仓装保护钩子失败(忽略): {e}");
+    }
+
     let now = time::now();
     let am = repository::ActiveModel {
         org_id: Set(user.org_id),

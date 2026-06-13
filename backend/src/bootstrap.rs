@@ -106,6 +106,22 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
     ON pr_comments(pr_id, created_at) WHERE deleted_at IS NULL"#,
     r#"CREATE INDEX IF NOT EXISTS pr_comments_pr_file_idx
     ON pr_comments(pr_id, file_path) WHERE file_path IS NOT NULL AND deleted_at IS NULL"#,
+    // iter/15：分支保护规则（仓库级，精确分支名）
+    r#"CREATE TABLE IF NOT EXISTS branch_protection_rules (
+    id                 BIGSERIAL    PRIMARY KEY,
+    org_id             BIGINT       NOT NULL DEFAULT 1,
+    repo_id            BIGINT       NOT NULL REFERENCES repositories(id),
+    branch             VARCHAR(255) NOT NULL,
+    require_pr         BOOLEAN      NOT NULL DEFAULT FALSE,
+    no_force_push      BOOLEAN      NOT NULL DEFAULT TRUE,
+    no_delete          BOOLEAN      NOT NULL DEFAULT TRUE,
+    required_approvals INTEGER      NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ  NOT NULL,
+    updated_at         TIMESTAMPTZ  NOT NULL,
+    deleted_at         TIMESTAMPTZ
+)"#,
+    r#"CREATE UNIQUE INDEX IF NOT EXISTS branch_protection_repo_branch_uq
+    ON branch_protection_rules(repo_id, branch) WHERE deleted_at IS NULL"#,
 ];
 
 /// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，

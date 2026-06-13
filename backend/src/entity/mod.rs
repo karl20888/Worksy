@@ -1,5 +1,6 @@
 pub mod attachment;
 pub mod audit_log;
+pub mod branch_protection_rule;
 pub mod comment;
 pub mod commit_link;
 pub mod document;

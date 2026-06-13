@@ -33,6 +33,11 @@ async fn main() -> anyhow::Result<()> {
     bootstrap::ensure_schema(&db).await?;
     bootstrap::seed_initial(&db).await?;
     bootstrap::ensure_upload_dir(&config.upload_dir)?;
+    // 给所有仓库回填分支保护 pre-receive 钩子（老库平滑升级，幂等）
+    match worksy_backend::services::git_protection::ensure_all(&db).await {
+        Ok(n) => tracing::info!("分支保护钩子已就绪：{n} 个仓库"),
+        Err(e) => tracing::warn!("回填分支保护钩子失败(忽略): {e}"),
+    }
 
     let notifier = Arc::new(NotifyDispatcher::new());
     let config_arc = Arc::new(config.clone());
