@@ -5,11 +5,12 @@ import { Loader2, Pencil, Trash2, Copy } from 'lucide-vue-next'
 import { UiTabs, UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
-  listBranches, listTags, getRepo, updateRepo, deleteRepo, getReadme,
-  type BranchItem, type TagItem, type RepoListItem, type RepoReadme,
+  listBranches, listTags, getRepo, updateRepo, deleteRepo, getReadme, getRepoOverview,
+  type BranchItem, type TagItem, type RepoListItem, type RepoReadme, type RepoOverview,
 } from '@/api/repos'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
+import { GitBranch, Tag as TagIcon, GitCommitHorizontal } from 'lucide-vue-next'
 import RichViewer from '@/components/rich/RichViewer.vue'
 import BranchSwitcher from './BranchSwitcher.vue'
 import RepoFileBrowser from './RepoFileBrowser.vue'
@@ -66,6 +67,31 @@ async function copyClone() {
   }
 }
 
+const overview = ref<RepoOverview | null>(null)
+async function loadOverview() {
+  try {
+    overview.value = await getRepoOverview(repoId.value)
+  } catch {
+    overview.value = null
+  }
+}
+
+function relTime(iso: string): string {
+  const t = new Date(iso).getTime()
+  if (!Number.isFinite(t)) return ''
+  const sec = Math.floor((Date.now() - t) / 1000)
+  if (sec < 60) return '刚刚'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `${h} 小时前`
+  const d = Math.floor(h / 24)
+  if (d < 30) return `${d} 天前`
+  const mo = Math.floor(d / 30)
+  if (mo < 12) return `${mo} 个月前`
+  return `${Math.floor(mo / 12)} 年前`
+}
+
 const readme = ref<RepoReadme | null>(null)
 async function loadReadme() {
   if (!currentRef.value) {
@@ -86,6 +112,7 @@ async function init() {
     const b = await listBranches(repoId.value)
     branches.value = b.branches
     tags.value = await listTags(repoId.value).catch(() => [])
+    void loadOverview()
     // 置 currentRef 触发下方 watch 加载 README（避免与手动调用重复请求）
     currentRef.value = b.default_branch
   } finally {
@@ -174,6 +201,19 @@ async function onDelete() {
         <UiButton v-if="canWrite" variant="ghost" size="sm" class="!text-[var(--color-danger)]" @click="onDelete">
           <Trash2 :size="14" /> 删除
         </UiButton>
+      </div>
+
+      <!-- 描述 + 统计条（GitHub 风格） -->
+      <p v-if="repo?.description" class="text-sm text-[var(--color-text-muted)]">{{ repo.description }}</p>
+      <div v-if="overview" class="flex items-center gap-4 text-xs text-[var(--color-text-muted)] flex-wrap">
+        <span class="inline-flex items-center gap-1"><GitBranch :size="13" /> {{ overview.branch_count }} 分支</span>
+        <span class="inline-flex items-center gap-1"><TagIcon :size="13" /> {{ overview.tag_count }} 标签</span>
+        <span class="inline-flex items-center gap-1">
+          <GitCommitHorizontal :size="13" /> {{ overview.commit_count }}{{ overview.commit_count_capped ? '+' : '' }} 提交
+        </span>
+        <span v-if="overview.last_commit" class="text-[var(--color-text-faint)]">
+          最后更新 {{ relTime(overview.last_commit.committed_at) }}
+        </span>
       </div>
 
       <!-- clone 地址 -->

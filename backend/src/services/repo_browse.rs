@@ -413,6 +413,60 @@ pub struct TreeEntryRich {
 
 /// tree_with_last_commits 的 revwalk 上限：扫满即停，未解析的 entry last_commit=None。
 pub const TREE_LASTCOMMIT_SCAN_LIMIT: usize = 2000;
+/// commit 计数上限：超过显示 "N+"，避免超大仓库 revwalk 跑满。
+pub const COMMIT_COUNT_CAP: usize = 10_000;
+
+#[derive(Debug, Serialize)]
+pub struct RepoOverview {
+    pub branch_count: usize,
+    pub tag_count: usize,
+    pub commit_count: usize,
+    pub commit_count_capped: bool,
+    pub last_commit: Option<EntryLastCommit>,
+}
+
+/// 仓库概览统计（分支/标签/提交数 + 默认分支最后提交）。last_commit.author_user 由 handler enrich。
+pub fn repo_overview(disk_path: &str, default_branch: &str) -> Result<RepoOverview, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let branch_count = repo
+        .branches(Some(git2::BranchType::Local))
+        .map(|it| it.count())
+        .unwrap_or(0);
+    let tag_count = repo.tag_names(None).map(|n| n.len()).unwrap_or(0);
+
+    // 默认分支 tip + revwalk 计数（封顶）
+    let tip = repo
+        .revparse_single(default_branch)
+        .and_then(|o| o.peel_to_commit())
+        .ok();
+    let (commit_count, commit_count_capped, last_commit) = match tip {
+        Some(c) => {
+            let last = EntryLastCommit::from_commit(&c);
+            let mut walk = repo.revwalk()?;
+            walk.set_sorting(git2::Sort::TIME)?;
+            walk.push(c.id())?;
+            let mut n = 0usize;
+            let mut capped = false;
+            for oid in walk {
+                let _ = oid?;
+                n += 1;
+                if n >= COMMIT_COUNT_CAP {
+                    capped = true;
+                    break;
+                }
+            }
+            (n, capped, Some(last))
+        }
+        None => (0, false, None),
+    };
+    Ok(RepoOverview {
+        branch_count,
+        tag_count,
+        commit_count,
+        commit_count_capped,
+        last_commit,
+    })
+}
 
 /// 目录列表 + 每个 entry 的"最后改动提交"（仿 GitHub 文件列表）。
 /// 一次 revwalk 最新→旧，按"改动路径的当前层段名"匹配未解析 entry，命中即定其 last_commit。
@@ -1220,6 +1274,39 @@ mod tests {
             p2.commits[0].summary,
             format!("a v{}", total - PER_PAGE - 1)
         );
+    }
+
+    #[test]
+    fn repo_overview_counts_branches_tags_commits() {
+        let (tmp, bare) = fixture_bare_repo(&["c0", "c1", "c2"]); // 3 commits on main
+        let work = tmp.path().join("ovwork");
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "t@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        run_git(&work, &["tag", "v1.0"]);
+        run_git(&work, &["checkout", "-b", "feature"]);
+        run_git(&work, &["push", "origin", "feature"]);
+        run_git(&work, &["push", "origin", "--tags"]);
+        let ov = repo_overview(bare.to_str().unwrap(), "main").expect("overview");
+        assert_eq!(ov.branch_count, 2); // main + feature
+        assert_eq!(ov.tag_count, 1);
+        assert_eq!(ov.commit_count, 3);
+        assert!(!ov.commit_count_capped);
+        assert_eq!(ov.last_commit.as_ref().unwrap().summary, "c2");
+    }
+
+    #[test]
+    fn repo_overview_empty_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("empty.git");
+        run_git(
+            tmp.path(),
+            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+        );
+        let ov = repo_overview(bare.to_str().unwrap(), "main").expect("overview");
+        assert_eq!(ov.branch_count, 0);
+        assert_eq!(ov.commit_count, 0);
+        assert!(ov.last_commit.is_none());
     }
 
     #[test]

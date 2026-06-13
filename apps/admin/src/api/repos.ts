@@ -160,6 +160,19 @@ export async function getRepo(repoId: number): Promise<RepoListItem> {
   return data
 }
 
+export interface RepoOverview {
+  branch_count: number
+  tag_count: number
+  commit_count: number
+  commit_count_capped: boolean
+  last_commit: EntryLastCommit | null
+}
+/** 仓库统计概览（分支/标签/提交数 + 最后提交） */
+export async function getRepoOverview(repoId: number): Promise<RepoOverview> {
+  const { data } = await client.get<RepoOverview>(`/repos/${repoId}/overview`)
+  return data
+}
+
 export interface RepoReadme {
   path: string
   content: string

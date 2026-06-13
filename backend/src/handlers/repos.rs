@@ -494,6 +494,32 @@ pub async fn get_tree(
     ))
 }
 
+pub async fn repo_overview(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<Json<repo_browse::RepoOverview>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let db_clone = default_branch.clone();
+    let mut ov = tokio::task::spawn_blocking(move || {
+        repo_browse::repo_overview(&disk_path, &db_clone)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+    .map_err(git_err)?;
+    if let Some(lc) = ov.last_commit.as_mut() {
+        let map = crate::services::git_identity::resolve_by_emails(
+            &state.db,
+            std::slice::from_ref(&lc.author_email),
+        )
+        .await?;
+        lc.author_user = map
+            .get(&crate::services::git_identity::email_key(&lc.author_email))
+            .cloned();
+    }
+    Ok(Json(ov))
+}
+
 pub async fn get_tree_rich(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,
