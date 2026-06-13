@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Loader2, Pencil, Trash2, Copy } from 'lucide-vue-next'
-import { UiTabs, UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
+import { UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
   listBranches, listTags, getRepo, updateRepo, deleteRepo, getReadme, getRepoOverview,
@@ -17,6 +17,7 @@ import { UiAvatar } from '@/ui'
 import { relTime } from '@/utils/relTime'
 import RichViewer from '@/components/rich/RichViewer.vue'
 import BranchSwitcher from './BranchSwitcher.vue'
+import RepoTabs from './RepoTabs.vue'
 import RepoFileBrowser from './RepoFileBrowser.vue'
 import CommitList from './CommitList.vue'
 
@@ -36,12 +37,12 @@ const branches = ref<BranchItem[]>([])
 const tags = ref<TagItem[]>([])
 const currentRef = ref('')
 const loading = ref(false)
-const subTab = ref('files')
-
-const SUB_TABS = [
-  { value: 'files', label: '代码' },
-  { value: 'commits', label: '提交' },
-]
+const projectId = computed(() => Number(route.params.id))
+// 代码/提交 由 ?tab= 驱动（RepoTabs 链接带 query），使「提交」可被外部直链/PR 页标签条选中
+const subTab = computed(() => (route.query.tab === 'commits' ? 'commits' : 'files'))
+const repoTabActive = computed<'code' | 'commits'>(() =>
+  subTab.value === 'commits' ? 'commits' : 'code',
+)
 
 // ── clone 地址（HTTP + PAT） ──────────────────────────
 const cloneUrl = computed(() => {
@@ -181,23 +182,23 @@ async function onDelete() {
       <Loader2 class="inline-block animate-spin mr-1" :size="16" /> 加载中…
     </div>
     <template v-else>
-      <div class="flex items-center gap-3 flex-wrap">
-        <h2 class="text-lg font-semibold text-[var(--color-text)]">{{ repo?.name }}</h2>
-        <span class="font-mono text-xs text-[var(--color-text-muted)]">{{ repo?.slug }}</span>
-        <div class="flex-1" />
-        <BranchSwitcher
-          v-if="branches.length"
-          v-model="currentRef"
-          :branches="branches"
-          :tags="tags"
-        />
-        <UiButton v-if="canWrite" variant="ghost" size="sm" @click="openEdit">
-          <Pencil :size="14" /> 编辑
-        </UiButton>
-        <UiButton v-if="canWrite" variant="ghost" size="sm" class="!text-[var(--color-danger)]" @click="onDelete">
-          <Trash2 :size="14" /> 删除
-        </UiButton>
-      </div>
+      <!-- 仓库外壳：名 + 代码/提交/PR 标签条 + 操作 -->
+      <RepoTabs
+        :project-id="projectId"
+        :repo-id="repoId"
+        :repo-name="repo?.name"
+        :repo-slug="repo?.slug"
+        :active="repoTabActive"
+      >
+        <template #actions>
+          <UiButton v-if="canWrite" variant="ghost" size="sm" @click="openEdit">
+            <Pencil :size="14" /> 编辑
+          </UiButton>
+          <UiButton v-if="canWrite" variant="ghost" size="sm" class="!text-[var(--color-danger)]" @click="onDelete">
+            <Trash2 :size="14" /> 删除
+          </UiButton>
+        </template>
+      </RepoTabs>
 
       <!-- 描述 + 统计条（GitHub 风格） -->
       <p v-if="repo?.description" class="text-sm text-[var(--color-text-muted)]">{{ repo.description }}</p>
@@ -259,29 +260,15 @@ async function onDelete() {
         </p>
       </div>
 
-      <div class="flex items-end gap-0 border-b border-[var(--color-border)]">
-        <UiTabs v-model="subTab" :items="SUB_TABS" class="border-b-0" />
-        <RouterLink
-          :to="{ name: 'project-repo-pulls', params: { id: route.params.id, repoId } }"
-          class="relative px-4 py-2 text-sm font-medium cursor-pointer outline-none transition-colors -mb-px"
-          :class="$route.name?.toString().startsWith('project-repo-pulls') || $route.name === 'project-pr-detail'
-            ? 'text-[var(--color-primary)]'
-            : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'"
-        >
-          PR
-          <span
-            class="absolute left-2 right-2 -bottom-px h-0.5 rounded-t transition-colors"
-            :class="$route.name?.toString().startsWith('project-repo-pulls') || $route.name === 'project-pr-detail'
-              ? 'bg-[var(--color-primary)]'
-              : 'bg-transparent'"
-          />
-        </RouterLink>
-      </div>
-
       <div v-if="!branches.length" class="p-12 text-center text-[var(--color-text-faint)] border border-dashed border-[var(--color-border)] rounded-lg">
         空仓库：还没有任何分支。push 第一个提交后再来浏览。
       </div>
       <template v-else>
+        <!-- 分支/标签切换器（位于代码/提交正文上方） -->
+        <div class="flex justify-end">
+          <BranchSwitcher v-model="currentRef" :branches="branches" :tags="tags" />
+        </div>
+
         <RepoFileBrowser v-if="subTab === 'files'" :repo-id="repoId" :current-ref="currentRef" />
         <CommitList v-else :repo-id="repoId" :current-ref="currentRef" />
 

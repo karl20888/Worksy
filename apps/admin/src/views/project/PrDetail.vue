@@ -1,22 +1,41 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle, Pencil, XCircle } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle, Pencil, XCircle, ArrowLeft } from 'lucide-vue-next'
 import { DiffView, DiffModeEnum } from '@git-diff-view/vue'
 import '@git-diff-view/vue/styles/diff-view.css'
 import { UiButton, UiInput, UiTextarea, UiDialog, UiBadge, UiAvatar, toast, confirmDialog } from '@/ui'
 import {
   getPull, listPullCommits, getPullDiff, createReview, listPullComments, createComment,
   mergePull, updatePull, type MergeConflictError,
-  type PrDetail as PrDetailDto, type PrComment, type ReviewState,
+  type PrDetail as PrDetailDto, type PrComment, type ReviewState, type PrStatus,
 } from '@/api/pulls'
-import type { CommitItem, FileDiff } from '@/api/repos'
+import { getRepo, type CommitItem, type FileDiff, type RepoListItem } from '@/api/repos'
 import { errMsg } from '@/api/client'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
+import RepoTabs from './RepoTabs.vue'
 
 const route = useRoute()
+const router = useRouter()
+const projectId = computed(() => Number(route.params.id))
+const repoId = computed(() => Number(route.params.repoId))
 const prId = computed(() => Number(route.params.prId))
+const repo = ref<RepoListItem | null>(null)
+
+// PR 状态 / 审批态中文映射（替代原始英文）
+const PR_STATUS_LABEL: Record<PrStatus, string> = { open: '进行中', merged: '已合并', closed: '已关闭' }
+const REVIEW_STATE_LABEL: Record<string, string> = {
+  approved: '已批准',
+  changes_requested: '请求修改',
+  commented: '已评论',
+}
+const prStatusColor = (s: PrStatus) =>
+  s === 'open' ? 'text-emerald-600' : s === 'merged' ? 'text-violet-600' : 'text-[var(--color-text-faint)]'
+
+function backToList() {
+  router.push({ name: 'project-repo-pulls', params: { id: projectId.value, repoId: repoId.value } })
+}
 
 const projectStore = useProjectStore()
 const authStore = useAuthStore()
@@ -71,6 +90,9 @@ async function reload() {
   // 确保当前项目上下文（含成员）已进，供 canWrite 计算。enter 内部按 current.id 幂等。
   if (pull.value) {
     await projectStore.enter(pull.value.project_id)
+  }
+  if (!repo.value) {
+    getRepo(repoId.value).then((r) => (repo.value = r)).catch(() => {})
   }
 }
 async function loadCommits() {
@@ -216,226 +238,234 @@ async function onClose() {
 </script>
 
 <template>
-  <div v-if="pull" class="space-y-4">
-    <div class="flex items-center gap-2">
-      <GitPullRequest
-        class="w-5 h-5"
-        :class="pull.status === 'open' ? 'text-green-600' : pull.status === 'merged' ? 'text-purple-600' : 'text-gray-400'"
-      />
-      <h2 class="text-lg font-medium">
-        <span class="text-gray-400 mr-1">#{{ pull.number }}</span>{{ pull.title }}
-      </h2>
-      <span class="text-xs px-2 py-0.5 rounded bg-gray-100">{{ pull.status }}</span>
-      <div class="flex-1" />
-      <template v-if="pull.status === 'open'">
-        <UiButton variant="ghost" size="sm" :disabled="submitting" @click="openEdit">
-          <Pencil :size="14" /> 编辑
-        </UiButton>
-        <UiButton
-          v-if="canClose"
-          variant="ghost"
-          size="sm"
-          class="!text-[var(--color-danger)]"
-          :disabled="submitting"
-          @click="onClose"
-        >
-          <XCircle :size="14" /> 关闭
-        </UiButton>
-      </template>
-    </div>
-    <div class="text-sm text-gray-500">{{ pull.source_branch }} → {{ pull.target_branch }}</div>
+  <div class="p-6 space-y-4">
+    <RepoTabs
+      :project-id="projectId"
+      :repo-id="repoId"
+      :repo-name="repo?.name"
+      :repo-slug="repo?.slug"
+      active="pulls"
+    />
 
-    <div class="flex gap-1 border-b">
+    <template v-if="pull">
       <button
-        v-for="t in (['overview','commits','changes','review'] as const)"
-        :key="t"
-        class="px-3 py-2 text-sm -mb-px border-b-2"
-        :class="tab === t ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500'"
-        @click="switchTab(t)"
+        type="button"
+        class="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline"
+        @click="backToList"
       >
-        {{ { overview: '概览', commits: 'Commits', changes: 'Changes', review: '评审' }[t] }}
+        <ArrowLeft :size="13" /> 返回 PR 列表
       </button>
-    </div>
 
-    <!-- 概览 -->
-    <section v-if="tab === 'overview'" class="space-y-4">
-      <p v-if="pull.description" class="whitespace-pre-wrap text-sm text-gray-700">{{ pull.description }}</p>
-      <RouterLink
-        v-if="pull.work_item_key"
-        :to="{ name: 'work-item-page', params: { id: pull.work_item_id } }"
-        class="text-sm text-indigo-600"
-      >
-        关联工作项：{{ pull.work_item_key }}
-      </RouterLink>
+      <div class="flex items-center gap-2 flex-wrap">
+        <GitPullRequest class="w-5 h-5 shrink-0" :class="prStatusColor(pull.status)" />
+        <h2 class="text-lg font-medium text-[var(--color-text)]">
+          <span class="text-[var(--color-text-faint)] mr-1">#{{ pull.number }}</span>{{ pull.title }}
+        </h2>
+        <UiBadge>{{ PR_STATUS_LABEL[pull.status] }}</UiBadge>
+        <div class="flex-1" />
+        <template v-if="pull.status === 'open'">
+          <UiButton variant="ghost" size="sm" :disabled="submitting" @click="openEdit">
+            <Pencil :size="14" /> 编辑
+          </UiButton>
+          <UiButton
+            v-if="canClose"
+            variant="ghost"
+            size="sm"
+            class="!text-[var(--color-danger)]"
+            :disabled="submitting"
+            @click="onClose"
+          >
+            <XCircle :size="14" /> 关闭
+          </UiButton>
+        </template>
+      </div>
+      <div class="text-sm text-[var(--color-text-muted)] font-mono">{{ pull.source_branch }} → {{ pull.target_branch }}</div>
 
-      <div>
-        <h4 class="text-sm font-medium mb-1">审批汇总</h4>
-        <div v-if="!pull.reviews.length" class="text-xs text-gray-400">暂无审批</div>
-        <ul v-else class="space-y-1">
-          <li v-for="r in pull.reviews" :key="r.reviewer_id" class="text-sm flex items-center gap-2">
-            <Check v-if="r.state === 'approved'" class="w-4 h-4 text-green-600" />
-            <UiAvatar :name="r.reviewer_user?.display_name ?? ('用户' + r.reviewer_id)" :src="r.reviewer_user?.avatar_url ?? null" :size="18" />
-            <span :class="r.state === 'changes_requested' ? 'text-amber-600' : 'text-gray-600'">
-              {{ r.reviewer_user?.display_name ?? ('用户#' + r.reviewer_id) }}：{{ r.state }}
-            </span>
-          </li>
-        </ul>
-        <p v-if="hasChangesRequested" class="text-xs text-amber-600 mt-1">存在「请求修改」，合并需谨慎</p>
+      <div class="flex gap-1 border-b border-[var(--color-border)]">
+        <button
+          v-for="t in (['overview','commits','changes','review'] as const)"
+          :key="t"
+          type="button"
+          class="px-3 py-2 text-sm -mb-px border-b-2 transition-colors"
+          :class="tab === t
+            ? 'border-[var(--color-primary)] text-[var(--color-primary)]'
+            : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'"
+          @click="switchTab(t)"
+        >
+          {{ { overview: '概览', commits: '提交', changes: '变更', review: '评审' }[t] }}
+        </button>
       </div>
 
-      <div>
-        <h4 class="text-sm font-medium mb-1 flex items-center gap-1">
-          <MessageSquare class="w-4 h-4" /> 概览评论
-        </h4>
-        <ul class="space-y-2">
-          <li v-for="c in overviewComments" :key="c.id" class="text-sm bg-gray-50 rounded px-3 py-2">
-            <div class="text-xs text-gray-400 flex items-center gap-1">
-              <UiAvatar :name="c.author_user?.display_name ?? ('用户' + c.author_id)" :src="c.author_user?.avatar_url ?? null" :size="16" />
-              {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }} · {{ c.created_at }}
+      <!-- 概览 -->
+      <section v-if="tab === 'overview'" class="space-y-4">
+        <p v-if="pull.description" class="whitespace-pre-wrap text-sm text-[var(--color-text-soft)]">{{ pull.description }}</p>
+        <RouterLink
+          v-if="pull.work_item_key"
+          :to="{ name: 'work-item-page', params: { id: pull.work_item_id } }"
+          class="inline-block text-sm text-[var(--color-primary)] hover:underline"
+        >
+          关联工作项：{{ pull.work_item_key }}
+        </RouterLink>
+
+        <div>
+          <h4 class="text-sm font-medium mb-1 text-[var(--color-text)]">审批汇总</h4>
+          <div v-if="!pull.reviews.length" class="text-xs text-[var(--color-text-faint)]">暂无审批</div>
+          <ul v-else class="space-y-1">
+            <li v-for="r in pull.reviews" :key="r.reviewer_id" class="text-sm flex items-center gap-2">
+              <Check v-if="r.state === 'approved'" class="w-4 h-4 text-emerald-600" />
+              <UiAvatar :name="r.reviewer_user?.display_name ?? ('用户' + r.reviewer_id)" :src="r.reviewer_user?.avatar_url ?? null" :size="18" />
+              <span :class="r.state === 'changes_requested' ? 'text-amber-600' : 'text-[var(--color-text-muted)]'">
+                {{ r.reviewer_user?.display_name ?? ('用户#' + r.reviewer_id) }}：{{ REVIEW_STATE_LABEL[r.state] ?? r.state }}
+              </span>
+            </li>
+          </ul>
+          <p v-if="hasChangesRequested" class="text-xs text-amber-600 mt-1">存在「请求修改」，合并需谨慎</p>
+        </div>
+
+        <div>
+          <h4 class="text-sm font-medium mb-1 flex items-center gap-1 text-[var(--color-text)]">
+            <MessageSquare class="w-4 h-4" /> 概览评论
+          </h4>
+          <ul class="space-y-2">
+            <li v-for="c in overviewComments" :key="c.id" class="text-sm bg-[var(--color-surface-soft)] rounded-lg px-3 py-2">
+              <div class="text-xs text-[var(--color-text-faint)] flex items-center gap-1">
+                <UiAvatar :name="c.author_user?.display_name ?? ('用户' + c.author_id)" :src="c.author_user?.avatar_url ?? null" :size="16" />
+                {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }} · {{ c.created_at }}
+              </div>
+              <div class="whitespace-pre-wrap text-[var(--color-text)] mt-1">{{ c.body }}</div>
+            </li>
+          </ul>
+          <div v-if="canWrite" class="mt-2 space-y-2">
+            <UiTextarea v-model="newOverviewComment" placeholder="写下评论…" :rows="2" />
+            <div class="text-right">
+              <UiButton variant="primary" size="sm" :disabled="submitting" @click="submitOverviewComment">评论</UiButton>
             </div>
-            <div class="whitespace-pre-wrap">{{ c.body }}</div>
-          </li>
-        </ul>
-        <div v-if="canWrite" class="mt-2 space-y-2">
-          <UiTextarea v-model="newOverviewComment" placeholder="写下评论…" :rows="2" />
-          <div class="text-right">
-            <UiButton size="sm" :disabled="submitting" @click="submitOverviewComment">评论</UiButton>
           </div>
         </div>
-      </div>
 
-      <!-- 合并区（M5） -->
-      <div class="mt-4 rounded-lg border border-slate-200 p-4">
-        <template v-if="pull.status === 'open'">
-          <div v-if="hasChangesRequested" class="mb-2 flex items-center gap-1 text-sm text-amber-600">
-            <AlertTriangle :size="16" />
-            <span>有评审要求修改，请确认后再合并</span>
-          </div>
-          <UiButton
-            v-if="canWrite"
-            variant="primary"
-            :loading="merging"
-            @click="onMerge"
-          >
-            <GitMerge :size="16" class="mr-1" />
-            合并 PR
-          </UiButton>
-          <p v-else class="text-sm text-slate-500">仅开发及以上角色可合并</p>
-        </template>
-        <template v-else-if="pull.status === 'merged'">
-          <div class="flex items-center gap-2 text-sm text-violet-600">
-            <GitMerge :size="16" />
-            <span>已合并</span>
-            <code v-if="pull.merge_commit_sha" class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
-              {{ pull.merge_commit_sha.slice(0, 8) }}
-            </code>
-          </div>
-        </template>
-        <template v-else>
-          <UiBadge variant="ghost">已关闭</UiBadge>
-        </template>
-      </div>
+        <!-- 合并区 -->
+        <div class="mt-4 rounded-lg border border-[var(--color-border)] p-4 bg-[var(--color-surface)]">
+          <template v-if="pull.status === 'open'">
+            <div v-if="hasChangesRequested" class="mb-2 flex items-center gap-1 text-sm text-amber-600">
+              <AlertTriangle :size="16" />
+              <span>有评审要求修改，请确认后再合并</span>
+            </div>
+            <UiButton v-if="canWrite" variant="primary" :loading="merging" @click="onMerge">
+              <GitMerge :size="16" /> 合并 PR
+            </UiButton>
+            <p v-else class="text-sm text-[var(--color-text-muted)]">仅开发及以上角色可合并</p>
+          </template>
+          <template v-else-if="pull.status === 'merged'">
+            <div class="flex items-center gap-2 text-sm text-violet-600">
+              <GitMerge :size="16" />
+              <span>已合并</span>
+              <code v-if="pull.merge_commit_sha" class="rounded bg-[var(--color-surface-soft)] px-1.5 py-0.5 text-xs text-[var(--color-text-muted)]">
+                {{ pull.merge_commit_sha.slice(0, 8) }}
+              </code>
+            </div>
+          </template>
+          <template v-else>
+            <UiBadge>已关闭</UiBadge>
+          </template>
+        </div>
 
-      <!-- 冲突对话框 -->
-      <UiDialog
-        :open="showConflict"
-        title="存在合并冲突"
-        @update:open="showConflict = $event"
-      >
-        <div class="space-y-3 text-sm">
-          <p class="text-slate-600">以下文件存在冲突，请在本地解决后 push 到源分支再合并：</p>
-          <ul class="max-h-48 overflow-auto rounded bg-slate-50 p-2 font-mono text-xs">
-            <li v-for="f in conflictFiles" :key="f" class="text-rose-600">{{ f }}</li>
-          </ul>
-          <pre class="rounded bg-slate-900 p-3 text-xs text-slate-100">git fetch origin
+        <!-- 冲突对话框 -->
+        <UiDialog :open="showConflict" title="存在合并冲突" @update:open="showConflict = $event">
+          <div class="space-y-3 text-sm">
+            <p class="text-[var(--color-text-muted)]">以下文件存在冲突，请在本地解决后 push 到源分支再合并：</p>
+            <ul class="max-h-48 overflow-auto rounded bg-[var(--color-surface-soft)] p-2 font-mono text-xs">
+              <li v-for="f in conflictFiles" :key="f" class="text-rose-600">{{ f }}</li>
+            </ul>
+            <pre class="rounded bg-[var(--color-surface-soft)] border border-[var(--color-border)] p-3 text-xs text-[var(--color-text)] overflow-auto">git fetch origin
 git checkout {{ pull.source_branch }}
 git merge origin/{{ pull.target_branch }}
 # 解决冲突后
 git push origin {{ pull.source_branch }}</pre>
-        </div>
-        <template #footer>
-          <UiButton variant="ghost" @click="showConflict = false">知道了</UiButton>
-        </template>
-      </UiDialog>
-    </section>
+          </div>
+          <template #footer>
+            <UiButton variant="ghost" @click="showConflict = false">知道了</UiButton>
+          </template>
+        </UiDialog>
+      </section>
 
-    <!-- Commits -->
-    <section v-else-if="tab === 'commits'" class="space-y-1">
-      <div v-if="!commits.length" class="text-sm text-gray-400">无提交</div>
-      <ul v-else class="divide-y border rounded">
-        <li v-for="c in commits" :key="c.sha" class="px-3 py-2 text-sm">
-          <span class="font-mono text-xs text-gray-400 mr-2">{{ c.short_sha }}</span>{{ c.summary }}
-          <span class="text-xs text-gray-400 ml-2">{{ c.author_name }}</span>
-        </li>
-      </ul>
-    </section>
-
-    <!-- Changes -->
-    <section v-else-if="tab === 'changes'" class="space-y-4">
-      <div v-if="!files.length" class="text-sm text-gray-400">无变更</div>
-      <div v-for="f in files" :key="f.new_path ?? f.old_path ?? ''" class="border rounded">
-        <div class="px-3 py-1.5 bg-gray-50 text-xs font-mono flex items-center justify-between">
-          <span>{{ f.new_path ?? f.old_path }}</span>
-          <span class="text-gray-400">{{ f.status }}</span>
-        </div>
-        <div v-if="f.is_binary" class="px-3 py-4 text-xs text-gray-400">二进制文件已变更</div>
-        <div v-else-if="f.truncated" class="px-3 py-4 text-xs text-gray-400">diff 过大已截断</div>
-        <DiffView
-          v-else
-          :data="toDiffData(f)"
-          :diff-view-mode="DiffModeEnum.Unified"
-          :diff-view-highlight="true"
-        />
-        <!-- 行内评论（已有）展示 -->
-        <ul v-if="inlineByFile[f.new_path ?? '']?.length" class="px-3 py-2 space-y-1 border-t">
-          <li
-            v-for="c in inlineByFile[f.new_path ?? '']"
-            :key="c.id"
-            class="text-xs bg-amber-50 rounded px-2 py-1"
-          >
-            <span class="text-gray-400">L{{ c.line_number }} {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }}：</span>{{ c.body }}
+      <!-- 提交 -->
+      <section v-else-if="tab === 'commits'" class="space-y-1">
+        <div v-if="!commits.length" class="text-sm text-[var(--color-text-faint)]">无提交</div>
+        <ul v-else class="divide-y divide-[var(--color-border)] border border-[var(--color-border)] rounded-lg overflow-hidden">
+          <li v-for="c in commits" :key="c.sha" class="px-3 py-2 text-sm text-[var(--color-text)]">
+            <span class="font-mono text-xs text-[var(--color-text-faint)] mr-2">{{ c.short_sha }}</span>{{ c.summary }}
+            <span class="text-xs text-[var(--color-text-faint)] ml-2">{{ c.author_user?.display_name ?? c.author_name }}</span>
           </li>
         </ul>
-      </div>
-    </section>
+      </section>
 
-    <!-- 评审区 -->
-    <section v-else class="space-y-3 max-w-md">
-      <div v-if="!canWrite" class="text-sm text-gray-400">你在本项目无写权限，无法审批</div>
-      <template v-else>
-        <div class="flex gap-3 text-sm">
-          <label class="flex items-center gap-1">
-            <input type="radio" value="approved" v-model="reviewState" /> 批准
-          </label>
-          <label class="flex items-center gap-1">
-            <input type="radio" value="changes_requested" v-model="reviewState" /> 请求修改
-          </label>
-          <label class="flex items-center gap-1">
-            <input type="radio" value="commented" v-model="reviewState" /> 仅评论
-          </label>
+      <!-- 变更 -->
+      <section v-else-if="tab === 'changes'" class="space-y-4">
+        <div v-if="!files.length" class="text-sm text-[var(--color-text-faint)]">无变更</div>
+        <div v-for="f in files" :key="f.new_path ?? f.old_path ?? ''" class="border border-[var(--color-border)] rounded-lg overflow-hidden">
+          <div class="px-3 py-1.5 bg-[var(--color-surface-soft)] text-xs font-mono flex items-center justify-between text-[var(--color-text)]">
+            <span>{{ f.new_path ?? f.old_path }}</span>
+            <span class="text-[var(--color-text-faint)]">{{ f.status }}</span>
+          </div>
+          <div v-if="f.is_binary" class="px-3 py-4 text-xs text-[var(--color-text-faint)]">二进制文件已变更</div>
+          <div v-else-if="f.truncated" class="px-3 py-4 text-xs text-[var(--color-text-faint)]">diff 过大已截断</div>
+          <DiffView
+            v-else
+            :data="toDiffData(f)"
+            :diff-view-mode="DiffModeEnum.Unified"
+            :diff-view-highlight="true"
+          />
+          <!-- 行内评论展示 -->
+          <ul v-if="inlineByFile[f.new_path ?? '']?.length" class="px-3 py-2 space-y-1 border-t border-[var(--color-border)]">
+            <li
+              v-for="c in inlineByFile[f.new_path ?? '']"
+              :key="c.id"
+              class="text-xs rounded px-2 py-1 border-l-2 border-amber-500 bg-[var(--color-surface-soft)]"
+            >
+              <span class="text-[var(--color-text-faint)]">L{{ c.line_number }} {{ c.author_user?.display_name ?? ('用户#' + c.author_id) }}：</span>{{ c.body }}
+            </li>
+          </ul>
         </div>
-        <UiTextarea v-model="reviewBody" placeholder="审批意见（可选）" :rows="3" />
-        <UiButton :disabled="submitting" @click="submitReview">提交审批</UiButton>
-      </template>
-    </section>
+      </section>
 
-    <!-- 编辑 PR 对话框 -->
-    <UiDialog :open="editOpen" title="编辑 PR" @update:open="editOpen = $event">
-      <div class="space-y-3">
-        <div>
-          <label class="block text-xs text-gray-500 mb-1">标题</label>
-          <UiInput v-model="editForm.title" placeholder="PR 标题" />
+      <!-- 评审区 -->
+      <section v-else class="space-y-3 max-w-md">
+        <div v-if="!canWrite" class="text-sm text-[var(--color-text-faint)]">你在本项目无写权限，无法审批</div>
+        <template v-else>
+          <div class="flex gap-3 text-sm text-[var(--color-text)]">
+            <label class="flex items-center gap-1">
+              <input type="radio" value="approved" v-model="reviewState" /> 批准
+            </label>
+            <label class="flex items-center gap-1">
+              <input type="radio" value="changes_requested" v-model="reviewState" /> 请求修改
+            </label>
+            <label class="flex items-center gap-1">
+              <input type="radio" value="commented" v-model="reviewState" /> 仅评论
+            </label>
+          </div>
+          <UiTextarea v-model="reviewBody" placeholder="审批意见（可选）" :rows="3" />
+          <UiButton variant="primary" :disabled="submitting" @click="submitReview">提交审批</UiButton>
+        </template>
+      </section>
+
+      <!-- 编辑 PR 对话框 -->
+      <UiDialog :open="editOpen" title="编辑 PR" @update:open="editOpen = $event">
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs text-[var(--color-text-faint)] mb-1">标题</label>
+            <UiInput v-model="editForm.title" placeholder="PR 标题" />
+          </div>
+          <div>
+            <label class="block text-xs text-[var(--color-text-faint)] mb-1">描述</label>
+            <UiTextarea v-model="editForm.description" placeholder="PR 描述（可选）" :rows="4" />
+          </div>
         </div>
-        <div>
-          <label class="block text-xs text-gray-500 mb-1">描述</label>
-          <UiTextarea v-model="editForm.description" placeholder="PR 描述（可选）" :rows="4" />
-        </div>
-      </div>
-      <template #footer>
-        <UiButton variant="ghost" @click="editOpen = false">取消</UiButton>
-        <UiButton variant="primary" :disabled="submitting" @click="onSaveEdit">保存</UiButton>
-      </template>
-    </UiDialog>
+        <template #footer>
+          <UiButton variant="ghost" @click="editOpen = false">取消</UiButton>
+          <UiButton variant="primary" :disabled="submitting" @click="onSaveEdit">保存</UiButton>
+        </template>
+      </UiDialog>
+    </template>
+    <div v-else class="text-sm text-[var(--color-text-faint)] py-8 text-center">加载中…</div>
   </div>
-  <div v-else class="text-sm text-gray-400 py-8 text-center">加载中…</div>
 </template>
