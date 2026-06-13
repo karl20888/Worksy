@@ -371,7 +371,9 @@ pub async fn get_commit(
     )
     .await?;
     detail.author_user = map
-        .get(&crate::services::git_identity::email_key(&detail.author_email))
+        .get(&crate::services::git_identity::email_key(
+            &detail.author_email,
+        ))
         .cloned();
     Ok(Json(detail))
 }
@@ -384,10 +386,11 @@ pub async fn list_files(
 ) -> ApiResult<Json<repo_browse::FileList>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
     let r#ref = q.r#ref.unwrap_or(default_branch);
-    let files = tokio::task::spawn_blocking(move || repo_browse::list_all_files(&disk_path, &r#ref))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-        .map_err(git_err)?;
+    let files =
+        tokio::task::spawn_blocking(move || repo_browse::list_all_files(&disk_path, &r#ref))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
     if files.truncated {
         tracing::warn!(repo_id, "文件列表超过 {} 截断", repo_browse::MAX_FILE_LIST);
     }
@@ -402,7 +405,9 @@ pub async fn file_history(
 ) -> ApiResult<Json<repo_browse::CommitPage>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
     let r#ref = q.r#ref.unwrap_or(default_branch);
-    let path = q.path.ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
+    let path = q
+        .path
+        .ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
     let page = q.page.unwrap_or(1);
     let mut result = tokio::task::spawn_blocking(move || {
         repo_browse::file_history(&disk_path, &r#ref, &path, page)
@@ -422,7 +427,9 @@ pub async fn get_blame(
 ) -> ApiResult<Json<repo_browse::BlameResult>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
     let r#ref = q.r#ref.unwrap_or(default_branch);
-    let path = q.path.ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
+    let path = q
+        .path
+        .ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
     let result =
         tokio::task::spawn_blocking(move || repo_browse::blame_file(&disk_path, &r#ref, &path))
             .await

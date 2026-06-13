@@ -122,6 +122,10 @@ watch(
     blame.value = null
     history.value = []
     mode.value = 'code'
+    // 切文件即新上下文：清掉上一文件残留的 #L 选区 hash，避免误高亮/误滚动
+    if (location.hash) {
+      window.history.replaceState(null, '', location.pathname + location.search)
+    }
     load().then(() => requestAnimationFrame(applyHash))
   },
   { immediate: true },

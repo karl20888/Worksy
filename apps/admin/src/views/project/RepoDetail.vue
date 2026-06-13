@@ -85,9 +85,9 @@ async function init() {
     repo.value = await getRepo(repoId.value)
     const b = await listBranches(repoId.value)
     branches.value = b.branches
-    currentRef.value = b.default_branch
     tags.value = await listTags(repoId.value).catch(() => [])
-    await loadReadme()
+    // 置 currentRef 触发下方 watch 加载 README（避免与手动调用重复请求）
+    currentRef.value = b.default_branch
   } finally {
     loading.value = false
   }

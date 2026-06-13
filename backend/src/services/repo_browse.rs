@@ -492,7 +492,8 @@ pub fn file_history(
     let target = std::path::Path::new(path);
     let skip = (page - 1) * PER_PAGE;
     let mut commits = Vec::with_capacity(PER_PAGE);
-    let mut matched = 0usize; // 命中 path 的提交计数（用于分页 skip）
+    // seen = 命中 path 的提交总数（含被 skip 的），单一职责，对齐 list_commits 的 i<skip 写法
+    let mut seen = 0usize;
     let mut has_more = false;
     for oid in walk {
         let oid = oid?;
@@ -500,8 +501,8 @@ pub fn file_history(
         if !commit_touches_path(&repo, &commit, target)? {
             continue;
         }
-        if matched < skip {
-            matched += 1;
+        if seen < skip {
+            seen += 1;
             continue;
         }
         if commits.len() == PER_PAGE {
@@ -509,7 +510,7 @@ pub fn file_history(
             break;
         }
         commits.push(CommitSummary::from_commit(&commit));
-        matched += 1;
+        seen += 1;
     }
     Ok(CommitPage {
         r#ref: r#ref.to_string(),
@@ -545,7 +546,9 @@ pub fn list_tags(disk_path: &str) -> Result<Vec<TagItem>, git2::Error> {
         // annotated tag：取 tag message + tagger 时间；轻量 tag：peel 到 commit。
         let (message, tagged_at) = match obj.as_tag() {
             Some(tag) => (
-                tag.message().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()),
+                tag.message()
+                    .map(|m| m.trim().to_string())
+                    .filter(|m| !m.is_empty()),
                 tag.tagger()
                     .map(|sig| commit_time_to_shanghai_rfc3339(sig.when().seconds())),
             ),
@@ -584,8 +587,10 @@ pub fn get_readme(disk_path: &str, r#ref: &str) -> Result<Option<(String, String
             None => continue,
         };
         let lower = name.to_lowercase();
-        let is_readme =
-            lower == "readme" || lower == "readme.md" || lower == "readme.markdown" || lower == "readme.txt";
+        let is_readme = lower == "readme"
+            || lower == "readme.md"
+            || lower == "readme.markdown"
+            || lower == "readme.txt";
         if !is_readme {
             continue;
         }
@@ -878,9 +883,17 @@ mod tests {
         let work = tmp.path().join("work");
         run_git(
             tmp.path(),
-            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
         );
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         for (name, content) in files {
@@ -908,7 +921,9 @@ mod tests {
     #[test]
     fn readme_none_when_absent() {
         let (_tmp, bare) = fixture_bare_repo(&["no readme"]);
-        assert!(get_readme(bare.to_str().unwrap(), "main").unwrap().is_none());
+        assert!(get_readme(bare.to_str().unwrap(), "main")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -917,16 +932,26 @@ mod tests {
         let bare = tmp.path().join("empty.git");
         run_git(
             tmp.path(),
-            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
         );
-        assert!(get_readme(bare.to_str().unwrap(), "main").unwrap().is_none());
+        assert!(get_readme(bare.to_str().unwrap(), "main")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
     fn tags_lists_lightweight_and_annotated() {
         let (tmp, bare) = fixture_bare_repo(&["c0"]);
         let work = tmp.path().join("tagwork");
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         run_git(&work, &["tag", "v1.0"]); // 轻量 tag
@@ -976,9 +1001,17 @@ mod tests {
         let work = tmp.path().join("work");
         run_git(
             tmp.path(),
-            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
         );
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         std::fs::write(work.join("a.txt"), "v1\n").unwrap();
@@ -1004,10 +1037,60 @@ mod tests {
     }
 
     #[test]
+    fn file_history_paginates_across_pages() {
+        // 同一文件改 PER_PAGE+3 次：page1 满页 has_more，page2 余 3 条
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("repo.git");
+        let work = tmp.path().join("work");
+        run_git(
+            tmp.path(),
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
+        );
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
+        run_git(&work, &["config", "user.email", "t@example.com"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        let total = PER_PAGE + 3;
+        for i in 0..total {
+            std::fs::write(work.join("a.txt"), format!("v{i}\n")).unwrap();
+            run_git(&work, &["add", "."]);
+            run_git(&work, &["commit", "-m", &format!("a v{i}")]);
+        }
+        run_git(&work, &["push", "origin", "main"]);
+
+        let p1 = file_history(bare.to_str().unwrap(), "main", "a.txt", 1).expect("p1");
+        assert_eq!(p1.commits.len(), PER_PAGE);
+        assert!(p1.has_more);
+        assert_eq!(p1.commits[0].summary, format!("a v{}", total - 1)); // 最新在前
+        let p2 = file_history(bare.to_str().unwrap(), "main", "a.txt", 2).expect("p2");
+        assert_eq!(p2.commits.len(), 3);
+        assert!(!p2.has_more);
+        // page1 末条与 page2 首条相邻、不重不漏
+        assert_eq!(
+            p1.commits[PER_PAGE - 1].summary,
+            format!("a v{}", total - PER_PAGE)
+        );
+        assert_eq!(
+            p2.commits[0].summary,
+            format!("a v{}", total - PER_PAGE - 1)
+        );
+    }
+
+    #[test]
     fn list_all_files_collects_nested_paths() {
         let (tmp, bare) = fixture_bare_repo(&["c0"]); // 含 f0.txt
         let work = tmp.path().join("fileswork");
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         std::fs::create_dir_all(work.join("src/sub")).unwrap();
