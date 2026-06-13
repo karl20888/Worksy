@@ -145,6 +145,50 @@ pub async fn commit_tree(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// squash 合并：用 merged tree 造**单父** commit（parent 仅 target），把源分支改动压成一条提交。
+/// 与 commit_tree 的区别仅在父数量（squash 不留 source 为父，故 source 不进 target 历史）。
+pub async fn commit_tree_squash(
+    disk_path: &str,
+    merged_tree: &str,
+    target_sha: &str,
+    subject: &str,
+    body: &str,
+    ident: &MergeIdentity,
+) -> ApiResult<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(disk_path)
+        .arg("commit-tree")
+        .arg(merged_tree)
+        .arg("-p")
+        .arg(target_sha)
+        .arg("-m")
+        .arg(subject)
+        .arg("-m")
+        .arg(body)
+        .env("GIT_AUTHOR_NAME", &ident.name)
+        .env("GIT_AUTHOR_EMAIL", &ident.email)
+        .env("GIT_AUTHOR_DATE", &ident.date)
+        .env("GIT_COMMITTER_NAME", &ident.name)
+        .env("GIT_COMMITTER_EMAIL", &ident.email)
+        .env("GIT_COMMITTER_DATE", &ident.date)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn git commit-tree(squash): {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        tracing::error!(
+            "git commit-tree(squash) failed: {}",
+            stderr.chars().take(512).collect::<String>()
+        );
+        return Err(ApiError::Internal(anyhow::anyhow!(
+            "git commit-tree(squash) 失败"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// 第三步：CAS 推进目标分支（带 old-value）；target 已被改动则失败 → Conflict。
 pub async fn update_ref_cas(
     disk_path: &str,

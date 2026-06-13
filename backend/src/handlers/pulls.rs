@@ -487,11 +487,19 @@ pub async fn update_pull(
 /// POST /api/pulls/:id/merge
 /// 门槛 = status=="open" && 操作者 ROLE_OWNER/PM/DEV+（super_admin 由 ensure_role_in 放行）。
 /// pr_reviews 不参与门槛判定。冲突 → 409 MergeConflict（携带文件清单）。
+#[derive(Debug, Deserialize)]
+pub struct MergeQuery {
+    /// 合并策略：merge（默认，双父 merge commit）| squash（单父压成一条）
+    pub strategy: Option<String>,
+}
+
 pub async fn merge_pull(
     State(state): State<AppState>,
     Path(pr_id): Path<i64>,
+    Query(q): Query<MergeQuery>,
     user: CurrentUser,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let squash = q.strategy.as_deref() == Some("squash");
     // 1) 取 PR + repo（软删早退）
     let pr = pull_request::Entity::find_by_id(pr_id)
         .filter(pull_request::Column::DeletedAt.is_null())
@@ -583,17 +591,27 @@ pub async fn merge_pull(
         email: actor.email.clone(),
         date: time::now().to_rfc2822(),
     };
-    let subject = format!("Merge pull request #{} from {}", pr.number, source);
-    let merge_sha = git_merge::commit_tree(
-        &disk_path,
-        &merged_tree,
-        &target_sha,
-        &source_sha,
-        &subject,
-        &pr.title,
-        &ident,
-    )
-    .await?;
+    let subject = if squash {
+        format!("Squash pull request #{} from {}", pr.number, source)
+    } else {
+        format!("Merge pull request #{} from {}", pr.number, source)
+    };
+    let merge_sha = if squash {
+        // squash：单父（仅 target），把源分支改动压成一条
+        git_merge::commit_tree_squash(&disk_path, &merged_tree, &target_sha, &subject, &pr.title, &ident)
+            .await?
+    } else {
+        git_merge::commit_tree(
+            &disk_path,
+            &merged_tree,
+            &target_sha,
+            &source_sha,
+            &subject,
+            &pr.title,
+            &ident,
+        )
+        .await?
+    };
 
     // 6) CAS 推进目标分支（带合并前 old target sha；并发推进 → Conflict）
     git_merge::update_ref_cas(&disk_path, &target, &merge_sha, &target_sha).await?;
