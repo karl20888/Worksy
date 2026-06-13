@@ -550,7 +550,10 @@ pub struct Contributor {
 }
 
 /// 仓库贡献者（按 author 邮箱聚合提交数，降序）。author_user 由 handler enrich。空仓返回空。
-pub fn contributors(disk_path: &str, default_branch: &str) -> Result<Vec<Contributor>, git2::Error> {
+pub fn contributors(
+    disk_path: &str,
+    default_branch: &str,
+) -> Result<Vec<Contributor>, git2::Error> {
     use std::collections::HashMap;
     let repo = git2::Repository::open(disk_path)?;
     let tip = match repo
@@ -601,7 +604,10 @@ pub fn count_commits_between(disk_path: &str, target: &str, source: &str) -> Opt
         .ok()?;
     let mut walk = repo.revwalk().ok()?;
     walk.push(s.id()).ok()?;
-    if let Ok(t) = repo.revparse_single(target).and_then(|o| o.peel_to_commit()) {
+    if let Ok(t) = repo
+        .revparse_single(target)
+        .and_then(|o| o.peel_to_commit())
+    {
         let _ = walk.hide(t.id());
     }
     Some(walk.count())
@@ -733,10 +739,7 @@ pub fn tree_with_last_commits(
         // 收集本提交命中的当前层 entry 名（去重）
         let mut hits: Vec<String> = Vec::new();
         for delta in diff.deltas() {
-            let p = delta
-                .new_file()
-                .path()
-                .or_else(|| delta.old_file().path());
+            let p = delta.new_file().path().or_else(|| delta.old_file().path());
             let Some(p) = p else { continue };
             let ps = p.to_string_lossy();
             let rel = if prefix.is_empty() {
@@ -1473,7 +1476,10 @@ mod tests {
     fn repo_overview_counts_branches_tags_commits() {
         let (tmp, bare) = fixture_bare_repo(&["c0", "c1", "c2"]); // 3 commits on main
         let work = tmp.path().join("ovwork");
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         run_git(&work, &["tag", "v1.0"]);
@@ -1496,9 +1502,17 @@ mod tests {
         let work = tmp.path().join("work");
         run_git(
             tmp.path(),
-            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
         );
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "tester@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         std::fs::write(work.join("a"), "1\n").unwrap();
@@ -1545,7 +1559,12 @@ mod tests {
         let bare = tmp.path().join("empty.git");
         run_git(
             tmp.path(),
-            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
         );
         let ov = repo_overview(bare.to_str().unwrap(), "main").expect("overview");
         assert_eq!(ov.branch_count, 0);
@@ -1561,9 +1580,17 @@ mod tests {
         let work = tmp.path().join("work");
         run_git(
             tmp.path(),
-            &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
         );
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@example.com"]);
         run_git(&work, &["config", "user.name", "Tester"]);
         std::fs::create_dir_all(work.join("dir")).unwrap();
