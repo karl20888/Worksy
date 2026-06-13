@@ -445,6 +445,21 @@ pub struct RepoOverview {
     pub last_commit: Option<EntryLastCommit>,
 }
 
+/// 统计 source 相对 target 的提交数（target..source，即 PR 的 commit 数）。异常返回 None。
+pub fn count_commits_between(disk_path: &str, target: &str, source: &str) -> Option<usize> {
+    let repo = git2::Repository::open(disk_path).ok()?;
+    let s = repo
+        .revparse_single(source)
+        .and_then(|o| o.peel_to_commit())
+        .ok()?;
+    let mut walk = repo.revwalk().ok()?;
+    walk.push(s.id()).ok()?;
+    if let Ok(t) = repo.revparse_single(target).and_then(|o| o.peel_to_commit()) {
+        let _ = walk.hide(t.id());
+    }
+    Some(walk.count())
+}
+
 /// 仅取默认分支最后提交（仓库列表卡片用，比 repo_overview 轻，不做 revwalk 计数）。
 /// 打不开/空仓返回 None（不报错，列表不因单仓异常整体失败）。
 pub fn repo_last_commit(disk_path: &str, default_branch: &str) -> Option<EntryLastCommit> {

@@ -5,6 +5,12 @@ import type { FileDiff, CommitItem, ResolvedUser } from './repos'
 export type PrStatus = 'open' | 'merged' | 'closed'
 export type ReviewState = 'approved' | 'changes_requested' | 'commented'
 
+export interface ReviewCounts {
+  approved: number
+  changes_requested: number
+  commented: number
+}
+
 export interface PrListItem {
   id: number
   number: number
@@ -16,6 +22,8 @@ export interface PrListItem {
   work_item_id: number | null
   created_at: string
   updated_at: string
+  review_summary: ReviewCounts
+  commit_count: number | null
 }
 
 export interface PrListResponse {

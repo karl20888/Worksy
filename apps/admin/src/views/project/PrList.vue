@@ -7,6 +7,7 @@ import type { SelectOption } from '@/ui'
 import { listPulls, createPull, type PrListItem, type PrStatus } from '@/api/pulls'
 import { listBranches, type BranchItem } from '@/api/repos'
 import { errMsg } from '@/api/client'
+import { relTime } from '@/utils/relTime'
 
 const route = useRoute()
 const router = useRouter()
@@ -138,11 +139,16 @@ onMounted(refresh)
           <div class="truncate">
             <span class="text-gray-400 mr-1">#{{ pr.number }}</span>{{ pr.title }}
           </div>
-          <div class="text-xs text-gray-400">
-            {{ pr.source_branch }} → {{ pr.target_branch }}
+          <div class="text-xs text-gray-400 flex items-center gap-2 flex-wrap mt-0.5">
+            <span>{{ pr.source_branch }} → {{ pr.target_branch }}</span>
+            <span v-if="pr.commit_count != null">· {{ pr.commit_count }} commits</span>
+            <span>· 更新于 {{ relTime(pr.updated_at) }}</span>
           </div>
         </div>
-        <span class="text-xs" :class="statusColor(pr.status)">{{ pr.status }}</span>
+        <!-- 审批状态徽章 -->
+        <span v-if="pr.review_summary.approved" class="text-xs text-emerald-600 shrink-0">✓{{ pr.review_summary.approved }}</span>
+        <span v-if="pr.review_summary.changes_requested" class="text-xs text-amber-600 shrink-0">⚠{{ pr.review_summary.changes_requested }}</span>
+        <span class="text-xs shrink-0" :class="statusColor(pr.status)">{{ pr.status }}</span>
       </li>
     </ul>
 

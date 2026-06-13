@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Folder, FileText, ChevronRight, Search } from 'lucide-vue-next'
 import { UiAvatar } from '@/ui'
 import { getTreeRich, listFiles, type TreeEntryRich } from '@/api/repos'
+import { relTime } from '@/utils/relTime'
 import BlobViewer from './BlobViewer.vue'
 
 const props = defineProps<{ repoId: number; currentRef: string }>()
@@ -23,22 +24,6 @@ async function loadTree() {
   }
 }
 
-// 相对时间（GitHub 风格："3 天前"）
-function relTime(iso: string): string {
-  const t = new Date(iso).getTime()
-  if (!Number.isFinite(t)) return ''
-  const sec = Math.floor((Date.now() - t) / 1000)
-  if (sec < 60) return '刚刚'
-  const min = Math.floor(sec / 60)
-  if (min < 60) return `${min} 分钟前`
-  const h = Math.floor(min / 60)
-  if (h < 24) return `${h} 小时前`
-  const d = Math.floor(h / 24)
-  if (d < 30) return `${d} 天前`
-  const mo = Math.floor(d / 30)
-  if (mo < 12) return `${mo} 个月前`
-  return `${Math.floor(mo / 12)} 年前`
-}
 
 // ── 文件名查找（仿 GitHub 按 t）─────────────────────────
 const allPaths = ref<string[] | null>(null)

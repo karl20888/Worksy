@@ -52,6 +52,13 @@ pub struct ListPrQuery {
     pub page: Option<u64>,
 }
 
+#[derive(Debug, Serialize, Default)]
+pub struct ReviewCounts {
+    pub approved: usize,
+    pub changes_requested: usize,
+    pub commented: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct PrListItem {
     pub id: i64,
@@ -64,6 +71,10 @@ pub struct PrListItem {
     pub work_item_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
+    /// 审批计数（每审查人取最新态后聚合，由 handler enrich）
+    pub review_summary: ReviewCounts,
+    /// source 相对 target 的提交数（git2 计，异常 None）
+    pub commit_count: Option<usize>,
 }
 
 impl From<pull_request::Model> for PrListItem {
@@ -79,6 +90,8 @@ impl From<pull_request::Model> for PrListItem {
             work_item_id: m.work_item_id,
             created_at: m.created_at.to_rfc3339(),
             updated_at: m.updated_at.to_rfc3339(),
+            review_summary: ReviewCounts::default(),
+            commit_count: None,
         }
     }
 }
@@ -911,11 +924,58 @@ pub async fn list_pulls(
         .all(&state.db)
         .await?;
     let has_more = rows.len() as u64 > PER_PAGE;
-    let items: Vec<PrListItem> = rows
+    let mut items: Vec<PrListItem> = rows
         .into_iter()
         .take(PER_PAGE as usize)
         .map(Into::into)
         .collect();
+
+    // 审批计数：一次查本页全部 PR 的 reviews，按 pr 分组取每审查人最新态再聚合
+    let pr_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    if !pr_ids.is_empty() {
+        let reviews = pr_review::Entity::find()
+            .filter(pr_review::Column::PrId.is_in(pr_ids.clone()))
+            .filter(pr_review::Column::DeletedAt.is_null())
+            .order_by_desc(pr_review::Column::CreatedAt)
+            .all(&state.db)
+            .await?;
+        let mut by_pr: std::collections::HashMap<i64, Vec<(i64, String, String)>> =
+            std::collections::HashMap::new();
+        for r in reviews {
+            by_pr.entry(r.pr_id).or_default().push((
+                r.reviewer_id,
+                r.state,
+                r.created_at.to_rfc3339(),
+            ));
+        }
+        for item in items.iter_mut() {
+            if let Some(rows) = by_pr.remove(&item.id) {
+                for rv in latest_review_per_reviewer(rows) {
+                    match rv.state.as_str() {
+                        pr_review::STATE_APPROVED => item.review_summary.approved += 1,
+                        pr_review::STATE_CHANGES_REQUESTED => {
+                            item.review_summary.changes_requested += 1
+                        }
+                        _ => item.review_summary.commented += 1,
+                    }
+                }
+            }
+        }
+    }
+
+    // 每 PR commit 数（git2 target..source，单 PR 异常 None 不拖垮列表）
+    let disk_path = repo.disk_path.clone();
+    for item in items.iter_mut() {
+        let dp = disk_path.clone();
+        let target = item.target_branch.clone();
+        let source = item.source_branch.clone();
+        item.commit_count = tokio::task::spawn_blocking(move || {
+            crate::services::repo_browse::count_commits_between(&dp, &target, &source)
+        })
+        .await
+        .unwrap_or(None);
+    }
+
     Ok(Json(PrListResponse {
         page,
         per_page: PER_PAGE,
