@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Loader2, Pencil, Trash2 } from 'lucide-vue-next'
+import { Loader2, Pencil, Trash2, Copy } from 'lucide-vue-next'
 import { UiTabs, UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
@@ -36,6 +36,34 @@ const SUB_TABS = [
   { value: 'files', label: '代码' },
   { value: 'commits', label: '提交' },
 ]
+
+// ── clone 地址（HTTP + PAT） ──────────────────────────
+const cloneUrl = computed(() => {
+  const key = projectStore.current?.key
+  const slug = repo.value?.slug
+  if (!key || !slug) return ''
+  return `${window.location.origin}/git/${key}/${slug}.git`
+})
+async function copyClone() {
+  if (!cloneUrl.value) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(cloneUrl.value)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = cloneUrl.value
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    }
+    toast.success('clone 地址已复制')
+  } catch {
+    toast.error('复制失败，请手动复制')
+  }
+}
 
 const readme = ref<RepoReadme | null>(null)
 async function loadReadme() {
@@ -143,6 +171,19 @@ async function onDelete() {
         <UiButton v-if="canWrite" variant="ghost" size="sm" class="!text-[var(--color-danger)]" @click="onDelete">
           <Trash2 :size="14" /> 删除
         </UiButton>
+      </div>
+
+      <!-- clone 地址 -->
+      <div v-if="cloneUrl" class="space-y-1">
+        <div class="flex items-center gap-2 text-sm">
+          <span class="text-[var(--color-text-faint)] shrink-0">HTTP</span>
+          <code class="flex-1 truncate font-mono text-xs bg-[var(--color-surface-soft)] px-2 py-1.5 rounded border border-[var(--color-border)]">{{ cloneUrl }}</code>
+          <UiButton variant="ghost" size="sm" @click="copyClone"><Copy :size="14" /> 复制</UiButton>
+        </div>
+        <p class="text-xs text-[var(--color-text-faint)]">
+          clone/push 时用户名任意，密码填
+          <RouterLink to="/settings/git-tokens" class="text-[var(--color-primary)] hover:underline">个人访问令牌</RouterLink>。
+        </p>
       </div>
 
       <div class="flex items-end gap-0 border-b border-[var(--color-border)]">
