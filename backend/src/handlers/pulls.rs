@@ -516,6 +516,47 @@ pub async fn merge_pull(
         return Err(ApiError::Conflict("PR 不是 open 状态，无法合并"));
     }
 
+    // 2.5) 合并审批门：目标分支若有保护规则，按 required_approvals 校验 approve 数 + 无未撤销 changes_requested
+    if let Some(rule) = crate::entity::branch_protection_rule::Entity::find()
+        .filter(crate::entity::branch_protection_rule::Column::RepoId.eq(repo.id))
+        .filter(crate::entity::branch_protection_rule::Column::Branch.eq(&pr.target_branch))
+        .filter(crate::entity::branch_protection_rule::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+    {
+        if rule.required_approvals > 0 {
+            let review_rows = pr_review::Entity::find()
+                .filter(pr_review::Column::PrId.eq(pr.id))
+                .filter(pr_review::Column::DeletedAt.is_null())
+                .order_by_desc(pr_review::Column::CreatedAt)
+                .all(&state.db)
+                .await?;
+            let latest = latest_review_per_reviewer(
+                review_rows
+                    .into_iter()
+                    .map(|r| (r.reviewer_id, r.state, r.created_at.to_rfc3339()))
+                    .collect(),
+            );
+            if latest
+                .iter()
+                .any(|r| r.state == pr_review::STATE_CHANGES_REQUESTED)
+            {
+                return Err(ApiError::Conflict(
+                    "存在「请求修改」的评审，需处理后才能合并（该分支已开启保护）",
+                ));
+            }
+            let approved = latest
+                .iter()
+                .filter(|r| r.state == pr_review::STATE_APPROVED)
+                .count() as i32;
+            if approved < rule.required_approvals {
+                return Err(ApiError::Conflict(
+                    "审批数未达到该分支要求的合并门槛，请补足「批准」后再合并",
+                ));
+            }
+        }
+    }
+
     let disk_path = repo.disk_path.clone();
     let source = pr.source_branch.clone();
     let target = pr.target_branch.clone();

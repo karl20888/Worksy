@@ -85,6 +85,15 @@ pub fn build_app(state: AppState) -> Router {
             "/repos/:id/contributors",
             get(handlers::repos::contributors),
         )
+        .route(
+            "/repos/:id/protection",
+            get(handlers::branch_protection::list_rules)
+                .put(handlers::branch_protection::put_rule),
+        )
+        .route(
+            "/repos/:id/protection/:rule_id",
+            axum::routing::delete(handlers::branch_protection::delete_rule),
+        )
         .route("/repos/:id/blob", get(handlers::repos::get_blob))
         .route("/repos/:id/readme", get(handlers::repos::get_readme))
         .route("/repos/:id/tags", get(handlers::repos::list_tags))

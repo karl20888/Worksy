@@ -4,6 +4,7 @@ pub mod ai;
 pub mod attachments;
 pub mod audit;
 pub mod auth;
+pub mod branch_protection;
 pub mod bugs;
 pub mod comments;
 pub mod dashboard;
