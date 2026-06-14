@@ -25,6 +25,7 @@ watch(
 const TAB_ALIAS: Record<string, string> = {
   'project-test-case-detail': 'project-test-cases',
   'project-drawing-detail': 'project-drawings',
+  'project-design-detail': 'project-designs',
   'project-repo-detail': 'project-code',
 }
 
@@ -42,6 +43,7 @@ const TAB_ITEMS = computed(() => {
     { value: 'project-gantt',        label: '甘特' },
     { value: 'project-docs',         label: '文档' },
     { value: 'project-drawings',     label: '画板' },
+    { value: 'project-designs',      label: '设计' },
     { value: 'project-code',         label: '代码' },
     { value: 'project-members',      label: '成员' },
     { value: 'project-activity',     label: '动态' },

@@ -3,6 +3,7 @@ pub mod audit_log;
 pub mod branch_protection_rule;
 pub mod comment;
 pub mod commit_link;
+pub mod design;
 pub mod document;
 pub mod document_revision;
 pub mod drawing;

@@ -8,6 +8,7 @@ pub mod branch_protection;
 pub mod bugs;
 pub mod comments;
 pub mod dashboard;
+pub mod designs;
 pub mod documents;
 pub mod drawings;
 pub mod git_http;

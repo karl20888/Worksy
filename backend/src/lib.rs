@@ -425,6 +425,21 @@ pub fn build_app(state: AppState) -> Router {
             "/drawings/:id/thumbnail",
             post(handlers::drawings::upload_thumbnail).get(handlers::drawings::get_thumbnail),
         )
+        // designs（内置 OpenPencil 设计稿）
+        .route(
+            "/projects/:id/designs",
+            get(handlers::designs::list_designs).post(handlers::designs::create_design),
+        )
+        .route(
+            "/designs/:id",
+            get(handlers::designs::get_design)
+                .patch(handlers::designs::update_design)
+                .delete(handlers::designs::delete_design),
+        )
+        .route(
+            "/designs/:id/thumbnail",
+            post(handlers::designs::upload_thumbnail).get(handlers::designs::get_thumbnail),
+        )
         // dashboard
         .route("/dashboard/overview", get(handlers::dashboard::overview))
         .route("/dashboard/gantt", get(handlers::dashboard::gantt))

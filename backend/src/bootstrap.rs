@@ -410,6 +410,25 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         )"#,
         "CREATE INDEX IF NOT EXISTS drawing_links_target_idx ON drawing_links(target_type, target_id)",
 
+        // ============ 内置 OpenPencil 设计稿 ============
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_design_seq BIGINT NOT NULL DEFAULT 1",
+
+        r#"CREATE TABLE IF NOT EXISTS designs (
+            id              BIGSERIAL PRIMARY KEY,
+            org_id          BIGINT       NOT NULL DEFAULT 1,
+            project_id      BIGINT       NOT NULL REFERENCES projects(id),
+            key             VARCHAR(64)  NOT NULL UNIQUE,
+            title           VARCHAR(255) NOT NULL DEFAULT '未命名设计',
+            content_json    JSONB        NOT NULL DEFAULT '{}'::jsonb,
+            thumbnail_path  VARCHAR(255),
+            author_id       BIGINT       NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ  NOT NULL,
+            updated_at      TIMESTAMPTZ  NOT NULL,
+            deleted_at      TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS designs_project_idx ON designs(project_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS designs_author_idx ON designs(author_id)",
+
         // ============ iter/7 内置 git server（M1：2 表）============
         r#"CREATE TABLE IF NOT EXISTS repositories (
             id              BIGSERIAL    PRIMARY KEY,
@@ -540,6 +559,8 @@ pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     }
     let thumb_dir = std::path::PathBuf::from(upload_dir).join("drawing-thumbnails");
     std::fs::create_dir_all(&thumb_dir)?;
+    let design_thumb_dir = std::path::PathBuf::from(upload_dir).join("design-thumbnails");
+    std::fs::create_dir_all(&design_thumb_dir)?;
     // git 裸仓库根目录（与 storage/uploads 同卷管理）。
     // upload_dir 形如 "./storage/uploads"，其父目录下建 "repos"。
     let repos_root = Path::new(upload_dir)
