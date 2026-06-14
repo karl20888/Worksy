@@ -16,16 +16,17 @@ Worksy 一键启停 & 构建脚本。参考邻居 `amis-ai/shared/scripts/start-
 ## 日常用法
 
 ```bash
-# 启动开发栈（PG + backend + admin dev）
+# 启动开发栈（PG + backend + admin + excalidraw dev）
 ./scripts/start-services.sh
 
 # 看状态（端口 + /api/health 探测）
 ./scripts/start-services.sh status
 
 # tail 日志
-./scripts/logs.sh                 # 同时 tail backend + admin
+./scripts/logs.sh                 # 同时 tail backend + admin + excalidraw
 ./scripts/logs.sh backend         # 只看后端
 ./scripts/logs.sh admin           # 只看前端
+./scripts/logs.sh excalidraw      # 只看画板子应用
 
 # 改完代码重启（自动 mtime 比对、按需 cargo build）
 ./scripts/start-services.sh restart
@@ -41,6 +42,7 @@ Worksy 一键启停 & 构建脚本。参考邻居 `amis-ai/shared/scripts/start-
 |---|---|
 | `--prod` | 跳过 admin dev，让 backend 用 `STATIC_DIR` 单端口托管 `apps/admin/dist`（访问入口变为 `:18090`） |
 | `--no-admin` | 只起后端，不起 vite dev |
+| `--no-excalidraw` | 不起 excalidraw 画板子应用（画板编辑器将不可用） |
 | `--no-db` | 跳过 docker compose（PG 已在跑或用别的方式管理） |
 | `--rebuild` | 强制 cargo build / pnpm build（忽略 mtime 判断） |
 | `--no-rebuild` | 跳过所有 build（哪怕二进制不存在） |
@@ -66,6 +68,7 @@ Worksy 一键启停 & 构建脚本。参考邻居 `amis-ai/shared/scripts/start-
 - `:5434` — PostgreSQL（docker compose）
 - `:18090` — Rust backend
 - `:5273` — Admin Vite dev
+- `:5274` — Excalidraw 画板子应用（admin 代理 `/excalidraw` 到这里；漏启动则画板报 500）
 
 ## 启动前体检
 

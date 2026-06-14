@@ -48,6 +48,16 @@ async fn main() -> anyhow::Result<()> {
     let state = state::AppState::new(db, config.clone(), notifier);
     let mut app = worksy_backend::build_app(state);
 
+    // 生产单端口部署：画板子应用 dist 挂到 /excalidraw（必须在 admin 的 / fallback 之前注册，
+    // 否则 /excalidraw/* 会被 admin 的 SPA fallback 接住、返回 admin 的 index.html → 画板白屏）。
+    // dev 模式不设此项：画板走 admin vite 的 /excalidraw 代理到 :5274 子应用 dev server。
+    if let Some(exc_dir) = config.excalidraw_static_dir.as_deref() {
+        let index_path = std::path::PathBuf::from(exc_dir).join("index.html");
+        let serve_dir = ServeDir::new(exc_dir).fallback(ServeFile::new(index_path));
+        app = app.nest_service("/excalidraw", serve_dir);
+        tracing::info!("serving excalidraw sub-app from {}", exc_dir);
+    }
+
     // 生产单端口部署：若设置了 STATIC_DIR，把前端 dist 挂到 /，SPA 路由 fallback 到 index.html
     if let Some(static_dir) = config.static_dir.as_deref() {
         let index_path = std::path::PathBuf::from(static_dir).join("index.html");

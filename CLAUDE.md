@@ -11,12 +11,29 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 working/
 ├── backend/         Rust + Axum + SeaORM + PostgreSQL
 ├── apps/admin/      Vue 3 + Vite + reka-ui/Tailwind v4 管理后台（@/ui 自封装）
+├── apps/excalidraw/ 画板编辑器子应用（React + Vite，dev 跑 :5274，被 admin 代理 /excalidraw）
 └── docker-compose.yml  本地 PostgreSQL (端口 5434)
 ```
 
 完整设计计划：`/home/karl/.claude/plans/bug-toasty-iverson.md`
 
 ## 常用命令
+
+> **本地开发栈共 4 个进程**：PostgreSQL(5434) + backend(18090) + admin(5273) + **excalidraw 画板(5274)**。
+> 强烈建议用一键脚本拉起，免得漏掉某个——尤其画板子应用，漏了它画板就报 500、整块"失效"。
+
+### 一键启停（推荐）
+
+```bash
+./scripts/start-services.sh          # 起全栈（PG + backend + admin + excalidraw）
+./scripts/start-services.sh status   # 看 4 端口 + 健康探测
+./scripts/start-services.sh restart  # 改完代码重启（按需 cargo build）
+./scripts/start-services.sh stop     # 停（PG 默认保留）
+./scripts/start-services.sh logs excalidraw   # tail 画板日志（backend / admin / all 同理）
+./scripts/start-services.sh check    # 启动前体检（依赖 / 端口 / 二进制）
+```
+
+也可按下面分节手动单独启动，但需自己保证这 4 个进程都在跑。
 
 ### 数据库
 
@@ -32,7 +49,7 @@ docker compose down -v          # 停止并清数据卷（销毁所有数据）
 cd backend
 cp .env.example .env            # 首次准备环境变量（默认对齐 docker-compose）
 cargo check                     # 快速语法/类型检查
-cargo run                       # 开发服务器 http://127.0.0.1:8080
+cargo run                       # 开发服务器（默认 :8080；本项目 .env 设 PORT=18090，与 vite 代理对齐）
 cargo build --release           # 生产构建
 
 RUST_LOG=worksy_backend=debug,sea_orm=warn cargo run   # 业务 debug
@@ -43,13 +60,27 @@ RUST_LOG=worksy_backend=debug,sea_orm=warn cargo run   # 业务 debug
 ```bash
 cd apps/admin
 pnpm install                    # 装依赖（首次）
-pnpm dev                        # 开发服务器 http://localhost:5173
+pnpm dev                        # 开发服务器 http://localhost:5273
 pnpm type-check                 # vue-tsc 类型检查
 pnpm build                      # 生产构建（输出 dist/）
 pnpm lint                       # ESLint 检查
 ```
 
-Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前后端各跑各端口即可联调。
+Vite 已配置 `/api/*` 代理到 `localhost:18090`（后端，含 SSE 长连接）、`/excalidraw` 代理到 `localhost:5274`（画板子应用），前后端各跑各端口即可联调。
+
+### Excalidraw 画板子应用
+
+画板（项目空间 `code`/`drawings` 里的编辑器）是个**独立的 React + Vite 子应用** `apps/excalidraw`，dev 跑在 **5274**（`vite.config.ts` strictPort）。admin 的 vite 把 `/excalidraw` 代理过去，`DrawingDetail.vue` 用 `<iframe src="/excalidraw/index.html?id=&token=">` 嵌入。
+
+```bash
+cd apps/excalidraw
+pnpm install                    # 装依赖（首次）
+pnpm dev                        # 开发服务器 :5274（predev 自动复制字体/语言包到 public，自托管不依赖外网 CDN）
+pnpm build                      # 生产构建（输出 dist/）
+```
+
+> ⚠️ **漏启动它，画板必失效**：admin 代理 `/excalidraw` 连不上 5274 → 返回 **HTTP 500**，前端表现为"画板功能失效"。一键脚本 `start-services.sh` 已含它；手动启动务必记得这"第 4 个进程"。
+> 生产单端口（`--prod`）下画板需 backend 托管 `apps/excalidraw/dist`——`build-prod.sh` 会产出该 dist，但 backend 目前只用 `STATIC_DIR` 托管 admin dist、尚未挂 `/excalidraw`，故 prod 模式画板暂不可用（待后续补后端路由）。
 
 ## Demo 账号
 

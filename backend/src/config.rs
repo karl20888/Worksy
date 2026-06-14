@@ -10,6 +10,8 @@ pub struct Config {
     pub upload_dir: String,
     pub max_upload_bytes: usize,
     pub static_dir: Option<String>,
+    /// 生产单端口：画板子应用 dist 目录（挂到 /excalidraw）；None = 不托管（dev 走 vite 代理）
+    pub excalidraw_static_dir: Option<String>,
     /// CORS 来源白名单（逗号分隔）；None = permissive（仅限开发）
     pub allowed_origins: Option<Vec<String>>,
     pub smtp: SmtpConfig,
@@ -52,6 +54,9 @@ impl Config {
             .unwrap_or_else(|_| "20971520".into())
             .parse()?;
         let static_dir = env::var("STATIC_DIR").ok().filter(|s| !s.is_empty());
+        let excalidraw_static_dir = env::var("EXCALIDRAW_STATIC_DIR")
+            .ok()
+            .filter(|s| !s.is_empty());
         let allowed_origins = env::var("ALLOWED_ORIGINS")
             .ok()
             .map(|s| {
@@ -97,6 +102,7 @@ impl Config {
             upload_dir,
             max_upload_bytes,
             static_dir,
+            excalidraw_static_dir,
             allowed_origins,
             smtp,
             mailer,
