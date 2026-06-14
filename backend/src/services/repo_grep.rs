@@ -45,7 +45,8 @@ pub fn grep(
     const MAX_LINE_LEN: usize = 400;
 
     let output = Command::new("git")
-        .arg("-C")
+        // 用 --git-dir 显式指定裸仓库（git -C 在 safe.bareRepository=explicit 下会拒绝裸仓库）
+        .arg("--git-dir")
         .arg(disk_path)
         .arg("grep")
         .arg("--no-color")
@@ -164,19 +165,28 @@ mod tests {
 
     #[test]
     fn grep_finds_matches_at_ref() {
+        // 造一个裸仓库（与生产一致）：先在工作区提交，再 push 进 bare
         let tmp = tempfile::tempdir().unwrap();
-        let wd = tmp.path();
-        run(wd, &["init", "-q", "-b", "main"]);
+        let bare = tmp.path().join("repo.git");
+        let wd = tmp.path().join("work");
+        std::fs::create_dir_all(&wd).unwrap();
+        run(
+            tmp.path(),
+            &["init", "--bare", "-q", "-b", "main", "repo.git"],
+        );
+        run(&wd, &["init", "-q", "-b", "main"]);
         std::fs::write(
             wd.join("a.txt"),
             "hello WORLD\nthe world spins\nhello again\n",
         )
         .unwrap();
         std::fs::write(wd.join("b.rs"), "fn main() { let world = 1; }\n").unwrap();
-        run(wd, &["add", "-A"]);
-        run(wd, &["commit", "-qm", "init"]);
+        run(&wd, &["add", "-A"]);
+        run(&wd, &["commit", "-qm", "init"]);
+        run(&wd, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        run(&wd, &["push", "-q", "origin", "main"]);
 
-        let disk = wd.to_str().unwrap();
+        let disk = bare.to_str().unwrap();
         // 大小写不敏感命中 a.txt 两行 + b.rs 一行
         let r = grep(disk, "world", "main", 100).unwrap();
         assert_eq!(r.total_lines, 3, "应命中 3 行, got {:?}", r.files);
