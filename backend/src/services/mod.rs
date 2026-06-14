@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod commit_link;
+pub mod git_branch;
 pub mod git_identity;
 pub mod git_merge;
 pub mod git_pat;

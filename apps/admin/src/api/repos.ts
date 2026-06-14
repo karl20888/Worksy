@@ -163,6 +163,24 @@ export async function getRepo(repoId: number): Promise<RepoListItem> {
   return data
 }
 
+/** 网页建分支（owner/pm/dev）。from 缺省用默认分支。返回新分支 sha。 */
+export async function createBranch(
+  repoId: number,
+  name: string,
+  from?: string,
+): Promise<{ name: string; sha: string }> {
+  const { data } = await client.post<{ name: string; sha: string }>(
+    `/repos/${repoId}/branches`,
+    { name, from },
+  )
+  return data
+}
+
+/** 网页删分支（owner/pm/dev，禁删默认分支）。分支名走 ?ref= 传（含斜杠安全）。 */
+export async function deleteBranch(repoId: number, name: string): Promise<void> {
+  await client.delete(`/repos/${repoId}/branches`, { params: { ref: name } })
+}
+
 export interface RepoOverview {
   branch_count: number
   tag_count: number

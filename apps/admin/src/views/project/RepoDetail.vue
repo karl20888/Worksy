@@ -19,6 +19,8 @@ import RichViewer from '@/components/rich/RichViewer.vue'
 import BranchSwitcher from './BranchSwitcher.vue'
 import RepoTabs from './RepoTabs.vue'
 import BranchProtectionDialog from './BranchProtectionDialog.vue'
+import BranchManageDialog from './BranchManageDialog.vue'
+import { GitBranchPlus } from 'lucide-vue-next'
 import RepoFileBrowser from './RepoFileBrowser.vue'
 import CommitList from './CommitList.vue'
 
@@ -124,6 +126,13 @@ watch(currentRef, loadReadme)
 
 // ── 分支保护 ──────────────────────────────────────────
 const protectionOpen = ref(false)
+// ── 分支管理（建/删）──────────────────────────────────
+const branchManageOpen = ref(false)
+async function reloadBranches() {
+  const b = await listBranches(repoId.value)
+  branches.value = b.branches
+  void loadOverview()
+}
 
 // ── 编辑仓库 ──────────────────────────────────────────
 const editOpen = ref(false)
@@ -272,8 +281,11 @@ async function onDelete() {
       </div>
       <template v-else>
         <!-- 分支/标签切换器（位于代码/提交正文上方） -->
-        <div class="flex justify-end">
+        <div class="flex justify-end items-center gap-2">
           <BranchSwitcher v-model="currentRef" :branches="branches" :tags="tags" />
+          <UiButton v-if="canWrite" variant="ghost" size="sm" @click="branchManageOpen = true">
+            <GitBranchPlus :size="14" /> 分支
+          </UiButton>
         </div>
 
         <RepoFileBrowser v-if="subTab === 'files'" :repo-id="repoId" :current-ref="currentRef" />
@@ -295,6 +307,14 @@ async function onDelete() {
     </template>
 
     <BranchProtectionDialog v-model:open="protectionOpen" :repo-id="repoId" />
+    <BranchManageDialog
+      v-model:open="branchManageOpen"
+      :repo-id="repoId"
+      :branches="branches"
+      :default-branch="repo?.default_branch ?? 'main'"
+      :from-ref="currentRef"
+      @changed="reloadBranches"
+    />
 
     <UiDialog v-model:open="editOpen" title="编辑仓库">
       <div class="space-y-3">

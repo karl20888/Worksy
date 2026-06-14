@@ -233,6 +233,69 @@ async fn load_repo(state: &AppState, id: i64) -> ApiResult<repository::Model> {
         .ok_or(ApiError::NotFound("repository"))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CreateBranchPayload {
+    pub name: String,
+    /// 起点 ref（分支名/tag/sha），缺省用仓库默认分支
+    pub from: Option<String>,
+}
+
+/// POST /repos/:id/branches —— 网页建分支（owner/pm/dev）。
+pub async fn create_branch(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(repo_id): Path<i64>,
+    Json(payload): Json<CreateBranchPayload>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let repo = load_repo(&state, repo_id).await?;
+    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    let name = payload.name.trim().to_string();
+    if !git_repo_admin::is_valid_branch_name(&name) {
+        return Err(ApiError::BadRequest("分支名含非法字符或格式".into()));
+    }
+    let from = payload
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&repo.default_branch)
+        .to_string();
+    let dp = repo.disk_path.clone();
+    let name_c = name.clone();
+    let sha = tokio::task::spawn_blocking(move || {
+        crate::services::git_branch::create_branch(&dp, &name_c, &from)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))??;
+    Ok(Json(json!({ "name": name, "sha": sha })))
+}
+
+/// DELETE /repos/:id/branches?name=xxx —— 网页删分支（owner/pm/dev）。禁删默认分支。
+pub async fn delete_branch(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<RefQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let repo = load_repo(&state, repo_id).await?;
+    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    let name = q
+        .r#ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::BadRequest("缺少 ref（分支名）".into()))?
+        .to_string();
+    if name == repo.default_branch {
+        return Err(ApiError::BadRequest("不能删除默认分支".into()));
+    }
+    let dp = repo.disk_path.clone();
+    tokio::task::spawn_blocking(move || crate::services::git_branch::delete_branch(&dp, &name))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
 pub async fn get_repo(
     State(state): State<AppState>,
     user: CurrentUser,
