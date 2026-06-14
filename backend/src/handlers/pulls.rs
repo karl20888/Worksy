@@ -823,13 +823,13 @@ pub async fn create_pull(
     )
     .await;
 
-    // 通知 reviewer 候选（ROLE_OWNER/PM），自己不通知。fire-and-forget。
+    // 通知 reviewer 候选（ROLE_OWNER/PM）+ 仓库订阅者，自己不通知、去重。fire-and-forget。
     notify_reviewers_pr_created(&state, &repo, &pr, &user).await;
 
     Ok(Json(pr.into()))
 }
 
-/// 通知项目内 owner/pm 有新 PR（不含作者本人）。失败静默。
+/// 通知项目内 owner/pm + 仓库订阅者有新 PR（不含作者本人，且每人只收一条）。失败静默。
 async fn notify_reviewers_pr_created(
     state: &AppState,
     repo: &repository::Model,
@@ -837,24 +837,35 @@ async fn notify_reviewers_pr_created(
     actor: &CurrentUser,
 ) {
     use crate::entity::project_member::{self, ROLE_OWNER, ROLE_PM};
-    let Ok(members) = project_member::Entity::find()
+    use crate::entity::repo_watcher;
+    use std::collections::BTreeSet;
+
+    // 收件人 = owner/pm 候选 ∪ 仓库订阅者，去掉作者本人
+    let mut recipients: BTreeSet<i64> = BTreeSet::new();
+    if let Ok(members) = project_member::Entity::find()
         .filter(project_member::Column::ProjectId.eq(repo.project_id))
         .filter(project_member::Column::Role.is_in([ROLE_OWNER, ROLE_PM]))
         .all(&state.db)
         .await
-    else {
-        return;
-    };
-    for m in members {
-        if m.user_id == actor.id {
-            continue;
-        }
-        let email = lookup_email(&state.db, m.user_id).await;
+    {
+        recipients.extend(members.into_iter().map(|m| m.user_id));
+    }
+    if let Ok(watchers) = repo_watcher::Entity::find()
+        .filter(repo_watcher::Column::RepoId.eq(repo.id))
+        .all(&state.db)
+        .await
+    {
+        recipients.extend(watchers.into_iter().map(|w| w.user_id));
+    }
+    recipients.remove(&actor.id);
+
+    for uid in recipients {
+        let email = lookup_email(&state.db, uid).await;
         let _ = state
             .notifier
             .emit(
                 &state.db,
-                m.user_id,
+                uid,
                 "pr_created",
                 &format!("新 PR #{}: {}", pr.number, pr.title),
                 Some(&format!(

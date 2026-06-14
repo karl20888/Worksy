@@ -21,11 +21,12 @@ use crate::{
     },
     entity::{
         attachment::{
-            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_TEST_CASE, TARGET_WORK_ITEM,
+            self, is_valid_target_type, TARGET_DOCUMENT, TARGET_RELEASE, TARGET_TEST_CASE,
+            TARGET_WORK_ITEM,
         },
         document,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_QA},
-        test_case, work_item,
+        release, repository, test_case, work_item,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -115,6 +116,20 @@ async fn resolve_project_id(state: &AppState, target_type: &str, target_id: i64)
                 .ok_or(ApiError::NotFound("测试用例"))?;
             Ok(tc.project_id)
         }
+        TARGET_RELEASE => {
+            // 发布的归属项目 = 仓库的归属项目
+            let rel = release::Entity::find_by_id(target_id)
+                .filter(release::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("发布"))?;
+            let repo = repository::Entity::find_by_id(rel.repo_id)
+                .filter(repository::Column::DeletedAt.is_null())
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound("仓库"))?;
+            Ok(repo.project_id)
+        }
         _ => Err(ApiError::BadRequest("非法的 target_type".into())),
     }
 }
@@ -172,6 +187,16 @@ pub async fn upload_attachment(
             project_id,
             &user,
             &[ROLE_OWNER, ROLE_PM, ROLE_QA, ROLE_DEV],
+        )
+        .await?;
+    }
+    // Release 产物只允许有代码写权限的人上传（与建发布同门槛 owner/pm/dev）
+    if q.target_type.as_str() == TARGET_RELEASE {
+        ensure_role_in(
+            &state.db,
+            project_id,
+            &user,
+            &[ROLE_OWNER, ROLE_PM, ROLE_DEV],
         )
         .await?;
     }

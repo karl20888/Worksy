@@ -472,6 +472,34 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
            WHERE is_active AND deleted_at IS NULL"#,
         // ============ iter/10 系统参数（AI 限流等全局配置） ============
         "CREATE UNIQUE INDEX IF NOT EXISTS system_settings_org_key_uq ON system_settings(org_id, key)",
+
+        // ============ iter/17 便利补全：Release + 仓库 watch ============
+        // 发布（挂在 git tag 之上，产物附件复用 attachments target_type='release'）
+        r#"CREATE TABLE IF NOT EXISTS releases (
+            id             BIGSERIAL    PRIMARY KEY,
+            org_id         BIGINT       NOT NULL DEFAULT 1,
+            repo_id        BIGINT       NOT NULL REFERENCES repositories(id),
+            tag_name       VARCHAR(255) NOT NULL,
+            name           VARCHAR(255) NOT NULL,
+            body           TEXT,
+            is_prerelease  BOOLEAN      NOT NULL DEFAULT FALSE,
+            created_by     BIGINT       NOT NULL REFERENCES users(id),
+            created_at     TIMESTAMPTZ  NOT NULL,
+            updated_at     TIMESTAMPTZ  NOT NULL,
+            deleted_at     TIMESTAMPTZ
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS releases_repo_tag_uq ON releases(repo_id, tag_name) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS releases_repo_time_idx ON releases(repo_id, created_at DESC) WHERE deleted_at IS NULL",
+        // 仓库订阅（watch 整仓动态）
+        r#"CREATE TABLE IF NOT EXISTS repo_watchers (
+            repo_id     BIGINT      NOT NULL REFERENCES repositories(id),
+            user_id     BIGINT      NOT NULL REFERENCES users(id),
+            org_id      BIGINT      NOT NULL DEFAULT 1,
+            created_at  TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (repo_id, user_id)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS repo_watchers_repo_idx ON repo_watchers(repo_id)",
+        "CREATE INDEX IF NOT EXISTS repo_watchers_user_idx ON repo_watchers(user_id)",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {

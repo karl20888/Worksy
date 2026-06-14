@@ -20,12 +20,12 @@ use crate::{
     entity::{
         project,
         project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM},
-        repository,
+        repo_watcher, repository,
     },
     error::{ApiError, ApiResult},
     services::{
         audit::{self, AuditEntry},
-        git_repo_admin, repo_browse,
+        git_repo_admin, repo_browse, repo_grep,
     },
     state::AppState,
     utils::time,
@@ -877,4 +877,128 @@ pub async fn get_blob(
             .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
             .map_err(git_err)?;
     Ok(Json(blob).into_response())
+}
+
+// ============ iter/17 仓库订阅（watch） ============
+
+#[derive(Debug, Serialize)]
+pub struct WatchStatus {
+    pub watching: bool,
+    pub count: u64,
+}
+
+/// GET /repos/:id/watch —— 我是否订阅该仓库 + 订阅总数（成员可读）。
+pub async fn get_watch_status(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(repo_id): Path<i64>,
+) -> ApiResult<Json<WatchStatus>> {
+    let repo = load_repo(&state, repo_id).await?;
+    ensure_member(&state.db, repo.project_id, &user).await?;
+
+    let count = repo_watcher::Entity::find()
+        .filter(repo_watcher::Column::RepoId.eq(repo_id))
+        .count(&state.db)
+        .await?;
+    let mine = repo_watcher::Entity::find_by_id((repo_id, user.id))
+        .one(&state.db)
+        .await?
+        .is_some();
+    Ok(Json(WatchStatus {
+        watching: mine,
+        count,
+    }))
+}
+
+/// POST /repos/:id/watch —— 订阅仓库（成员，幂等）。
+pub async fn watch_repo(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(repo_id): Path<i64>,
+) -> ApiResult<Json<WatchStatus>> {
+    let repo = load_repo(&state, repo_id).await?;
+    ensure_member(&state.db, repo.project_id, &user).await?;
+
+    if repo_watcher::Entity::find_by_id((repo_id, user.id))
+        .one(&state.db)
+        .await?
+        .is_none()
+    {
+        let am = repo_watcher::ActiveModel {
+            repo_id: Set(repo_id),
+            user_id: Set(user.id),
+            org_id: Set(repo.org_id),
+            created_at: Set(time::now()),
+        };
+        am.insert(&state.db).await?;
+    }
+    let count = repo_watcher::Entity::find()
+        .filter(repo_watcher::Column::RepoId.eq(repo_id))
+        .count(&state.db)
+        .await?;
+    Ok(Json(WatchStatus {
+        watching: true,
+        count,
+    }))
+}
+
+/// DELETE /repos/:id/watch —— 取消订阅（成员，幂等）。
+pub async fn unwatch_repo(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(repo_id): Path<i64>,
+) -> ApiResult<Json<WatchStatus>> {
+    let repo = load_repo(&state, repo_id).await?;
+    ensure_member(&state.db, repo.project_id, &user).await?;
+
+    repo_watcher::Entity::delete_by_id((repo_id, user.id))
+        .exec(&state.db)
+        .await?;
+    let count = repo_watcher::Entity::find()
+        .filter(repo_watcher::Column::RepoId.eq(repo_id))
+        .count(&state.db)
+        .await?;
+    Ok(Json(WatchStatus {
+        watching: false,
+        count,
+    }))
+}
+
+// ============ iter/17 单仓代码搜索（git grep） ============
+
+#[derive(Debug, Deserialize)]
+pub struct CodeSearchQuery {
+    pub q: String,
+    /// 搜索的 ref（分支/tag/sha），缺省用默认分支
+    pub r#ref: Option<String>,
+}
+
+/// GET /repos/:id/search?q=&ref= —— 在指定 ref 上 git grep（成员可读，固定字符串匹配）。
+pub async fn code_search(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<CodeSearchQuery>,
+) -> ApiResult<Json<repo_grep::GrepResult>> {
+    let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
+    let query = q.q.trim().to_string();
+    if query.is_empty() {
+        return Err(ApiError::BadRequest("搜索词不能为空".into()));
+    }
+    if query.chars().count() > 256 {
+        return Err(ApiError::BadRequest("搜索词过长".into()));
+    }
+    let r#ref = q
+        .r#ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&default_branch)
+        .to_string();
+
+    let result =
+        tokio::task::spawn_blocking(move || repo_grep::grep(&disk_path, &query, &r#ref, 300))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))??;
+    Ok(Json(result))
 }

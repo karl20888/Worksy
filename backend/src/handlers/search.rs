@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use crate::{
     auth::middleware::CurrentUser,
-    entity::{document, project, project_member, user, work_item},
+    entity::{document, project, project_member, repository, user, work_item},
     error::ApiResult,
     state::AppState,
 };
@@ -27,8 +27,19 @@ pub struct SearchHits {
     pub projects: Vec<ProjectHit>,
     pub work_items: Vec<WorkItemHit>,
     pub documents: Vec<DocumentHit>,
+    pub repos: Vec<RepoHit>,
     pub users: Vec<UserHit>,
     pub total: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RepoHit {
+    pub id: i64,
+    pub project_id: i64,
+    pub project_key: String,
+    pub slug: String,
+    pub name: String,
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,6 +91,7 @@ pub async fn search(
             projects: vec![],
             work_items: vec![],
             documents: vec![],
+            repos: vec![],
             users: vec![],
             total: 0,
         }));
@@ -169,6 +181,29 @@ pub async fn search(
         .all(&state.db)
         .await?;
 
+    // 4.5) 仓库命中（按仓库名/slug/描述，限可见项目；代码内容搜索见单仓 /repos/:id/search）
+    let mut repo_query = repository::Entity::find()
+        .filter(repository::Column::DeletedAt.is_null())
+        .filter(
+            repository::Column::Name
+                .like(&like)
+                .or(repository::Column::Slug.like(&like))
+                .or(repository::Column::Description.like(&like)),
+        );
+    if !user.is_super_admin() {
+        if visible_project_ids.is_empty() {
+            repo_query = repo_query.filter(repository::Column::Id.eq(-1));
+        } else {
+            repo_query =
+                repo_query.filter(repository::Column::ProjectId.is_in(visible_project_ids.clone()));
+        }
+    }
+    let repos = repo_query
+        .order_by_desc(repository::Column::UpdatedAt)
+        .limit(limit)
+        .all(&state.db)
+        .await?;
+
     // 5) 用户命中（仅限与自己有交集项目的成员，super_admin 看全部活跃用户）
     let mut user_query = user::Entity::find()
         .filter(user::Column::DeletedAt.is_null())
@@ -200,6 +235,7 @@ pub async fn search(
         .iter()
         .map(|w| w.project_id)
         .chain(docs.iter().map(|d| d.project_id))
+        .chain(repos.iter().map(|r| r.project_id))
         .collect();
     let key_map: std::collections::HashMap<i64, String> = if need_keys.is_empty() {
         Default::default()
@@ -251,6 +287,18 @@ pub async fn search(
         })
         .collect();
 
+    let repo_hits: Vec<RepoHit> = repos
+        .into_iter()
+        .map(|r| RepoHit {
+            id: r.id,
+            project_id: r.project_id,
+            project_key: key_map.get(&r.project_id).cloned().unwrap_or_default(),
+            slug: r.slug,
+            name: r.name,
+            description: r.description,
+        })
+        .collect();
+
     let user_hits: Vec<UserHit> = users
         .into_iter()
         .map(|u| UserHit {
@@ -261,12 +309,14 @@ pub async fn search(
         })
         .collect();
 
-    let total = project_hits.len() + wi_hits.len() + doc_hits.len() + user_hits.len();
+    let total =
+        project_hits.len() + wi_hits.len() + doc_hits.len() + repo_hits.len() + user_hits.len();
     Ok(Json(SearchHits {
         query: needle,
         projects: project_hits,
         work_items: wi_hits,
         documents: doc_hits,
+        repos: repo_hits,
         users: user_hits,
         total,
     }))

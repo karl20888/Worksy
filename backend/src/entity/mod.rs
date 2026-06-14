@@ -20,6 +20,8 @@ pub mod pr_review;
 pub mod project;
 pub mod project_member;
 pub mod pull_request;
+pub mod release;
+pub mod repo_watcher;
 pub mod repository;
 pub mod system_setting;
 pub mod test_case;

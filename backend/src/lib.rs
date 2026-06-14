@@ -112,6 +112,26 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::repos::file_history),
         )
         .route("/repos/:id/files", get(handlers::repos::list_files))
+        // iter/17 单仓代码搜索（git grep）
+        .route("/repos/:id/search", get(handlers::repos::code_search))
+        // iter/17 仓库订阅 watch
+        .route(
+            "/repos/:id/watch",
+            get(handlers::repos::get_watch_status)
+                .post(handlers::repos::watch_repo)
+                .delete(handlers::repos::unwatch_repo),
+        )
+        // iter/17 发布 Release
+        .route(
+            "/repos/:id/releases",
+            get(handlers::releases::list_releases).post(handlers::releases::create_release),
+        )
+        .route(
+            "/releases/:id",
+            get(handlers::releases::get_release)
+                .patch(handlers::releases::update_release)
+                .delete(handlers::releases::delete_release),
+        )
         // global search
         .route("/search", get(handlers::search::search))
         // audit logs
