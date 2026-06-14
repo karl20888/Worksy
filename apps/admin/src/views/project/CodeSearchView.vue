@@ -138,7 +138,7 @@ function segments(text: string): { t: string; hit: boolean }[] {
             :key="i"
           ><mark
             v-if="s.hit"
-            class="bg-[var(--color-warning-soft,#fef3c7)] text-[var(--color-text)] rounded px-0.5"
+            class="bg-[var(--color-warning-soft)] text-[var(--color-text)] rounded px-0.5"
           >{{ s.t }}</mark><template v-else>{{ s.t }}</template></template></code>
         </div>
       </div>

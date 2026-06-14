@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Loader2, Pencil, Trash2, Copy } from 'lucide-vue-next'
-import { UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
+import {
+  Loader2, Pencil, Trash2, Copy, Eye, EyeOff, Search as SearchIcon,
+  GitBranch, Tag as TagIcon, GitCommitHorizontal, Shield, GitBranchPlus, GitCompare,
+} from 'lucide-vue-next'
+import { UiButton, UiDialog, UiInput, UiAvatar, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
   listBranches, listTags, getRepo, updateRepo, deleteRepo, getReadme, getRepoOverview,
@@ -10,18 +13,14 @@ import {
   type BranchItem, type TagItem, type RepoListItem, type RepoReadme, type RepoOverview,
   type LanguageStat, type Contributor, type WatchStatus,
 } from '@/api/repos'
-import { Eye, EyeOff, Search as SearchIcon } from 'lucide-vue-next'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
-import { GitBranch, Tag as TagIcon, GitCommitHorizontal, Shield } from 'lucide-vue-next'
-import { UiAvatar } from '@/ui'
 import { relTime } from '@/utils/relTime'
 import RichViewer from '@/components/rich/RichViewer.vue'
 import BranchSwitcher from './BranchSwitcher.vue'
 import RepoTabs from './RepoTabs.vue'
 import BranchProtectionDialog from './BranchProtectionDialog.vue'
 import BranchManageDialog from './BranchManageDialog.vue'
-import { GitBranchPlus, GitCompare } from 'lucide-vue-next'
 import RepoFileBrowser from './RepoFileBrowser.vue'
 import CommitList from './CommitList.vue'
 

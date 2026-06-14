@@ -133,14 +133,21 @@ async function toggleExpand(r: ReleaseItem) {
   }
 }
 
-const uploadInputs = ref<Record<number, HTMLInputElement | null>>({})
+// 同一时刻只展开一个 release（expandedId 保证），故全局共用一个 file input + 记录目标 release
+const uploadInput = ref<HTMLInputElement | null>(null)
+const uploadTarget = ref<number | null>(null)
 function pickFile(releaseId: number) {
-  uploadInputs.value[releaseId]?.click()
+  uploadTarget.value = releaseId
+  uploadInput.value?.click()
 }
-async function onUpload(releaseId: number, e: Event) {
+async function onUpload(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file) return
+  const releaseId = uploadTarget.value
+  if (!file || releaseId == null) {
+    input.value = ''
+    return
+  }
   try {
     await uploadAttachment('release', releaseId, file)
     detailCache.value[releaseId] = await getRelease(releaseId)
@@ -291,12 +298,6 @@ function fmtSize(bytes: number): string {
           </div>
 
           <div v-if="canWrite" class="pt-1">
-            <input
-              :ref="(el) => (uploadInputs[r.id] = el as HTMLInputElement)"
-              type="file"
-              class="hidden"
-              @change="(e) => onUpload(r.id, e)"
-            />
             <UiButton variant="secondary" size="sm" @click="pickFile(r.id)">
               <Plus :size="13" /> 上传产物
             </UiButton>
@@ -305,8 +306,11 @@ function fmtSize(bytes: number): string {
       </div>
     </div>
 
+    <!-- 全局共用的产物上传 input（同时只展开一个 release，故单实例即可） -->
+    <input ref="uploadInput" type="file" class="hidden" @change="onUpload" />
+
     <!-- 新建发布弹窗 -->
-    <UiDialog :open="dialogOpen" title="新建发布" @update:open="dialogOpen = $event">
+    <UiDialog v-model:open="dialogOpen" title="新建发布">
       <div class="space-y-3">
         <div class="space-y-1">
           <label class="block text-xs text-[var(--color-text-faint)]">关联 tag</label>

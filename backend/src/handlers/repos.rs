@@ -995,6 +995,11 @@ pub async fn code_search(
         .filter(|s| !s.is_empty())
         .unwrap_or(&default_branch)
         .to_string();
+    // 🔒 安全关键：ref 是 git grep 的位置参数，以 `-` 开头会被当 option 解析
+    // （--open-files-in-pager=<cmd> 可命令注入 RCE）。白名单校验拒空/拒 leading `-`/限字符集。
+    if !git_repo_admin::is_valid_branch_name(&r#ref) {
+        return Err(ApiError::BadRequest("ref 含非法字符".into()));
+    }
 
     let result =
         tokio::task::spawn_blocking(move || repo_grep::grep(&disk_path, &query, &r#ref, 300))

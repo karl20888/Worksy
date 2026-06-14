@@ -31,6 +31,11 @@ pub struct GrepResult {
 /// - 用 `-F` 固定字符串匹配（防正则注入/ReDoS）、`-i` 忽略大小写、`-I` 跳过二进制、`-n` 带行号。
 /// - 单行文本超长截断到 max_line_len 字节，命中行总数封顶 max_lines。
 /// - git grep 退出码语义：0=有命中，1=无命中（非错误），>1=真错误。
+///
+/// ⚠️ 安全：`query` 经 `-e <query>` 隔离（git 始终当搜索词，绝不解释为 option，已实测）。
+/// 但 `r#ref` 是位置参数，git grep 会把以 `-` 开头者当 option 解析——`--open-files-in-pager=<cmd>`
+/// 可致命令注入 RCE。故调用方（handler）**必须**先用 `is_valid_branch_name` 白名单校验 ref
+/// （拒空/拒 leading `-`/限字符集）再传进来；此处再以 `--` 结尾兜底，杜绝后续误加 pathspec。
 pub fn grep(
     disk_path: &str,
     query: &str,
@@ -51,6 +56,7 @@ pub fn grep(
         .arg("-e")
         .arg(query)
         .arg(r#ref)
+        .arg("--") // 显式无 pathspec，防后续误加 path 参数被歧义解析
         .output()
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn git grep 失败: {e}")))?;
 
@@ -80,11 +86,10 @@ pub fn grep(
                 truncated: false,
             });
         }
-        let snippet: String = stderr.chars().take(200).collect();
-        return Err(ApiError::BadRequest(format!(
-            "代码搜索失败：{}",
-            snippet.trim()
-        )));
+        // 真错误：只记服务端日志，不把 git stderr 透传前端（避免泄漏路径等内部信息）
+        let snippet: String = stderr.chars().take(300).collect();
+        tracing::error!("git grep 失败 ref={ref}: {}", snippet.trim(), ref = r#ref);
+        return Err(ApiError::Internal(anyhow::anyhow!("代码搜索失败")));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);

@@ -268,7 +268,10 @@ pub async fn create_release(
         "repo_release",
         &format!("新发布 {}：{}", inserted.tag_name, inserted.name),
         Some(&format!("{} 发布了 {}", user.username, inserted.tag_name)),
-        serde_json::json!({ "repo_id": repo_id, "release_id": inserted.id, "tag_name": inserted.tag_name }),
+        serde_json::json!({
+            "repo_id": repo_id, "release_id": inserted.id, "tag_name": inserted.tag_name,
+            "actor_id": user.id, "actor_name": user.username,
+        }),
     )
     .await;
 
