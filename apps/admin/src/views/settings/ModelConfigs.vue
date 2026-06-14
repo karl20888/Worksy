@@ -29,6 +29,11 @@ const TASK_SLOTS: SlotMeta[] = [
     title: '需求拆解',
     desc: 'Story 详情「AI 拆解」：把用户故事流式拆成 Task / Bug 子任务清单',
   },
+  {
+    key: 'pr_summary',
+    title: 'PR 评审摘要',
+    desc: 'PR 详情「AI 摘要」：根据标题/描述/代码 diff 流式产出变更摘要 + 风险 + 评审建议',
+  },
 ]
 
 interface SlotDraft {

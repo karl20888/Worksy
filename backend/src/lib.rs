@@ -274,6 +274,7 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::pulls::list_comments).post(handlers::pulls::create_comment),
         )
         .route("/pulls/:id/merge", post(handlers::pulls::merge_pull))
+        .route("/pulls/:id/ai-summary", post(handlers::ai::pr_summary))
         .route(
             "/pr-comments/:comment_id",
             patch(handlers::pulls::set_comment_resolved),

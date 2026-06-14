@@ -12,10 +12,13 @@ import {
   type PrDetail as PrDetailDto, type PrComment, type ReviewState,
 } from '@/api/pulls'
 import { getRepo, type CommitItem, type FileDiff, type RepoListItem } from '@/api/repos'
+import { streamPrSummary } from '@/api/ai'
 import { errMsg } from '@/api/client'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
+import RichViewer from '@/components/rich/RichViewer.vue'
 import RepoTabs from './RepoTabs.vue'
+import { Sparkles } from 'lucide-vue-next'
 
 const route = useRoute()
 const router = useRouter()
@@ -144,6 +147,28 @@ async function submitInlineComment(path: string) {
     submitting.value = false
   }
 }
+// ── PR AI 摘要（iter/16）────────────────────────────────
+const aiSummary = ref('')
+const aiLoading = ref(false)
+async function runAiSummary() {
+  aiSummary.value = ''
+  aiLoading.value = true
+  try {
+    await streamPrSummary(prId.value, {
+      onDelta: (t) => (aiSummary.value += t),
+      onDone: () => (aiLoading.value = false),
+      onError: (m) => {
+        toast.error(m)
+        aiLoading.value = false
+      },
+    })
+  } catch {
+    aiLoading.value = false
+  } finally {
+    aiLoading.value = false
+  }
+}
+
 async function toggleResolved(c: PrComment) {
   try {
     await setCommentResolved(c.id, !c.resolved)
@@ -329,6 +354,21 @@ async function onClose() {
 
       <!-- 概览 -->
       <section v-if="tab === 'overview'" class="space-y-4">
+        <!-- AI 摘要 -->
+        <div class="flex items-center gap-2">
+          <UiButton variant="secondary" size="sm" :loading="aiLoading" @click="runAiSummary">
+            <Sparkles :size="14" /> AI 摘要
+          </UiButton>
+          <span class="text-xs text-[var(--color-text-faint)]">根据代码 diff 生成变更摘要/风险/评审建议</span>
+        </div>
+        <div
+          v-if="aiSummary || aiLoading"
+          class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4"
+        >
+          <RichViewer v-if="aiSummary" :model-value="aiSummary" />
+          <span v-else class="text-sm text-[var(--color-text-faint)]">AI 生成中…</span>
+        </div>
+
         <p v-if="pull.description" class="whitespace-pre-wrap text-sm text-[var(--color-text-soft)]">{{ pull.description }}</p>
         <RouterLink
           v-if="pull.work_item_key"

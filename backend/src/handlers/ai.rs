@@ -442,6 +442,158 @@ pub async fn work_item_breakdown(
     Ok(Sse::new(ReceiverStream::new(rx)))
 }
 
+// ============ PR AI 摘要（iter/16）============
+
+const SYSTEM_PROMPT_PR_SUMMARY: &str = r#"你是 Worksy 的「PR 评审助手」。根据 PR 的标题、描述与代码 diff，用中文产出简洁的 Markdown 评审，包含：
+## 变更摘要
+3-5 条要点，说清这个 PR 实质改了什么。
+## 潜在风险
+可能的 bug、边界、兼容性或安全隐患；没有就写「未见明显风险」。
+## 评审建议
+给作者的具体建议。
+不要逐行复述 diff，聚焦实质改动与影响。"#;
+
+/// 把 PR 累积 diff 渲染成喂给 LLM 的紧凑文本（封顶 cap 字符，超出截断）。
+fn render_diff_text(files: &[crate::services::repo_browse::FileDiff], cap: usize) -> String {
+    let mut out = String::new();
+    for f in files {
+        if out.len() >= cap {
+            out.push_str("\n…（diff 过长已截断）\n");
+            break;
+        }
+        let path = f.new_path.as_deref().or(f.old_path.as_deref()).unwrap_or("?");
+        out.push_str(&format!("\n=== {} [{}] ===\n", path, f.status));
+        if f.is_binary {
+            out.push_str("(二进制文件)\n");
+            continue;
+        }
+        for h in &f.hunks {
+            out.push_str(&h.header);
+            out.push('\n');
+            for l in &h.lines {
+                out.push_str(&l.origin);
+                out.push_str(&l.content);
+                out.push('\n');
+                if out.len() >= cap {
+                    break;
+                }
+            }
+            if out.len() >= cap {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// POST /api/pulls/:id/ai-summary —— SSE 流式产出 PR 的 AI 评审摘要。
+pub async fn pr_summary(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    axum::extract::Path(pr_id): axum::extract::Path<i64>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    // 成员鉴权（复用 pulls 的 load_pr_as_member）+ AI 限流
+    let (pr, repo) = crate::handlers::pulls::load_pr_as_member(&state, pr_id, &user).await?;
+    crate::services::rate_limit::ensure_ai_rate(&state, user.org_id, user.id).await?;
+    let actor_id = user.id;
+    let org_id = user.org_id;
+    let project_id = repo.project_id;
+
+    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
+
+    tokio::spawn(async move {
+        let decision = match llm_selector::select_for_pr_summary(&state.db).await {
+            Ok(d) => d,
+            Err(e) => {
+                let _ = tx
+                    .send(Ok(Event::default().event("error").data(e.to_string())))
+                    .await;
+                return;
+            }
+        };
+
+        // 算累积 diff（git2 阻塞，丢 spawn_blocking）
+        let disk = repo.disk_path.clone();
+        let src = pr.source_branch.clone();
+        let tgt = pr.target_branch.clone();
+        let files = match tokio::task::spawn_blocking(move || {
+            crate::services::git_pull::pr_cumulative_diff(&disk, &src, &tgt)
+        })
+        .await
+        {
+            Ok(Ok(f)) => f,
+            _ => {
+                let _ = tx
+                    .send(Ok(Event::default()
+                        .event("error")
+                        .data("无法计算 PR diff（分支可能已变更）")))
+                    .await;
+                return;
+            }
+        };
+        let diff_text = render_diff_text(&files, 12000);
+        let user_msg = format!(
+            "PR 标题：{}\nPR 描述：{}\n\n代码 diff：\n{}",
+            pr.title,
+            pr.description.clone().unwrap_or_default(),
+            diff_text
+        );
+
+        let (tok_tx, mut tok_rx) = mpsc::channel::<String>(64);
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(180))
+            .build()
+            .unwrap_or_default();
+        let dec = decision.clone();
+        let umsg = user_msg.clone();
+        tokio::spawn(async move {
+            let _ = llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_PR_SUMMARY, &umsg, tok_tx).await;
+        });
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(240);
+        loop {
+            match tokio::time::timeout_at(deadline, tok_rx.recv()).await {
+                Ok(Some(tok)) => {
+                    if tx
+                        .send(Ok(Event::default().event("delta").data(tok)))
+                        .await
+                        .is_err()
+                    {
+                        return; // 客户端断开
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    let _ = tx
+                        .send(Ok(Event::default().event("error").data("AI 摘要超时，请重试")))
+                        .await;
+                    return;
+                }
+            }
+        }
+        let _ = tx.send(Ok(Event::default().event("done").data(""))).await;
+
+        crate::services::audit::log(
+            &state.db,
+            crate::services::audit::AuditEntry {
+                org_id,
+                actor_id,
+                action: "ai_pr_summary",
+                target_type: "pull_request",
+                target_id: pr_id,
+                project_id: Some(project_id),
+                summary: format!("AI 评审摘要 PR #{}", pr.number),
+                before: None,
+                after: None,
+            },
+        )
+        .await;
+    });
+
+    Ok(Sse::new(ReceiverStream::new(rx)))
+}
+
 #[cfg(test)]
 mod breakdown_tests {
     use super::*;
