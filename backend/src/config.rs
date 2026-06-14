@@ -12,6 +12,9 @@ pub struct Config {
     pub static_dir: Option<String>,
     /// 生产单端口：画板子应用 dist 目录（挂到 /excalidraw）；None = 不托管（dev 走 vite 代理）
     pub excalidraw_static_dir: Option<String>,
+    /// 设计子应用（OpenPencil）dist 目录（挂到 /openpencil）；None = 不托管。
+    /// 与 excalidraw 不同：OpenPencil 是 vendored 第三方静态站，dev+prod 都由 backend 直接托管 dist。
+    pub openpencil_static_dir: Option<String>,
     /// CORS 来源白名单（逗号分隔）；None = permissive（仅限开发）
     pub allowed_origins: Option<Vec<String>>,
     pub smtp: SmtpConfig,
@@ -55,6 +58,9 @@ impl Config {
             .parse()?;
         let static_dir = env::var("STATIC_DIR").ok().filter(|s| !s.is_empty());
         let excalidraw_static_dir = env::var("EXCALIDRAW_STATIC_DIR")
+            .ok()
+            .filter(|s| !s.is_empty());
+        let openpencil_static_dir = env::var("OPENPENCIL_STATIC_DIR")
             .ok()
             .filter(|s| !s.is_empty());
         let allowed_origins = env::var("ALLOWED_ORIGINS")
@@ -103,6 +109,7 @@ impl Config {
             max_upload_bytes,
             static_dir,
             excalidraw_static_dir,
+            openpencil_static_dir,
             allowed_origins,
             smtp,
             mailer,

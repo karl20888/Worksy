@@ -34,6 +34,7 @@ mkdir -p "$LOG_DIR"
 BACKEND_DIR="$WORKSY_ROOT/backend"
 ADMIN_DIR="$WORKSY_ROOT/apps/admin"
 EXCALIDRAW_DIR="$WORKSY_ROOT/apps/excalidraw"
+OPENPENCIL_DIR="$WORKSY_ROOT/apps/openpencil"
 BACKEND_BIN="$BACKEND_DIR/target/debug/worksy-backend"
 BACKEND_BIN_RELEASE="$BACKEND_DIR/target/release/worksy-backend"
 
@@ -164,9 +165,10 @@ start_backend() {
   fi
 
   # prod 模式：自动注入 STATIC_DIR 让 backend 托管前端
-  local extra_env=""
+  # OpenPencil 设计子应用：dev+prod 都由 backend 托管 vendored 静态 dist（无独立 dev server）
+  local extra_env="OPENPENCIL_STATIC_DIR=$OPENPENCIL_DIR/dist"
   if [[ "$PROD_MODE" == "yes" ]]; then
-    extra_env="STATIC_DIR=$ADMIN_DIR/dist EXCALIDRAW_STATIC_DIR=$EXCALIDRAW_DIR/dist"
+    extra_env="$extra_env STATIC_DIR=$ADMIN_DIR/dist EXCALIDRAW_STATIC_DIR=$EXCALIDRAW_DIR/dist"
   fi
 
   # nohup + env --chdir：会话关闭也不影响；cwd 切到 backend 让 dotenvy 读 .env

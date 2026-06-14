@@ -58,6 +58,17 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("serving excalidraw sub-app from {}", exc_dir);
     }
 
+    // 设计子应用（OpenPencil）：dist 挂到 /openpencil。dev+prod 统一由 backend 托管
+    // （A 是 vendored 第三方静态站、无需热更新）。
+    // 注意：**不加 SPA fallback**——OpenPencil 是 iframe 子应用、只从 /openpencil/ 根加载，无深链接。
+    // 关键：缺失的静态资源（如某些 wasm）必须返回 404，绝不能 fallback 成 index.html(HTML)，
+    // 否则浏览器把 HTML 当 wasm 解析、报 "magic word" 错误，掩盖真实的资源缺失。
+    // ServeDir 默认 append_index_html_on_directories=true，故 /openpencil/ 仍返回 index.html。
+    if let Some(op_dir) = config.openpencil_static_dir.as_deref() {
+        app = app.nest_service("/openpencil", ServeDir::new(op_dir));
+        tracing::info!("serving openpencil sub-app from {} (no SPA fallback)", op_dir);
+    }
+
     // 生产单端口部署：若设置了 STATIC_DIR，把前端 dist 挂到 /，SPA 路由 fallback 到 index.html
     if let Some(static_dir) = config.static_dir.as_deref() {
         let index_path = std::path::PathBuf::from(static_dir).join("index.html");

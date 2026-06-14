@@ -27,6 +27,12 @@ export default defineConfig({
         target: 'http://localhost:5274',
         changeOrigin: true,
       },
+      // OpenPencil 设计子应用：vendored 静态 dist 由 backend(nest_service /openpencil) 托管，
+      // 故代理到 backend(18090) 而非独立 dev server（与 excalidraw 不同）。
+      '/openpencil': {
+        target: 'http://localhost:18090',
+        changeOrigin: true,
+      },
     },
   },
 })

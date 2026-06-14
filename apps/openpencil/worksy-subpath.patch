@@ -1,0 +1,52 @@
+diff --git a/packages/core/src/canvaskit.ts b/packages/core/src/canvaskit.ts
+index 839934e..330858a 100644
+--- a/packages/core/src/canvaskit.ts
++++ b/packages/core/src/canvaskit.ts
+@@ -17,7 +17,7 @@ export async function getCanvasKit(options?: CanvasKitOptions): Promise<CanvasKi
+       const ckPath = import.meta.resolve('canvaskit-wasm')
+       return decodeURIComponent(new URL(file, ckPath).pathname)
+     }
+-    const base = 'env' in import.meta ? import.meta.env.BASE_URL : '/'
++    const base = import.meta.env.BASE_URL
+     const prefix = base === '/' ? '' : base.replace(/\/$/, '')
+     return `${prefix}/${file}`
+   }
+diff --git a/packages/core/src/text/fonts.ts b/packages/core/src/text/fonts.ts
+index cada408..8641bb3 100644
+--- a/packages/core/src/text/fonts.ts
++++ b/packages/core/src/text/fonts.ts
+@@ -63,13 +63,15 @@ export function chooseLocalFontMatch<T extends LocalFontMatch>(
+   return undefined
+ }
+ 
++// Worksy patch: 子路径部署须带 base 前缀（A 原硬编码根路径 /Inter-*.ttf，在 /openpencil/ 下 404）
++const FONT_ASSET_BASE = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '')
+ const BUNDLED_FONTS: Record<string, string> = {
+-  'Inter|Regular': '/Inter-Regular.ttf',
+-  'Inter|Medium': '/Inter-Medium.ttf',
+-  'Inter|SemiBold': '/Inter-SemiBold.ttf',
+-  'Inter|Bold': '/Inter-Bold.ttf',
+-  'Inter|ExtraBold': '/Inter-ExtraBold.ttf',
+-  'Noto Naskh Arabic|Regular': '/NotoNaskhArabic-Regular.ttf'
++  'Inter|Regular': `${FONT_ASSET_BASE}/Inter-Regular.ttf`,
++  'Inter|Medium': `${FONT_ASSET_BASE}/Inter-Medium.ttf`,
++  'Inter|SemiBold': `${FONT_ASSET_BASE}/Inter-SemiBold.ttf`,
++  'Inter|Bold': `${FONT_ASSET_BASE}/Inter-Bold.ttf`,
++  'Inter|ExtraBold': `${FONT_ASSET_BASE}/Inter-ExtraBold.ttf`,
++  'Noto Naskh Arabic|Regular': `${FONT_ASSET_BASE}/NotoNaskhArabic-Regular.ttf`
+ }
+ 
+ export const FONT_WEIGHT_NAMES: Record<number, string> = {
+diff --git a/src/router.ts b/src/router.ts
+index 6d1c2ac..4798c3d 100644
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -3,7 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
+ import EditorView from './views/EditorView.vue'
+ 
+ const router = createRouter({
+-  history: createWebHistory(),
++  history: createWebHistory(import.meta.env.BASE_URL),
+   routes: [
+     { path: '/', component: EditorView },
+     { path: '/demo', component: EditorView, meta: { demo: true } },
