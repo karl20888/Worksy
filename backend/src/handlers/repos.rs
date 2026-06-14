@@ -275,7 +275,8 @@ pub async fn import_repo(
         return Err(ApiError::Conflict("仓库 slug 已存在"));
     }
 
-    let disk_path = git_repo_admin::disk_path_for(&state.config.upload_dir, &proj.key, &payload.slug);
+    let disk_path =
+        git_repo_admin::disk_path_for(&state.config.upload_dir, &proj.key, &payload.slug);
     let disk_path_str = disk_path.to_string_lossy().to_string();
 
     // 克隆（阻塞，丢 spawn_blocking）+ 探测默认分支
@@ -790,10 +791,11 @@ pub async fn compare(
     if base.is_empty() || head.is_empty() {
         return Err(ApiError::BadRequest("base 与 head 不能为空".into()));
     }
-    let result = tokio::task::spawn_blocking(move || repo_browse::compare(&disk_path, &base, &head))
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-        .map_err(git_err)?;
+    let result =
+        tokio::task::spawn_blocking(move || repo_browse::compare(&disk_path, &base, &head))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(git_err)?;
     Ok(Json(result))
 }
 

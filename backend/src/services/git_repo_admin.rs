@@ -98,7 +98,10 @@ pub fn clone_bare(url: &str, disk_path: &Path) -> Result<(), ApiError> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let snippet: String = stderr.chars().take(300).collect();
         tracing::warn!("git clone --bare 失败: {snippet}");
-        return Err(ApiError::BadRequest(format!("克隆失败：{}", snippet.trim())));
+        return Err(ApiError::BadRequest(format!(
+            "克隆失败：{}",
+            snippet.trim()
+        )));
     }
     Ok(())
 }
@@ -107,7 +110,11 @@ pub fn clone_bare(url: &str, disk_path: &Path) -> Result<(), ApiError> {
 pub fn detect_default_branch(disk_path: &Path) -> String {
     git2::Repository::open(disk_path)
         .ok()
-        .and_then(|repo| repo.head().ok().and_then(|h| h.shorthand().map(String::from)))
+        .and_then(|repo| {
+            repo.head()
+                .ok()
+                .and_then(|h| h.shorthand().map(String::from))
+        })
         .unwrap_or_else(|| "main".to_string())
 }
 

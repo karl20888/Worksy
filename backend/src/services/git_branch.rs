@@ -41,16 +41,36 @@ mod tests {
     use std::process::Command;
 
     fn run_git(cwd: &Path, args: &[&str]) {
-        let out = Command::new("git").current_dir(cwd).args(args).output().expect("git");
-        assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {:?}: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     /// 建带一条提交的裸仓库。
     fn fixture(tmp: &Path) -> std::path::PathBuf {
         let bare = tmp.join("repo.git");
         let work = tmp.join("work");
-        run_git(tmp, &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()]);
-        run_git(tmp, &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp,
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
+        );
+        run_git(
+            tmp,
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@e.com"]);
         run_git(&work, &["config", "user.name", "T"]);
         std::fs::write(work.join("a"), "1\n").unwrap();

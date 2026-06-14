@@ -1632,8 +1632,19 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bare = tmp.path().join("repo.git");
         let work = tmp.path().join("work");
-        run_git(tmp.path(), &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()]);
-        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(
+            tmp.path(),
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
+        );
+        run_git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+        );
         run_git(&work, &["config", "user.email", "t@e.com"]);
         run_git(&work, &["config", "user.name", "T"]);
         std::fs::write(work.join("a.txt"), "1\n").unwrap();
@@ -1647,7 +1658,10 @@ mod tests {
         run_git(&work, &["push", "origin", "feature"]);
 
         let r = compare(bare.to_str().unwrap(), "main", "feature").expect("compare");
-        assert!(r.files.iter().any(|f| f.new_path.as_deref() == Some("b.txt") && f.status == "A"));
+        assert!(r
+            .files
+            .iter()
+            .any(|f| f.new_path.as_deref() == Some("b.txt") && f.status == "A"));
         assert!(r.stats.files_changed >= 1);
         assert_eq!(r.merge_base_sha.len(), 40);
     }

@@ -461,7 +461,11 @@ fn render_diff_text(files: &[crate::services::repo_browse::FileDiff], cap: usize
             out.push_str("\n…（diff 过长已截断）\n");
             break;
         }
-        let path = f.new_path.as_deref().or(f.old_path.as_deref()).unwrap_or("?");
+        let path = f
+            .new_path
+            .as_deref()
+            .or(f.old_path.as_deref())
+            .unwrap_or("?");
         out.push_str(&format!("\n=== {} [{}] ===\n", path, f.status));
         if f.is_binary {
             out.push_str("(二进制文件)\n");
@@ -548,7 +552,8 @@ pub async fn pr_summary(
         let dec = decision.clone();
         let umsg = user_msg.clone();
         tokio::spawn(async move {
-            let _ = llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_PR_SUMMARY, &umsg, tok_tx).await;
+            let _ =
+                llm_client::stream_chat(&http, &dec, SYSTEM_PROMPT_PR_SUMMARY, &umsg, tok_tx).await;
         });
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(240);
@@ -566,7 +571,9 @@ pub async fn pr_summary(
                 Ok(None) => break,
                 Err(_) => {
                     let _ = tx
-                        .send(Ok(Event::default().event("error").data("AI 摘要超时，请重试")))
+                        .send(Ok(Event::default()
+                            .event("error")
+                            .data("AI 摘要超时，请重试")))
                         .await;
                     return;
                 }
