@@ -331,7 +331,10 @@ pub async fn import_repo(
             project_id: Some(project_id),
             summary: format!("导入了仓库「{}」({})", inserted.name, inserted.slug),
             before: None,
-            after: Some(serde_json::json!({ "slug": inserted.slug, "imported_from": url })),
+            after: Some(serde_json::json!({
+                "slug": inserted.slug,
+                "imported_from": git_repo_admin::redact_url(&url),
+            })),
         },
     )
     .await;

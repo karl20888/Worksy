@@ -4,7 +4,8 @@ import { useRoute } from 'vue-router'
 import { GitCompare } from 'lucide-vue-next'
 import { DiffView, DiffModeEnum } from '@git-diff-view/vue'
 import '@git-diff-view/vue/styles/diff-view.css'
-import { UiButton, UiSelect, type SelectOption } from '@/ui'
+import { UiButton, UiSelect, toast, type SelectOption } from '@/ui'
+import { errMsg } from '@/api/client'
 import {
   getRepo, listBranches, listTags, compareRefs,
   type RepoListItem, type CompareResult, type FileDiff,
@@ -42,6 +43,8 @@ async function runCompare() {
   loading.value = true
   try {
     result.value = await compareRefs(repoId.value, base.value, head.value)
+  } catch (e) {
+    toast.error(errMsg(e, '对比失败'))
   } finally {
     loading.value = false
   }
@@ -81,8 +84,8 @@ function toDiffData(f: FileDiff) {
     <div v-if="result">
       <div class="text-xs text-[var(--color-text-faint)] mb-2">
         {{ result.stats.files_changed }} 个文件变更
-        <span class="text-emerald-600">+{{ result.stats.insertions }}</span>
-        <span class="text-rose-600">-{{ result.stats.deletions }}</span>
+        <span class="text-[var(--color-success,#16a34a)]">+{{ result.stats.insertions }}</span>
+        <span class="text-[var(--color-danger)]">-{{ result.stats.deletions }}</span>
         · 共同基点 <span class="font-mono">{{ result.merge_base_sha.slice(0, 8) }}</span>
       </div>
       <div v-if="!result.files.length" class="text-sm text-[var(--color-text-faint)] py-8 text-center">

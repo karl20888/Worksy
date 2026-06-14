@@ -453,7 +453,7 @@ const SYSTEM_PROMPT_PR_SUMMARY: &str = r#"你是 Worksy 的「PR 评审助手」
 给作者的具体建议。
 不要逐行复述 diff，聚焦实质改动与影响。"#;
 
-/// 把 PR 累积 diff 渲染成喂给 LLM 的紧凑文本（封顶 cap 字符，超出截断）。
+/// 把 PR 累积 diff 渲染成喂给 LLM 的紧凑文本（封顶 cap **字节**，超出整行截断；中文约 3 字节/字）。
 fn render_diff_text(files: &[crate::services::repo_browse::FileDiff], cap: usize) -> String {
     let mut out = String::new();
     for f in files {

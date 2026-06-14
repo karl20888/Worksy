@@ -7,10 +7,20 @@ import { UiButton, UiSelect, toast, type SelectOption } from '@/ui'
 import { errMsg } from '@/api/client'
 import { listRepos, listBranches, createBranch, type RepoListItem } from '@/api/repos'
 import { createPull } from '@/api/pulls'
+import { useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import WorkItemLinkedCommits from './WorkItemLinkedCommits.vue'
 
 const props = defineProps<{ workItemId: number; projectId: number; itemKey: string; title: string }>()
 const router = useRouter()
+
+const authStore = useAuthStore()
+const projectStore = useProjectStore()
+// 与后端 WRITE_ROLES(owner/pm/dev) 对齐：建分支/建 PR 才放行，只读成员仅看关联提交
+const canWrite = computed(() => {
+  if (authStore.isSuperAdmin) return true
+  return ['owner', 'pm', 'dev'].includes(projectStore.myRole ?? '')
+})
 
 const repos = ref<RepoListItem[]>([])
 const selectedRepoId = ref<number | null>(null)
@@ -114,12 +124,15 @@ async function onCreatePr() {
           关联分支：<span class="font-mono text-[var(--color-text)]">{{ branchName }}</span>
         </span>
         <div class="flex-1" />
-        <UiButton v-if="!branchExists" variant="secondary" size="sm" :loading="busy" @click="onCreateBranch">
-          <GitBranchPlus :size="14" /> 创建关联分支
-        </UiButton>
-        <UiButton v-else variant="primary" size="sm" :loading="busy" @click="onCreatePr">
-          <GitPullRequest :size="14" /> 从该分支建 PR
-        </UiButton>
+        <template v-if="canWrite">
+          <UiButton v-if="!branchExists" variant="secondary" size="sm" :loading="busy" @click="onCreateBranch">
+            <GitBranchPlus :size="14" /> 创建关联分支
+          </UiButton>
+          <UiButton v-else variant="primary" size="sm" :loading="busy" @click="onCreatePr">
+            <GitPullRequest :size="14" /> 从该分支建 PR
+          </UiButton>
+        </template>
+        <span v-else class="text-xs text-[var(--color-text-faint)]">仅 owner/pm/dev 可建分支/PR</span>
       </div>
       <p v-if="branchExists" class="text-xs text-[var(--color-text-faint)]">
         分支 <span class="font-mono">{{ branchName }}</span> 已存在，push 提交后点「建 PR」自动带上本工作项关联。

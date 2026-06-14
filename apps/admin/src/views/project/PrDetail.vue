@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { GitPullRequest, MessageSquare, Check, GitMerge, AlertTriangle, Pencil, XCircle, ArrowLeft } from 'lucide-vue-next'
 import { DiffView, DiffModeEnum } from '@git-diff-view/vue'
@@ -150,18 +150,25 @@ async function submitInlineComment(path: string) {
 // ── PR AI 摘要（iter/16）────────────────────────────────
 const aiSummary = ref('')
 const aiLoading = ref(false)
+let aiAbort: AbortController | null = null
 async function runAiSummary() {
+  aiAbort?.abort() // 防重复点击叠加多条 SSE
+  aiAbort = new AbortController()
   aiSummary.value = ''
   aiLoading.value = true
   try {
-    await streamPrSummary(prId.value, {
-      onDelta: (t) => (aiSummary.value += t),
-      onDone: () => (aiLoading.value = false),
-      onError: (m) => {
-        toast.error(m)
-        aiLoading.value = false
+    await streamPrSummary(
+      prId.value,
+      {
+        onDelta: (t) => (aiSummary.value += t),
+        onDone: () => (aiLoading.value = false),
+        onError: (m) => {
+          toast.error(m)
+          aiLoading.value = false
+        },
       },
-    })
+      aiAbort.signal,
+    )
   } catch {
     aiLoading.value = false
   } finally {
@@ -211,6 +218,7 @@ function toDiffData(f: FileDiff) {
 }
 
 onMounted(reload)
+onBeforeUnmount(() => aiAbort?.abort()) // 离开页面中断未完成的 AI 摘要 SSE，防连接泄漏
 
 // ── 合并区交互态（M5）────────────────────────────────────────
 const merging = ref(false)
