@@ -265,6 +265,21 @@ export async function deleteRepo(repoId: number): Promise<void> {
   await client.delete(`/repos/${repoId}`)
 }
 
+export interface ImportRepoPayload {
+  url: string
+  slug: string
+  name?: string
+  description?: string
+}
+/** 从外部 http/https URL 克隆导入为裸仓库（owner/pm/dev） */
+export async function importRepo(
+  projectId: number,
+  payload: ImportRepoPayload,
+): Promise<RepoListItem> {
+  const { data } = await client.post<RepoListItem>(`/projects/${projectId}/repos/import`, payload)
+  return data
+}
+
 // 浏览（M2）
 export async function listBranches(repoId: number): Promise<BranchesResp> {
   const { data } = await client.get<BranchesResp>(`/repos/${repoId}/branches`)

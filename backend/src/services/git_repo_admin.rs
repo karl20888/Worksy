@@ -78,6 +78,39 @@ pub fn init_bare(disk_path: &Path, default_branch: &str) -> Result<(), ApiError>
     Ok(())
 }
 
+/// `git clone --bare <url> <disk_path>`（同步阻塞，调用方包 spawn_blocking）。仅供导入外部仓库用。
+/// ⚠️ url 由调用方校验 scheme（仅 http/https），降低 SSRF 面；admin-only 触发。
+pub fn clone_bare(url: &str, disk_path: &Path) -> Result<(), ApiError> {
+    if let Some(parent) = disk_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("建仓库父目录失败: {e}")))?;
+    }
+    let output = std::process::Command::new("git")
+        .arg("clone")
+        .arg("--bare")
+        .arg(url)
+        .arg(disk_path)
+        // 关掉交互式凭据提示，避免私有仓库 URL 卡住进程等输入
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn git clone 失败: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let snippet: String = stderr.chars().take(300).collect();
+        tracing::warn!("git clone --bare 失败: {snippet}");
+        return Err(ApiError::BadRequest(format!("克隆失败：{}", snippet.trim())));
+    }
+    Ok(())
+}
+
+/// 读裸仓库 HEAD 指向的默认分支短名（克隆后探测；失败回退 "main"）。
+pub fn detect_default_branch(disk_path: &Path) -> String {
+    git2::Repository::open(disk_path)
+        .ok()
+        .and_then(|repo| repo.head().ok().and_then(|h| h.shorthand().map(String::from)))
+        .unwrap_or_else(|| "main".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

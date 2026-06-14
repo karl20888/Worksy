@@ -225,6 +225,119 @@ pub async fn create_repo(
     Ok(Json(RepoView::from_model(inserted)))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ImportRepoPayload {
+    pub url: String,
+    pub slug: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+}
+
+/// POST /projects/:id/repos/import —— 从外部 URL 克隆为裸仓库（owner/pm/dev）。
+pub async fn import_repo(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(project_id): Path<i64>,
+    Json(payload): Json<ImportRepoPayload>,
+) -> ApiResult<Json<RepoView>> {
+    ensure_role_in(&state.db, project_id, &user, WRITE_ROLES).await?;
+    let proj = project::Entity::find_by_id(project_id)
+        .filter(project::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("项目"))?;
+
+    // 仅放行 http/https，降低 SSRF 面
+    let url = payload.url.trim().to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(ApiError::BadRequest("仅支持 http/https 仓库地址".into()));
+    }
+    if !git_repo_admin::is_valid_slug(&payload.slug) {
+        return Err(ApiError::BadRequest(
+            "slug 必须是 1-64 位小写字母/数字/连字符，且不以连字符首尾".into(),
+        ));
+    }
+    let name = payload
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&payload.slug)
+        .to_string();
+
+    let dup = repository::Entity::find()
+        .filter(repository::Column::ProjectId.eq(project_id))
+        .filter(repository::Column::Slug.eq(&payload.slug))
+        .filter(repository::Column::DeletedAt.is_null())
+        .count(&state.db)
+        .await?;
+    if dup > 0 {
+        return Err(ApiError::Conflict("仓库 slug 已存在"));
+    }
+
+    let disk_path = git_repo_admin::disk_path_for(&state.config.upload_dir, &proj.key, &payload.slug);
+    let disk_path_str = disk_path.to_string_lossy().to_string();
+
+    // 克隆（阻塞，丢 spawn_blocking）+ 探测默认分支
+    let dp = disk_path.clone();
+    let url_c = url.clone();
+    tokio::task::spawn_blocking(move || git_repo_admin::clone_bare(&url_c, &dp))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))??;
+    let dp2 = disk_path.clone();
+    let default_branch =
+        tokio::task::spawn_blocking(move || git_repo_admin::detect_default_branch(&dp2))
+            .await
+            .unwrap_or_else(|_| "main".to_string());
+
+    let now = time::now();
+    let inserted = repository::ActiveModel {
+        org_id: Set(user.org_id),
+        project_id: Set(project_id),
+        slug: Set(payload.slug.clone()),
+        name: Set(name),
+        description: Set(payload.description.clone()),
+        default_branch: Set(default_branch),
+        disk_path: Set(disk_path_str.clone()),
+        next_pr_number: Set(1),
+        created_by: Set(user.id),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    }
+    .insert(&state.db)
+    .await?;
+
+    // 装分支保护钩子（导入仓库同样需要）
+    let dp_hook = disk_path_str.clone();
+    if let Err(e) =
+        tokio::task::spawn_blocking(move || crate::services::git_protection::sync(&dp_hook, &[]))
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn_blocking join 失败: {e}")))?
+    {
+        tracing::warn!("导入仓库装保护钩子失败(忽略): {e}");
+    }
+
+    audit::log(
+        &state.db,
+        AuditEntry {
+            org_id: user.org_id,
+            actor_id: user.id,
+            action: audit::ACTION_REPO_CREATE,
+            target_type: audit::TARGET_REPOSITORY,
+            target_id: inserted.id,
+            project_id: Some(project_id),
+            summary: format!("导入了仓库「{}」({})", inserted.name, inserted.slug),
+            before: None,
+            after: Some(serde_json::json!({ "slug": inserted.slug, "imported_from": url })),
+        },
+    )
+    .await;
+
+    Ok(Json(RepoView::from_model(inserted)))
+}
+
 async fn load_repo(state: &AppState, id: i64) -> ApiResult<repository::Model> {
     repository::Entity::find_by_id(id)
         .filter(repository::Column::DeletedAt.is_null())

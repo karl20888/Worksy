@@ -69,6 +69,10 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::repos::list_repos).post(handlers::repos::create_repo),
         )
         .route(
+            "/projects/:id/repos/import",
+            post(handlers::repos::import_repo),
+        )
+        .route(
             "/repos/:id",
             get(handlers::repos::get_repo)
                 .patch(handlers::repos::update_repo)

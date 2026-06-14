@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, GitBranch, Loader2, FolderGit2, Plus } from 'lucide-vue-next'
+import { RefreshCw, GitBranch, Loader2, FolderGit2, Plus, Download } from 'lucide-vue-next'
 import { UiButton, UiInput, UiDialog, toast } from '@/ui'
 import { errMsg } from '@/api/client'
-import { listRepos, createRepo, type RepoListItem } from '@/api/repos'
+import { listRepos, createRepo, importRepo, type RepoListItem } from '@/api/repos'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 import { relTime } from '@/utils/relTime'
@@ -51,6 +51,46 @@ function openCreate() {
 // slug 实时校验：1-64 位小写字母/数字/连字符，不以连字符首尾（对齐后端 is_valid_slug）
 const slugValid = computed(() => /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(form.value.slug))
 
+// ── 导入外部仓库 ──────────────────────────────────────
+const importOpen = ref(false)
+const importing = ref(false)
+const importForm = ref({ url: '', slug: '', name: '', description: '' })
+const importSlugValid = computed(() =>
+  /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(importForm.value.slug),
+)
+function openImport() {
+  importForm.value = { url: '', slug: '', name: '', description: '' }
+  importOpen.value = true
+}
+async function onImport() {
+  const url = importForm.value.url.trim()
+  if (!/^https?:\/\//.test(url)) {
+    toast.warning('请填写 http/https 仓库地址')
+    return
+  }
+  if (!importSlugValid.value) {
+    toast.warning('slug 须为 1-64 位小写字母/数字/连字符')
+    return
+  }
+  importing.value = true
+  try {
+    const repo = await importRepo(projectId.value, {
+      url,
+      slug: importForm.value.slug.trim(),
+      name: importForm.value.name.trim() || undefined,
+      description: importForm.value.description.trim() || undefined,
+    })
+    importOpen.value = false
+    toast.success('仓库已导入')
+    await refresh()
+    openRepo(repo)
+  } catch (e) {
+    toast.error(errMsg(e, '导入失败'))
+  } finally {
+    importing.value = false
+  }
+}
+
 async function onSubmit() {
   if (!form.value.name.trim()) {
     toast.warning('请填写仓库名称')
@@ -87,6 +127,9 @@ async function onSubmit() {
       <div class="flex-1" />
       <UiButton variant="secondary" size="sm" :loading="loading" @click="refresh">
         <RefreshCw :size="14" /> 刷新
+      </UiButton>
+      <UiButton v-if="canWrite" variant="secondary" size="sm" @click="openImport">
+        <Download :size="14" /> 导入仓库
       </UiButton>
       <UiButton v-if="canWrite" variant="primary" size="sm" @click="openCreate">
         <Plus :size="14" /> 新建仓库
@@ -168,6 +211,33 @@ async function onSubmit() {
         <div class="flex justify-end gap-2 pt-2">
           <UiButton variant="secondary" @click="dialogOpen = false">取消</UiButton>
           <UiButton variant="primary" :loading="submitting" @click="onSubmit">创建</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <UiDialog v-model:open="importOpen" title="导入外部仓库">
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs text-[var(--color-text-faint)] mb-1">仓库地址（http/https）</label>
+          <UiInput v-model="importForm.url" placeholder="https://github.com/owner/repo.git" />
+        </div>
+        <div>
+          <label class="block text-xs text-[var(--color-text-faint)] mb-1">slug（URL 标识，建后不可改）</label>
+          <UiInput v-model="importForm.slug" placeholder="如 imported-repo" />
+          <p v-if="importForm.slug && !importSlugValid" class="text-xs text-[var(--color-danger)] mt-1">
+            须为 1-64 位小写字母/数字/连字符，且不以连字符首尾
+          </p>
+        </div>
+        <div>
+          <label class="block text-xs text-[var(--color-text-faint)] mb-1">仓库名称（可选）</label>
+          <UiInput v-model="importForm.name" placeholder="留空则用 slug" />
+        </div>
+        <p class="text-xs text-[var(--color-text-faint)]">
+          私有仓库请在地址里带凭据（如 https://用户:令牌@...），克隆为裸仓库后默认分支自动探测。
+        </p>
+        <div class="flex justify-end gap-2 pt-2">
+          <UiButton variant="secondary" @click="importOpen = false">取消</UiButton>
+          <UiButton variant="primary" :loading="importing" @click="onImport">导入</UiButton>
         </div>
       </div>
     </UiDialog>
