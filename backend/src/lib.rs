@@ -88,6 +88,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/repos/:id/commits/:sha", get(handlers::repos::get_commit))
         .route("/repos/:id/tree", get(handlers::repos::get_tree))
         .route("/repos/:id/tree-rich", get(handlers::repos::get_tree_rich))
+        .route("/repos/:id/compare", get(handlers::repos::compare))
         .route("/repos/:id/overview", get(handlers::repos::repo_overview))
         .route("/repos/:id/languages", get(handlers::repos::language_stats))
         .route(

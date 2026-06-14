@@ -771,6 +771,32 @@ pub async fn repo_overview(
     Ok(Json(ov))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CompareQuery {
+    pub base: String,
+    pub head: String,
+}
+
+/// GET /repos/:id/compare?base=&head= —— 比较任意两点 diff。
+pub async fn compare(
+    State(state): State<AppState>,
+    Path(repo_id): Path<i64>,
+    Query(q): Query<CompareQuery>,
+    user: CurrentUser,
+) -> ApiResult<Json<repo_browse::CompareResult>> {
+    let (disk_path, _) = load_repo_for_read(&state, repo_id, &user).await?;
+    let base = q.base.trim().to_string();
+    let head = q.head.trim().to_string();
+    if base.is_empty() || head.is_empty() {
+        return Err(ApiError::BadRequest("base 与 head 不能为空".into()));
+    }
+    let result = tokio::task::spawn_blocking(move || repo_browse::compare(&disk_path, &base, &head))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(git_err)?;
+    Ok(Json(result))
+}
+
 pub async fn get_tree_rich(
     State(state): State<AppState>,
     Path(repo_id): Path<i64>,

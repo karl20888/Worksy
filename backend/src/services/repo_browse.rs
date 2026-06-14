@@ -359,6 +359,45 @@ pub fn commit_detail(disk_path: &str, sha: &str) -> Result<CommitDetail, git2::E
     })
 }
 
+#[derive(Debug, Serialize)]
+pub struct CompareResult {
+    pub base: String,
+    pub head: String,
+    pub merge_base_sha: String,
+    pub stats: DiffStats,
+    pub files: Vec<FileDiff>,
+}
+
+/// 比较任意两点 base..head（默认三点：merge_base(base,head) → head；无共同祖先回退两点 base → head）。
+/// base/head 可为分支/tag/sha（revparse_single）。
+pub fn compare(disk_path: &str, base: &str, head: &str) -> Result<CompareResult, git2::Error> {
+    let repo = git2::Repository::open(disk_path)?;
+    let base_commit = repo.revparse_single(base)?.peel_to_commit()?;
+    let head_commit = repo.revparse_single(head)?.peel_to_commit()?;
+    // 三点：以 merge_base 为左侧；无共同祖先时回退两点（直接用 base 树）
+    let (left_tree, mb_sha) = match repo.merge_base(base_commit.id(), head_commit.id()) {
+        Ok(mb) => (repo.find_commit(mb)?.tree()?, mb.to_string()),
+        Err(_) => (base_commit.tree()?, base_commit.id().to_string()),
+    };
+    let head_tree = head_commit.tree()?;
+    let mut opts = git2::DiffOptions::new();
+    opts.context_lines(3);
+    let diff = repo.diff_tree_to_tree(Some(&left_tree), Some(&head_tree), Some(&mut opts))?;
+    let s = diff.stats()?;
+    let files = build_file_diffs(&diff)?;
+    Ok(CompareResult {
+        base: base.to_string(),
+        head: head.to_string(),
+        merge_base_sha: mb_sha,
+        stats: DiffStats {
+            files_changed: s.files_changed(),
+            insertions: s.insertions(),
+            deletions: s.deletions(),
+        },
+        files,
+    })
+}
+
 pub fn get_tree(disk_path: &str, r#ref: &str, path: &str) -> Result<Vec<TreeEntry>, git2::Error> {
     let repo = git2::Repository::open(disk_path)?;
     let commit = repo.revparse_single(r#ref)?.peel_to_commit()?;
@@ -1585,6 +1624,32 @@ mod tests {
         assert_eq!(ov.branch_count, 0);
         assert_eq!(ov.commit_count, 0);
         assert!(ov.last_commit.is_none());
+    }
+
+    #[test]
+    fn compare_shows_head_changes_against_base() {
+        // main: c0; feature 从 c0 分出加 b.txt
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("repo.git");
+        let work = tmp.path().join("work");
+        run_git(tmp.path(), &["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()]);
+        run_git(tmp.path(), &["clone", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "t@e.com"]);
+        run_git(&work, &["config", "user.name", "T"]);
+        std::fs::write(work.join("a.txt"), "1\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "c0"]);
+        run_git(&work, &["checkout", "-b", "feature"]);
+        std::fs::write(work.join("b.txt"), "new\n").unwrap();
+        run_git(&work, &["add", "."]);
+        run_git(&work, &["commit", "-m", "add b"]);
+        run_git(&work, &["push", "origin", "main"]);
+        run_git(&work, &["push", "origin", "feature"]);
+
+        let r = compare(bare.to_str().unwrap(), "main", "feature").expect("compare");
+        assert!(r.files.iter().any(|f| f.new_path.as_deref() == Some("b.txt") && f.status == "A"));
+        assert!(r.stats.files_changed >= 1);
+        assert_eq!(r.merge_base_sha.len(), 40);
     }
 
     #[test]

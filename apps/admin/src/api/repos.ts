@@ -107,6 +107,25 @@ export interface CommitDetail {
   author_user: ResolvedUser | null
 }
 
+export interface CompareResult {
+  base: string
+  head: string
+  merge_base_sha: string
+  stats: DiffStats
+  files: FileDiff[]
+}
+/** 比较任意两点 base..head（三点 diff） */
+export async function compareRefs(
+  repoId: number,
+  base: string,
+  head: string,
+): Promise<CompareResult> {
+  const { data } = await client.get<CompareResult>(`/repos/${repoId}/compare`, {
+    params: { base, head },
+  })
+  return data
+}
+
 export interface TreeEntry {
   name: string
   path: string

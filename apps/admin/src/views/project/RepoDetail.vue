@@ -20,7 +20,7 @@ import BranchSwitcher from './BranchSwitcher.vue'
 import RepoTabs from './RepoTabs.vue'
 import BranchProtectionDialog from './BranchProtectionDialog.vue'
 import BranchManageDialog from './BranchManageDialog.vue'
-import { GitBranchPlus } from 'lucide-vue-next'
+import { GitBranchPlus, GitCompare } from 'lucide-vue-next'
 import RepoFileBrowser from './RepoFileBrowser.vue'
 import CommitList from './CommitList.vue'
 
@@ -283,6 +283,13 @@ async function onDelete() {
         <!-- 分支/标签切换器（位于代码/提交正文上方） -->
         <div class="flex justify-end items-center gap-2">
           <BranchSwitcher v-model="currentRef" :branches="branches" :tags="tags" />
+          <UiButton
+            variant="ghost"
+            size="sm"
+            @click="router.push({ name: 'project-repo-compare', params: { id: route.params.id, repoId } })"
+          >
+            <GitCompare :size="14" /> 对比
+          </UiButton>
           <UiButton v-if="canWrite" variant="ghost" size="sm" @click="branchManageOpen = true">
             <GitBranchPlus :size="14" /> 分支
           </UiButton>
