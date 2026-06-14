@@ -21,7 +21,8 @@ CONF="$(dirname "$0")/../worksy-protect.conf"
 ZERO=0000000000000000000000000000000000000000
 status=0
 while read old new ref; do
-  line=$(grep "^$ref " "$CONF" 2>/dev/null)
+  # 精确首字段相等匹配（awk，非正则）：避免分支名含 . + ( ) 等元字符时 grep 正则误配/漏配致规则静默失效
+  line=$(awk -v r="$ref" '$1==r {print; exit}' "$CONF" 2>/dev/null)
   [ -n "$line" ] || continue
   case "$line" in
     *require_pr=1*)

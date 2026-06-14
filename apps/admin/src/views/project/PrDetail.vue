@@ -457,9 +457,9 @@ git push origin {{ pull.source_branch }}</pre>
             :diff-view-highlight="true"
           />
           <!-- 行内评论展示 + resolve -->
-          <ul v-if="inlineByFile[f.new_path ?? '']?.length" class="px-3 py-2 space-y-1 border-t border-[var(--color-border)]">
+          <ul v-if="inlineByFile[f.new_path ?? f.old_path ?? '']?.length" class="px-3 py-2 space-y-1 border-t border-[var(--color-border)]">
             <li
-              v-for="c in inlineByFile[f.new_path ?? '']"
+              v-for="c in inlineByFile[f.new_path ?? f.old_path ?? '']"
               :key="c.id"
               class="text-xs rounded px-2 py-1 border-l-2 bg-[var(--color-surface-soft)] flex items-start gap-2"
               :class="c.resolved ? 'border-emerald-500 opacity-60' : 'border-amber-500'"

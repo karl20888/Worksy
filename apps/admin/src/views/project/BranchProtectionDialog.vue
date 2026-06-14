@@ -48,12 +48,14 @@ async function onSave() {
   }
   saving.value = true
   try {
+    // 前端 clamp 0~10（与后端 put_rule 一致），避免越界等后端 400
+    const approvals = Math.min(10, Math.max(0, Math.trunc(Number(form.value.required_approvals) || 0)))
     await putProtectionRule(props.repoId, {
       branch,
       require_pr: form.value.require_pr,
       no_force_push: form.value.no_force_push,
       no_delete: form.value.no_delete,
-      required_approvals: Number(form.value.required_approvals) || 0,
+      required_approvals: approvals,
     })
     toast.success(`已保存「${branch}」保护规则`)
     form.value.branch = ''
@@ -127,9 +129,9 @@ async function onDelete(r: BranchProtectionRule) {
           <input v-model="form.no_delete" type="checkbox" /> 禁止删除分支
         </label>
         <div class="flex items-center gap-2">
-          <label class="text-sm text-[var(--color-text)]">合并需批准数</label>
-          <UiInput v-model="form.required_approvals" type="number" class="w-20" />
-          <span class="text-xs text-[var(--color-text-faint)]">0 = 不要求</span>
+          <label for="bp-approvals" class="text-sm text-[var(--color-text)]">合并需批准数</label>
+          <UiInput id="bp-approvals" v-model="form.required_approvals" type="number" min="0" max="10" class="w-20" />
+          <span class="text-xs text-[var(--color-text-faint)]">0 = 不要求（上限 10）</span>
         </div>
       </div>
     </div>

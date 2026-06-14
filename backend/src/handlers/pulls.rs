@@ -237,6 +237,11 @@ pub(crate) fn latest_review_per_reviewer(
 
 /// 对账判定：source 是否已并入 target（merge_base(target_tip, source_tip) == source_tip）。
 /// 任一分支不存在 / git2 异常 → false（保守不回填）。
+///
+/// ⚠️ squash 盲区：squash 合并走单父 commit，source tip 不进 target 历史，本判据恒为 false。
+/// 即 5.4.1「git 已推 ref 但 DB 落库失败」的自愈对 squash PR 不生效（仅 merge 策略享受）。
+/// 正常路径无害（merge_pull 事务内置 status=merged，已 merged 的 PR 不进 get_pull 回填）；
+/// 仅 update_ref_cas 成功后、事务提交前进程崩溃这一极窄窗口，squash PR 会卡 open——概率极低，暂接受。
 pub fn source_merged_into_target(disk_path: &str, target: &str, source: &str) -> bool {
     let repo = match git2::Repository::open(disk_path) {
         Ok(r) => r,
@@ -1189,6 +1194,10 @@ pub async fn set_comment_resolved(
         .ok_or(ApiError::NotFound("评论"))?;
     // 经 PR → repo 校验成员资格
     let (_pr, _repo) = load_pr_as_member(&state, comment.pr_id, &user).await?;
+    // resolve 仅对行内评论（file_path 非空）有意义，保持「概览评论恒 false」不变式
+    if comment.file_path.is_none() {
+        return Err(ApiError::BadRequest("仅行内评论可标记解决".into()));
+    }
     let mut am: pr_comment::ActiveModel = comment.into();
     am.resolved = Set(payload.resolved);
     am.updated_at = Set(time::now());
