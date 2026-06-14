@@ -24,6 +24,7 @@ const grouped = computed(() => {
     { kind: 'project',   label: '项目',   rows: rows.value.filter((r) => r.kind === 'project') },
     { kind: 'work_item', label: '工作项', rows: rows.value.filter((r) => r.kind === 'work_item') },
     { kind: 'document',  label: '文档',   rows: rows.value.filter((r) => r.kind === 'document') },
+    { kind: 'repo',      label: '仓库',   rows: rows.value.filter((r) => r.kind === 'repo') },
     { kind: 'user',      label: '成员',   rows: rows.value.filter((r) => r.kind === 'user') },
   ]
   return groups.filter((g) => g.rows.length > 0)

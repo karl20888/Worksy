@@ -8,11 +8,11 @@ const props = defineProps<{
   repoId: number
   repoName?: string
   repoSlug?: string
-  active: 'code' | 'commits' | 'pulls'
+  active: 'code' | 'commits' | 'pulls' | 'releases' | 'search'
 }>()
 
 interface Tab {
-  key: 'code' | 'commits' | 'pulls'
+  key: 'code' | 'commits' | 'pulls' | 'releases' | 'search'
   label: string
   to: Record<string, unknown>
 }
@@ -35,6 +35,16 @@ const tabs = computed<Tab[]>(() => [
     key: 'pulls',
     label: 'PR',
     to: { name: 'project-repo-pulls', params: { id: props.projectId, repoId: props.repoId } },
+  },
+  {
+    key: 'releases',
+    label: '发布',
+    to: { name: 'project-repo-releases', params: { id: props.projectId, repoId: props.repoId } },
+  },
+  {
+    key: 'search',
+    label: '搜索',
+    to: { name: 'project-repo-search', params: { id: props.projectId, repoId: props.repoId } },
   },
 ])
 </script>

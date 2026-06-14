@@ -405,3 +405,52 @@ export async function listWorkItemCommits(workItemId: number): Promise<LinkedCom
   const { data } = await client.get<LinkedCommit[]>(`/work-items/${workItemId}/commits`)
   return data
 }
+
+// ── iter/17 仓库订阅 watch ──────────────────────────────
+export interface WatchStatus {
+  watching: boolean
+  count: number
+}
+
+export async function getWatchStatus(repoId: number): Promise<WatchStatus> {
+  const { data } = await client.get<WatchStatus>(`/repos/${repoId}/watch`)
+  return data
+}
+
+export async function watchRepo(repoId: number): Promise<WatchStatus> {
+  const { data } = await client.post<WatchStatus>(`/repos/${repoId}/watch`)
+  return data
+}
+
+export async function unwatchRepo(repoId: number): Promise<WatchStatus> {
+  const { data } = await client.delete<WatchStatus>(`/repos/${repoId}/watch`)
+  return data
+}
+
+// ── iter/17 单仓代码搜索（git grep）─────────────────────
+export interface CodeGrepLine {
+  line_no: number
+  text: string
+}
+export interface CodeGrepFile {
+  path: string
+  lines: CodeGrepLine[]
+}
+export interface CodeGrepResult {
+  ref: string
+  query: string
+  files: CodeGrepFile[]
+  total_lines: number
+  truncated: boolean
+}
+
+export async function codeSearch(
+  repoId: number,
+  q: string,
+  ref?: string,
+): Promise<CodeGrepResult> {
+  const { data } = await client.get<CodeGrepResult>(`/repos/${repoId}/search`, {
+    params: { q, ref },
+  })
+  return data
+}

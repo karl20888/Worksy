@@ -6,10 +6,11 @@ import { UiButton, UiDialog, UiInput, toast, confirmDialog } from '@/ui'
 import { errMsg } from '@/api/client'
 import {
   listBranches, listTags, getRepo, updateRepo, deleteRepo, getReadme, getRepoOverview,
-  getLanguages, getContributors,
+  getLanguages, getContributors, getWatchStatus, watchRepo, unwatchRepo,
   type BranchItem, type TagItem, type RepoListItem, type RepoReadme, type RepoOverview,
-  type LanguageStat, type Contributor,
+  type LanguageStat, type Contributor, type WatchStatus,
 } from '@/api/repos'
+import { Eye, EyeOff, Search as SearchIcon } from 'lucide-vue-next'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
 import { GitBranch, Tag as TagIcon, GitCommitHorizontal, Shield } from 'lucide-vue-next'
@@ -113,6 +114,7 @@ async function init() {
     branches.value = b.branches
     tags.value = await listTags(repoId.value).catch(() => [])
     void loadOverview()
+    void loadWatch()
     // 置 currentRef 触发下方 watch 加载 README（避免与手动调用重复请求）
     currentRef.value = b.default_branch
   } finally {
@@ -123,6 +125,30 @@ onMounted(init)
 
 // 切换 ref 后重载 README（文件浏览/提交列表各自 watch props 自重载）
 watch(currentRef, loadReadme)
+
+// ── 仓库订阅 watch ────────────────────────────────────
+const watchState = ref<WatchStatus>({ watching: false, count: 0 })
+const watchBusy = ref(false)
+async function loadWatch() {
+  try {
+    watchState.value = await getWatchStatus(repoId.value)
+  } catch {
+    /* 静默：订阅状态拉不到不影响浏览 */
+  }
+}
+async function toggleWatch() {
+  watchBusy.value = true
+  try {
+    watchState.value = watchState.value.watching
+      ? await unwatchRepo(repoId.value)
+      : await watchRepo(repoId.value)
+    toast.success(watchState.value.watching ? '已订阅，仓库有新 PR/发布会通知你' : '已取消订阅')
+  } catch (e) {
+    toast.error(errMsg(e, '操作失败'))
+  } finally {
+    watchBusy.value = false
+  }
+}
 
 // ── 分支保护 ──────────────────────────────────────────
 const protectionOpen = ref(false)
@@ -204,6 +230,11 @@ async function onDelete() {
         :active="repoTabActive"
       >
         <template #actions>
+          <UiButton variant="ghost" size="sm" :loading="watchBusy" @click="toggleWatch">
+            <component :is="watchState.watching ? EyeOff : Eye" :size="14" />
+            {{ watchState.watching ? '已订阅' : '订阅' }}
+            <span v-if="watchState.count" class="ml-1 text-[var(--color-text-faint)]">{{ watchState.count }}</span>
+          </UiButton>
           <UiButton v-if="projectStore.canManage" variant="ghost" size="sm" @click="protectionOpen = true">
             <Shield :size="14" /> 分支保护
           </UiButton>
@@ -283,6 +314,13 @@ async function onDelete() {
         <!-- 分支/标签切换器（位于代码/提交正文上方） -->
         <div class="flex justify-end items-center gap-2">
           <BranchSwitcher v-model="currentRef" :branches="branches" :tags="tags" />
+          <UiButton
+            variant="ghost"
+            size="sm"
+            @click="router.push({ name: 'project-repo-search', params: { id: route.params.id, repoId }, query: { ref: currentRef } })"
+          >
+            <SearchIcon :size="14" /> 搜索代码
+          </UiButton>
           <UiButton
             variant="ghost"
             size="sm"
