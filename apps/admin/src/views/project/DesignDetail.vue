@@ -33,22 +33,25 @@ async function loadAll() {
 async function seedDesignAi() {
   try {
     const cfg = await getDesignAiConfig()
-    // 总是先清陈旧注入（含 provider 切换会留下的孤儿 ai-key），再按当前后端态决定是否重注
-    clearDesignAiSeed()
-    // protocol 白名单：仅 openai/anthropic（对应 compatible provider）；且 model 必须非空——
-    // OpenPencil 的 isConfigured 不校验 model，缺了会"假就绪"，进对话首条消息才暴雷
+    // protocol 白名单：仅 openai/anthropic（对应 compatible provider）；model 必须非空——
+    // OpenPencil 的 isConfigured 不校验 model，缺了会"假就绪"，进对话首条消息才暴雷。
     const known = cfg.protocol === 'openai' || cfg.protocol === 'anthropic'
-    if (cfg.configured && cfg.model && known) {
+    if (cfg.configured && cfg.model && known && auth.token) {
       const provider = cfg.protocol === 'anthropic' ? 'anthropic-compatible' : 'openai-compatible'
-      // OpenPencil 与 admin 同源 → 共享 localStorage；编辑器启动即读到（vueuse useLocalStorage）
+      // 确实要重注才先清（含 provider 切换会留下的孤儿 ai-key），保证只有一个 ai-key 持有 token。
+      clearDesignAiSeed()
+      // OpenPencil 与 admin 同源 → 共享 localStorage；编辑器启动即读到（vueuse useLocalStorage）。
       localStorage.setItem(`${OP_AI_PREFIX}ai-provider`, provider)
       localStorage.setItem(`${OP_AI_PREFIX}ai-base-url`, window.location.origin + cfg.base_path)
-      localStorage.setItem(`${OP_AI_PREFIX}ai-key:${provider}`, auth.token ?? '')
+      localStorage.setItem(`${OP_AI_PREFIX}ai-key:${provider}`, auth.token)
       localStorage.setItem(`${OP_AI_PREFIX}ai-custom-model`, cfg.model)
       localStorage.setItem(`${OP_AI_PREFIX}ai-api-type`, 'completions')
+    } else {
+      // 明确未配置 / 无 token：清掉残留，让 OpenPencil 一致显示"统一托管"提示（避免假就绪）。
+      clearDesignAiSeed()
     }
   } catch {
-    /* 设计 AI 未配置/取配置失败：不阻断画布本身 */
+    // 取配置失败（网络/5xx）：保留现状不动 localStorage，避免把一个可用配置误清成未配置。
   } finally {
     aiReady.value = true
   }
