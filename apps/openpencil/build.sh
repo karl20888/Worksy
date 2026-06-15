@@ -14,7 +14,11 @@ PIN="4bc1698e9359fd395c9cc57c158c96bc19d8add4"   # open-pencil v0.13.2；patch �
 # 1. 准备 A 源码（pin commit，幂等）
 [[ -d "$UPSTREAM/.git" ]] || git clone "$REPO" "$UPSTREAM"
 git -C "$UPSTREAM" fetch origin "$PIN"
-git -C "$UPSTREAM" checkout -f "$PIN"        # reset 干净（弃上次 patch），保证 apply 不冲突
+git -C "$UPSTREAM" checkout -f "$PIN"        # reset 已跟踪文件（弃上次 patch 的修改）
+# 关键：清掉未跟踪文件——补丁含「新增文件」(src/app/worksy/*、tests/worksy/*)，
+# 上次 apply 产出的是未跟踪文件、checkout -f 删不掉；不清则本次 apply 撞 "already exists"。
+# clean -fd 只清未跟踪且非忽略的文件（node_modules/dist 被 .gitignore 保护、不受影响）；字体随后 step 2.5 重拷。
+git -C "$UPSTREAM" clean -fd -q
 
 # 2. 打 Worksy 子路径 patch
 git -C "$UPSTREAM" apply "$DIR/worksy-subpath.patch"
@@ -27,6 +31,8 @@ cp -f "$DIR/assets/worksy-cjk-sc.ttf" "$UPSTREAM/public/worksy-cjk-sc.ttf"
 ( cd "$UPSTREAM" && bun install && bun run build:packages && bunx vite build --base=/openpencil/ )
 
 # 4. 同步 dist → apps/openpencil/dist（backend 由 OPENPENCIL_STATIC_DIR 托管）
+#    先清空：vite 产物是 hash 文件名，不清会历次累积成垃圾（旧 index-*.js 越堆越多）
+rm -rf "$DIR/dist"
 mkdir -p "$DIR/dist"
 cp -rf "$UPSTREAM/dist/." "$DIR/dist/"
 echo "✅ OpenPencil dist 就绪 → $DIR/dist （open-pencil@$PIN + worksy-subpath.patch）"
