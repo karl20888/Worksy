@@ -37,6 +37,33 @@ index cada408e..8641bb33 100644
  }
  
  export const FONT_WEIGHT_NAMES: Record<number, string> = {
+diff --git a/src/app/ai/chat/transports.ts b/src/app/ai/chat/transports.ts
+index f4748086..8996d043 100644
+--- a/src/app/ai/chat/transports.ts
++++ b/src/app/ai/chat/transports.ts
+@@ -11,6 +11,13 @@ import SYSTEM_PROMPT from '@/app/ai/chat/system-prompt.md?raw'
+ import { MAX_AGENT_STEPS, createAITools, recordStepUsage, resetRunSteps } from '@/app/ai/tools'
+ import type { getActiveEditorStore } from '@/app/editor/active-store'
+ 
++// Worksy 定制：团队默认中文 UI + 质量基线。追加在上游系统提示之后（不改 572 行 system-prompt.md，升级友好）。
++const WORKSY_DESIGN_DIRECTIVE = `
++
++# 语言与质量（Worksy 团队约定 · 高优先级，覆盖上文英文示例的语言取向）
++- **默认简体中文**：所有 UI 文案 / 标签 / 按钮 / 占位内容 / 示例文字一律用简体中文（如「邮箱 / 密码 / 登录 / 记住我 / 忘记密码？ / 注册」），设计完成后的 summary 也用简体中文；仅当用户明确要求英文或其他语言时才切换。上文示例中的英文文案仅示意结构、不代表语言要求。
++- **质量基线**：现代、精致、有层次——充足留白、清晰的字号 / 字重 / 颜色层级、克制和谐的配色、真实可信的中文文案与合适图标；避免平庸的纯占位感。`
++
+ type EditorStore = ReturnType<typeof getActiveEditorStore>
+ 
+ type ChatSessionOptions = {
+@@ -84,7 +91,7 @@ export function createToolLoopTransport({
+       customBaseURL,
+       customAPIType
+     }),
+-    instructions: SYSTEM_PROMPT,
++    instructions: SYSTEM_PROMPT + WORKSY_DESIGN_DIRECTIVE,
+     tools,
+     stopWhen: stepCountIs(MAX_AGENT_STEPS),
+     maxOutputTokens,
 diff --git a/src/components/chat/ProviderSetup.vue b/src/components/chat/ProviderSetup.vue
 index db2e82b0..e2bce07e 100644
 --- a/src/components/chat/ProviderSetup.vue
