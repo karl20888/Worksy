@@ -104,7 +104,7 @@ function rename() {
   <div v-if="loading && !drawing" class="p-6 text-[var(--color-text-muted)]">
     <Loader2 class="inline-block animate-spin" :size="16" /> 加载中…
   </div>
-  <div v-else-if="drawing" class="flex flex-col h-[calc(100vh-120px)]">
+  <div v-else-if="drawing" class="flex flex-col h-full min-h-0">
     <!-- Header -->
     <div
       class="flex items-center gap-3 p-4 border-b border-[var(--color-border)] bg-[var(--color-surface)]"

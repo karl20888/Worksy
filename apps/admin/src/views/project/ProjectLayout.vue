@@ -104,7 +104,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div class="flex flex-col gap-3 h-full min-h-0">
     <div
       v-if="store.loading && !store.current"
       class="inline-flex items-center gap-1.5 text-sm text-[var(--color-text-muted)] py-6"
@@ -137,7 +137,8 @@ onBeforeUnmount(() => {
 
       <UiTabs :model-value="activeTab" :items="TAB_ITEMS" @update:model-value="onTabChange" />
 
-      <div class="min-h-[200px]">
+      <!-- 内容区：填满剩余高度并自身滚动，使项目头+tabs 固定、详情页(设计/画板)可用 h-full 精确占满视口 -->
+      <div class="flex-1 min-h-0 overflow-y-auto">
         <router-view />
       </div>
     </template>

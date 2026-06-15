@@ -206,7 +206,7 @@ function toggleExpand(id: number) {
 
 <template>
   <div
-    class="grid gap-3 min-h-[480px] h-[calc(100vh-240px)] transition-[grid-template-columns] duration-200"
+    class="grid gap-3 min-h-[480px] h-full transition-[grid-template-columns] duration-200"
     :class="selected && showRevisions ? 'grid-cols-[260px_1fr_280px]' : 'grid-cols-[260px_1fr]'"
   >
     <!-- ============ 左：目录树 ============ -->
