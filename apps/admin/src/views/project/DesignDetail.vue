@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Loader2 } from 'lucide-vue-next'
 import { toast, UiButton } from '@/ui'
-import { getDesign, getDesignAiConfig, updateDesign, type DesignDetail } from '@/api/designs'
+import { getDesign, getDesignAiConfig, updateDesign, uploadThumbnail, type DesignDetail } from '@/api/designs'
 import { clearDesignAiSeed, OP_AI_PREFIX } from '@/api/designAiSeed'
 import { useAuthStore } from '@/stores/auth'
 
@@ -66,16 +66,57 @@ onMounted(seedDesignAi)
 // 注：若未来引入 token 轮换，需在此一并重注，避免沿用挂载时的旧 token。
 watch(dsnId, loadAll)
 
-// postMessage 双向通信骨架占位：本阶段（打开编辑器跑通）只接消息不落地。
-// AI 注入（阶段 3）/ 持久化与缩略图回写（阶段 4）后续补 handler；版本历史亦待后端补 revisions 后再加。
-function onMessage(ev: MessageEvent) {
+const OP_SOURCE = 'worksy-openpencil'
+
+function postToIframe(message: Record<string, unknown>) {
+  iframeRef.value?.contentWindow?.postMessage(
+    { source: OP_SOURCE, ...message },
+    window.location.origin,
+  )
+}
+
+function base64PngToBlob(b64: string): Blob {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new Blob([bytes], { type: 'image/png' })
+}
+
+// 持久化桥：与 iframe 内 OpenPencil 的 worksy-bridge 配对。
+async function onMessage(ev: MessageEvent) {
   if (ev.origin !== window.location.origin) return
   const msg = ev.data
-  if (!msg || typeof msg !== 'object') return
+  if (!msg || typeof msg !== 'object' || msg.source !== OP_SOURCE) return
   switch (msg.type) {
-    case 'design-saved':
-      if (msg.ok === false) toast.error('自动保存失败')
+    case 'op-ready': {
+      // 兜底：op-ready 早于 loadAll 完成时，按需补拉
+      if (!design.value) {
+        try {
+          design.value = await getDesign(dsnId.value)
+        } catch {
+          /* 加载失败：下发空内容，编辑器留白 */
+        }
+      }
+      postToIframe({ type: 'op-load', content: design.value?.content_json ?? null })
       break
+    }
+    case 'op-save': {
+      try {
+        await updateDesign(dsnId.value, { content_json: msg.content })
+        if (typeof msg.thumbnail === 'string' && msg.thumbnail) {
+          try {
+            await uploadThumbnail(dsnId.value, base64PngToBlob(msg.thumbnail))
+          } catch {
+            /* 缩略图 best-effort */
+          }
+        }
+        postToIframe({ type: 'op-saved', ok: true })
+      } catch (e) {
+        toast.error('保存失败')
+        postToIframe({ type: 'op-saved', ok: false, error: String(e) })
+      }
+      break
+    }
     default:
       break
   }
