@@ -31,19 +31,22 @@ async function loadAll() {
 }
 
 async function seedDesignAi() {
+  // 与 axios client 同源取 token（localStorage.worksy_token）：design-config 既然能成功，
+  // 这个 token 必然有效；用它注入可保证与 API 调用一致，不受 Pinia store 水合时机影响。
+  const token = localStorage.getItem('worksy_token')
   try {
     const cfg = await getDesignAiConfig()
     // protocol 白名单：仅 openai/anthropic（对应 compatible provider）；model 必须非空——
     // OpenPencil 的 isConfigured 不校验 model，缺了会"假就绪"，进对话首条消息才暴雷。
     const known = cfg.protocol === 'openai' || cfg.protocol === 'anthropic'
-    if (cfg.configured && cfg.model && known && auth.token) {
+    if (cfg.configured && cfg.model && known && token) {
       const provider = cfg.protocol === 'anthropic' ? 'anthropic-compatible' : 'openai-compatible'
       // 确实要重注才先清（含 provider 切换会留下的孤儿 ai-key），保证只有一个 ai-key 持有 token。
       clearDesignAiSeed()
       // OpenPencil 与 admin 同源 → 共享 localStorage；编辑器启动即读到（vueuse useLocalStorage）。
       localStorage.setItem(`${OP_AI_PREFIX}ai-provider`, provider)
       localStorage.setItem(`${OP_AI_PREFIX}ai-base-url`, window.location.origin + cfg.base_path)
-      localStorage.setItem(`${OP_AI_PREFIX}ai-key:${provider}`, auth.token)
+      localStorage.setItem(`${OP_AI_PREFIX}ai-key:${provider}`, token)
       localStorage.setItem(`${OP_AI_PREFIX}ai-custom-model`, cfg.model)
       localStorage.setItem(`${OP_AI_PREFIX}ai-api-type`, 'completions')
     } else {
