@@ -11,11 +11,27 @@ index 839934ec..330858a6 100644
      const prefix = base === '/' ? '' : base.replace(/\/$/, '')
      return `${prefix}/${file}`
    }
+diff --git a/packages/core/src/constants.ts b/packages/core/src/constants.ts
+index ee83891c..b72ed631 100644
+--- a/packages/core/src/constants.ts
++++ b/packages/core/src/constants.ts
+@@ -62,7 +62,10 @@ export const PEN_CLOSE_RADIUS_BOOST = 2
+ export const PEN_PATH_STROKE_WIDTH = 2
+ export const PARENT_OUTLINE_ALPHA = 0.5
+ export const PARENT_OUTLINE_DASH = 4
+-export const DEFAULT_FONT_FAMILY = 'Inter'
++// Worksy patch: 默认字体改为自托管的中文字体(BUNDLED_FONTS 里 'Noto Sans SC'=文泉驿微米黑,含拉丁+中文)。
++// 因 CanvasKit 不对 fontFamilies 列表做字形级 CJK 回退(实测中文渲染成方块□),把含中文字形的字体设为
++// 默认主字体是唯一可靠的中文渲染方式;拉丁文用该字体的拉丁字形(清晰可用)。
++export const DEFAULT_FONT_FAMILY = 'Noto Sans SC'
+ export const DEFAULT_FONT_SIZE = 14
+ export const DEFAULT_STROKE_MITER_LIMIT = 4
+ export const LABEL_FONT_SIZE = 11
 diff --git a/packages/core/src/text/fonts.ts b/packages/core/src/text/fonts.ts
-index cada408e..8641bb33 100644
+index cada408e..4949b1da 100644
 --- a/packages/core/src/text/fonts.ts
 +++ b/packages/core/src/text/fonts.ts
-@@ -63,13 +63,15 @@ export function chooseLocalFontMatch<T extends LocalFontMatch>(
+@@ -63,13 +63,20 @@ export function chooseLocalFontMatch<T extends LocalFontMatch>(
    return undefined
  }
  
@@ -33,15 +49,20 @@ index cada408e..8641bb33 100644
 +  'Inter|SemiBold': `${FONT_ASSET_BASE}/Inter-SemiBold.ttf`,
 +  'Inter|Bold': `${FONT_ASSET_BASE}/Inter-Bold.ttf`,
 +  'Inter|ExtraBold': `${FONT_ASSET_BASE}/Inter-ExtraBold.ttf`,
-+  'Noto Naskh Arabic|Regular': `${FONT_ASSET_BASE}/NotoNaskhArabic-Regular.ttf`
++  'Noto Naskh Arabic|Regular': `${FONT_ASSET_BASE}/NotoNaskhArabic-Regular.ttf`,
++  // Worksy patch: 打包一个中文字体修豆腐块。上游只打包了 Inter(拉丁)+Arabic,中文(CJK)回退只指望
++  // 本地字体访问/Google Fonts(国内常被墙)→ 无字形渲染成方块。'Noto Sans SC' 已在 CJK 回退的
++  // remoteFamilies(constants.CJK_GOOGLE_FONTS),loadFont 又是 BUNDLED 先于 Google——故只需在此登记,
++  // 中文回退即命中本地打包字体。实际字体是文泉驿微米黑(自托管,以 SC 别名供回退查找)。
++  'Noto Sans SC|Regular': `${FONT_ASSET_BASE}/worksy-cjk-sc.ttf`
  }
  
  export const FONT_WEIGHT_NAMES: Record<number, string> = {
 diff --git a/src/app/ai/chat/transports.ts b/src/app/ai/chat/transports.ts
-index f4748086..8996d043 100644
+index f4748086..3c14b3d6 100644
 --- a/src/app/ai/chat/transports.ts
 +++ b/src/app/ai/chat/transports.ts
-@@ -11,6 +11,13 @@ import SYSTEM_PROMPT from '@/app/ai/chat/system-prompt.md?raw'
+@@ -11,6 +11,14 @@ import SYSTEM_PROMPT from '@/app/ai/chat/system-prompt.md?raw'
  import { MAX_AGENT_STEPS, createAITools, recordStepUsage, resetRunSteps } from '@/app/ai/tools'
  import type { getActiveEditorStore } from '@/app/editor/active-store'
  
@@ -50,12 +71,13 @@ index f4748086..8996d043 100644
 +
 +# 语言与质量（Worksy 团队约定 · 高优先级，覆盖上文英文示例的语言取向）
 +- **默认简体中文**：所有 UI 文案 / 标签 / 按钮 / 占位内容 / 示例文字一律用简体中文（如「邮箱 / 密码 / 登录 / 记住我 / 忘记密码？ / 注册」），设计完成后的 summary 也用简体中文；仅当用户明确要求英文或其他语言时才切换。上文示例中的英文文案仅示意结构、不代表语言要求。
-+- **质量基线**：现代、精致、有层次——充足留白、清晰的字号 / 字重 / 颜色层级、克制和谐的配色、真实可信的中文文案与合适图标；避免平庸的纯占位感。`
++- **质量基线**：现代、精致、有层次——充足留白、清晰的字号 / 字重 / 颜色层级、克制和谐的配色、真实可信的中文文案与合适图标；避免平庸的纯占位感。
++- **字体（关键）**：文本节点**不要指定 font 属性**（用默认字体即可，默认字体已内置中文字形）；若确需指定，只用 \`font="Noto Sans SC"\`。**绝不要给含中文的文本指定 Inter / Playfair Display 等纯西文字体**——画布无法回退、中文会渲染成方块 □。`
 +
  type EditorStore = ReturnType<typeof getActiveEditorStore>
  
  type ChatSessionOptions = {
-@@ -84,7 +91,7 @@ export function createToolLoopTransport({
+@@ -84,7 +92,7 @@ export function createToolLoopTransport({
        customBaseURL,
        customAPIType
      }),

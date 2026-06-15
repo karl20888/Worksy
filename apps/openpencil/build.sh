@@ -19,6 +19,10 @@ git -C "$UPSTREAM" checkout -f "$PIN"        # reset 干净（弃上次 patch）
 # 2. 打 Worksy 子路径 patch
 git -C "$UPSTREAM" apply "$DIR/worksy-subpath.patch"
 
+# 2.5 自托管中文字体（修中文豆腐块）：拷进 public，被 vite 打进 dist；fonts.ts 的 BUNDLED_FONTS 引用它。
+#     上游 checkout -f 会清掉工作树,故每次构建都从 Worksy 受控的 assets 复制,保证可复现。
+cp -f "$DIR/assets/worksy-cjk-sc.ttf" "$UPSTREAM/public/worksy-cjk-sc.ttf"
+
 # 3. 构建 dist（base 必须 /openpencil/，否则子路径资源全 404）
 ( cd "$UPSTREAM" && bun install && bun run build:packages && bunx vite build --base=/openpencil/ )
 
