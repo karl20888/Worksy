@@ -225,6 +225,21 @@ index db2e82b0..e2bce07e 100644
      </p>
    </div>
  </template>
+diff --git a/src/main.ts b/src/main.ts
+index 8bfd6d26..2dc15e5f 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -12,6 +12,10 @@ preloadFonts()
+ const head = createHead()
+ createApp(App).use(router).use(head).mount('#app')
+ 
++// Worksy patch: 嵌入式 iframe(被 Worksy 后端实时托管)不需要 PWA/离线缓存。
++// 配合 vite/pwa.ts 的 selfDestroying:true——注册的是"自毁型" SW:激活即注销自身 + 清空所有缓存。
++// 旧版用户浏览器里遗留的缓存型 SW 会经 autoUpdate 拉到此自毁 SW 而清除,根治"重建 dist 后读到旧 bundle、
++// AI 配置注入失效、设计 AI 暂不可用反复复发"。
+ if (!IS_TAURI) {
+   void import('virtual:pwa-register').then(({ registerSW }) => {
+     registerSW({ immediate: true })
 diff --git a/src/router.ts b/src/router.ts
 index 6d1c2ac8..4798c3d4 100644
 --- a/src/router.ts
@@ -263,3 +278,18 @@ index 8c431229..ccbb3573 100644
          <PropertiesPanel />
        </SplitterPanel>
      </SplitterGroup>
+diff --git a/vite/pwa.ts b/vite/pwa.ts
+index 4e185ac4..5c7a81fc 100644
+--- a/vite/pwa.ts
++++ b/vite/pwa.ts
+@@ -3,6 +3,10 @@ import { VitePWA } from 'vite-plugin-pwa'
+ export function openPencilPwaPlugin() {
+   return VitePWA({
+     registerType: 'autoUpdate',
++    // Worksy patch: 嵌入式 iframe 不需要离线 PWA;且 SW 缓存旧 bundle 会在每次重建 dist 后让用户读到旧版、
++    // AI 配置注入失效"设计 AI 暂不可用"复发。selfDestroying 生成自毁型 SW:激活即注销自身+清所有缓存,
++    // 旧版浏览器经 autoUpdate 拉到它即自愈,且此后不再有持久 SW。
++    selfDestroying: true,
+     devOptions: { enabled: false },
+     workbox: {
+       maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
