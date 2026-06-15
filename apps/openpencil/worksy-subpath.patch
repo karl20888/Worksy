@@ -1,5 +1,5 @@
 diff --git a/packages/core/src/canvaskit.ts b/packages/core/src/canvaskit.ts
-index 839934e..330858a 100644
+index 839934ec..330858a6 100644
 --- a/packages/core/src/canvaskit.ts
 +++ b/packages/core/src/canvaskit.ts
 @@ -17,7 +17,7 @@ export async function getCanvasKit(options?: CanvasKitOptions): Promise<CanvasKi
@@ -12,7 +12,7 @@ index 839934e..330858a 100644
      return `${prefix}/${file}`
    }
 diff --git a/packages/core/src/text/fonts.ts b/packages/core/src/text/fonts.ts
-index cada408..8641bb3 100644
+index cada408e..8641bb33 100644
 --- a/packages/core/src/text/fonts.ts
 +++ b/packages/core/src/text/fonts.ts
 @@ -63,13 +63,15 @@ export function chooseLocalFontMatch<T extends LocalFontMatch>(
@@ -38,7 +38,7 @@ index cada408..8641bb3 100644
  
  export const FONT_WEIGHT_NAMES: Record<number, string> = {
 diff --git a/src/router.ts b/src/router.ts
-index 6d1c2ac..4798c3d 100644
+index 6d1c2ac8..4798c3d4 100644
 --- a/src/router.ts
 +++ b/src/router.ts
 @@ -3,7 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
@@ -50,3 +50,28 @@ index 6d1c2ac..4798c3d 100644
    routes: [
      { path: '/', component: EditorView },
      { path: '/demo', component: EditorView, meta: { demo: true } },
+diff --git a/src/views/EditorView.vue b/src/views/EditorView.vue
+index 8c431229..ccbb3573 100644
+--- a/src/views/EditorView.vue
++++ b/src/views/EditorView.vue
+@@ -18,7 +18,7 @@ import { createDemoShapes } from '@/app/demo/document'
+ import { useEditorStore } from '@/app/editor/active-store'
+ import { createTab, activeTab, getActiveStore, tabCount } from '@/app/tabs'
+ 
+-import CollabPanel from '@/components/CollabPanel/CollabPanel.vue'
++// Worksy patch: 移除 collab 顶栏（Share + 外部协作头像），嵌入 Worksy 时多余；编辑器主体保留
+ import EditorCanvas from '@/components/EditorCanvas.vue'
+ import LayersPanel from '@/components/LayersPanel.vue'
+ import MobileDrawer from '@/components/MobileDrawer.vue'
+@@ -155,11 +155,6 @@ onUnmounted(() => {
+         :max-size="30"
+         class="flex flex-col"
+       >
+-        <div
+-          class="flex shrink-0 items-center justify-between border-b border-border px-1.5 py-1.5"
+-        >
+-          <CollabPanel />
+-        </div>
+         <PropertiesPanel />
+       </SplitterPanel>
+     </SplitterGroup>
