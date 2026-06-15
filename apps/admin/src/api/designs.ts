@@ -62,3 +62,15 @@ export async function fetchThumbnailObjectUrl(id: number): Promise<string> {
   const { data } = await client.get<Blob>(`/designs/${id}/thumbnail`, { responseType: 'blob' })
   return URL.createObjectURL(data)
 }
+
+export interface DesignAiConfig {
+  configured: boolean
+  protocol: string
+  model: string
+  base_path: string
+}
+/** 取「设计 AI」配置：前端据此把 OpenPencil 指向 Worksy LLM 代理（真实 key 不回传，用自己的 JWT 当 key）。 */
+export async function getDesignAiConfig(): Promise<DesignAiConfig> {
+  const { data } = await client.get<DesignAiConfig>('/ai/design-config')
+  return data
+}

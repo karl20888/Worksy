@@ -3,7 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Loader2 } from 'lucide-vue-next'
 import { toast, UiButton } from '@/ui'
-import { getDesign, updateDesign, type DesignDetail } from '@/api/designs'
+import { getDesign, getDesignAiConfig, updateDesign, type DesignDetail } from '@/api/designs'
+import { clearDesignAiSeed, OP_AI_PREFIX } from '@/api/designAiSeed'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -13,6 +14,7 @@ const auth = useAuthStore()
 const dsnId = computed(() => Number(route.params.dsnId))
 const design = ref<DesignDetail | null>(null)
 const loading = ref(true)
+const aiReady = ref(false)
 
 // OpenPencil 设计子应用：base=/openpencil/ 的独立 SPA（dev 由 vite proxy 转发到 backend 18090）。
 // 通过 query 透传文档 id + 鉴权 token，编辑器自行拉取/保存内容。
@@ -28,7 +30,34 @@ async function loadAll() {
   }
 }
 
+async function seedDesignAi() {
+  try {
+    const cfg = await getDesignAiConfig()
+    // 总是先清陈旧注入（含 provider 切换会留下的孤儿 ai-key），再按当前后端态决定是否重注
+    clearDesignAiSeed()
+    // protocol 白名单：仅 openai/anthropic（对应 compatible provider）；且 model 必须非空——
+    // OpenPencil 的 isConfigured 不校验 model，缺了会"假就绪"，进对话首条消息才暴雷
+    const known = cfg.protocol === 'openai' || cfg.protocol === 'anthropic'
+    if (cfg.configured && cfg.model && known) {
+      const provider = cfg.protocol === 'anthropic' ? 'anthropic-compatible' : 'openai-compatible'
+      // OpenPencil 与 admin 同源 → 共享 localStorage；编辑器启动即读到（vueuse useLocalStorage）
+      localStorage.setItem(`${OP_AI_PREFIX}ai-provider`, provider)
+      localStorage.setItem(`${OP_AI_PREFIX}ai-base-url`, window.location.origin + cfg.base_path)
+      localStorage.setItem(`${OP_AI_PREFIX}ai-key:${provider}`, auth.token ?? '')
+      localStorage.setItem(`${OP_AI_PREFIX}ai-custom-model`, cfg.model)
+      localStorage.setItem(`${OP_AI_PREFIX}ai-api-type`, 'completions')
+    }
+  } catch {
+    /* 设计 AI 未配置/取配置失败：不阻断画布本身 */
+  } finally {
+    aiReady.value = true
+  }
+}
+
 onMounted(loadAll)
+onMounted(seedDesignAi)
+// 切换设计只重拉元数据，不重注 AI 配置：同一用户在不同设计间配置不变（provider/base-url/key=本人 JWT/model）。
+// 注：若未来引入 token 轮换，需在此一并重注，避免沿用挂载时的旧 token。
 watch(dsnId, loadAll)
 
 // postMessage 双向通信骨架占位：本阶段（打开编辑器跑通）只接消息不落地。
@@ -74,21 +103,23 @@ function rename() {
       <span class="font-mono text-sm text-[var(--color-text-muted)]">{{ design.key }}</span>
       <h1
         class="text-lg font-semibold flex-1 cursor-pointer hover:text-[var(--color-primary)]"
+        role="button"
+        tabindex="0"
         title="点击重命名"
         @click="rename"
+        @keydown.enter="rename"
+        @keydown.space.prevent="rename"
       >
         {{ design.title }}
       </h1>
     </div>
 
-    <!-- Body: OpenPencil 编辑器 iframe 占满 -->
+    <!-- Body: OpenPencil 编辑器 iframe 占满（等 localStorage AI 配置写完再挂载） -->
     <div class="flex-1 overflow-hidden">
-      <iframe
-        ref="iframeRef"
-        :src="iframeUrl"
-        class="w-full h-full border-0"
-        title="OpenPencil 设计编辑器"
-      ></iframe>
+      <iframe v-if="aiReady" ref="iframeRef" :src="iframeUrl" class="w-full h-full border-0" title="OpenPencil 设计编辑器"></iframe>
+      <div v-else class="flex h-full items-center justify-center text-[var(--color-text-muted)]">
+        <Loader2 class="inline-block animate-spin mr-2" :size="16" /> 准备设计 AI…
+      </div>
     </div>
   </div>
 </template>

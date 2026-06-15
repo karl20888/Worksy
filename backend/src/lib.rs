@@ -173,6 +173,8 @@ pub fn build_app(state: AppState) -> Router {
             "/ai/work-item-breakdown",
             post(handlers::ai::work_item_breakdown),
         )
+        .route("/ai/design-config", get(handlers::ai_proxy::design_config))
+        .route("/ai/llm-proxy/*rest", post(handlers::ai_proxy::llm_proxy))
         // admin: 用户管理（super_admin）
         .route(
             "/admin/users",

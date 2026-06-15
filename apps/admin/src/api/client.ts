@@ -1,5 +1,6 @@
 import axios, { AxiosError, type AxiosInstance } from 'axios'
 import { toast } from '@/ui/toast'
+import { clearDesignAiSeed } from '@/api/designAiSeed'
 
 export interface ApiErrorBody {
   code: string
@@ -30,6 +31,7 @@ client.interceptors.response.use(
 
     if (status === 401) {
       localStorage.removeItem('worksy_token')
+      clearDesignAiSeed() // token 失效即清掉注入的设计 AI JWT 凭据，避免残留
       if (!location.pathname.startsWith('/auth/')) {
         location.replace('/auth/login')
       }

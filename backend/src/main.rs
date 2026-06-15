@@ -66,7 +66,10 @@ async fn main() -> anyhow::Result<()> {
     // ServeDir 默认 append_index_html_on_directories=true，故 /openpencil/ 仍返回 index.html。
     if let Some(op_dir) = config.openpencil_static_dir.as_deref() {
         app = app.nest_service("/openpencil", ServeDir::new(op_dir));
-        tracing::info!("serving openpencil sub-app from {} (no SPA fallback)", op_dir);
+        tracing::info!(
+            "serving openpencil sub-app from {} (no SPA fallback)",
+            op_dir
+        );
     }
 
     // 生产单端口部署：若设置了 STATIC_DIR，把前端 dist 挂到 /，SPA 路由 fallback 到 index.html

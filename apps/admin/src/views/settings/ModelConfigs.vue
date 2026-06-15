@@ -34,6 +34,11 @@ const TASK_SLOTS: SlotMeta[] = [
     title: 'PR 评审摘要',
     desc: 'PR 详情「AI 摘要」：根据标题/描述/代码 diff 流式产出变更摘要 + 风险 + 评审建议',
   },
+  {
+    key: 'design_assist',
+    title: '设计 AI 助手',
+    desc: 'OpenPencil 设计画布「AI 助手」：对话式生成/修改高保真 UI（经 Worksy LLM 代理，真实 key 不出后端）',
+  },
 ]
 
 interface SlotDraft {
