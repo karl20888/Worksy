@@ -290,10 +290,10 @@ index 4a8291b2..46029817 100644
  }
 diff --git a/src/app/worksy/bridge.ts b/src/app/worksy/bridge.ts
 new file mode 100644
-index 00000000..2ce7583c
+index 00000000..31f1f859
 --- /dev/null
 +++ b/src/app/worksy/bridge.ts
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,122 @@
 +// Worksy 持久化桥：iframe 内 OpenPencil 经 postMessage 与父页(admin)通信，完成
 +// 加载 / 手动保存 / 防抖自动保存。纯胶水：消息收发 + .fig 序列化(exportFigFile)/加载。
 +// 仅当处于 iframe 且 URL 带 ?id 时启用；独立打开 OpenPencil 退化为原生本地文件行为。
@@ -386,6 +386,12 @@ index 00000000..2ce7583c
 +      savedVersion = version
 +    } finally {
 +      saving = false
++      // 若保存期间又有新编辑（version 已推进），补排一次防抖保存，避免漏存最后一笔。
++      // 收敛性：下次保存把 savedVersion 推到新值后即相等、不再补排，不会成环。
++      if (loaded && getStore().state.sceneVersion !== savedVersion) {
++        if (timer) clearTimeout(timer)
++        timer = setTimeout(() => void save('auto'), AUTOSAVE_DEBOUNCE_MS)
++      }
 +    }
 +  }
 +
