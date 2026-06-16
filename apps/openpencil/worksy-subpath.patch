@@ -290,10 +290,10 @@ index 4a8291b2..46029817 100644
  }
 diff --git a/src/app/worksy/bridge.ts b/src/app/worksy/bridge.ts
 new file mode 100644
-index 00000000..d8e02f3b
+index 00000000..f7017368
 --- /dev/null
 +++ b/src/app/worksy/bridge.ts
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,142 @@
 +// Worksy 持久化桥：iframe 内 OpenPencil 经 postMessage 与父页(admin)通信，完成
 +// 加载 / 手动保存 / 防抖自动保存。纯胶水：消息收发 + .fig 序列化(exportFigFile)/加载。
 +// 仅当处于 iframe 且 URL 带 ?id 时启用；独立打开 OpenPencil 退化为原生本地文件行为。
@@ -406,6 +406,7 @@ index 00000000..d8e02f3b
 +    if (!isFromWorksy(ev)) return
 +    const msg = ev.data as { type?: string; content?: unknown; ok?: boolean; error?: string }
 +    if (msg.type === 'op-load') void load(msg.content)
++    else if (msg.type === 'op-save-request') void save('manual')
 +    else if (msg.type === 'op-saved') {
 +      if (msg.ok === false) {
 +        worksySaveStatus.value = 'dirty' // 落库失败：回到未保存，待重试
@@ -428,6 +429,9 @@ index 00000000..d8e02f3b
 +      timer = setTimeout(() => void save('auto'), AUTOSAVE_DEBOUNCE_MS)
 +    }
 +  )
++
++  // 向父页同步保存状态（父页 Worksy 页头的「保存」按钮据此显示 已保存/保存中/未保存）
++  watch(worksySaveStatus, (s) => post({ type: 'op-status', status: s }), { immediate: true })
 +
 +  manualSaveHandler = () => void save('manual')
 +  post({ type: 'op-ready' })
@@ -476,18 +480,18 @@ index 00000000..820c7b42
 +  }
 +}
 diff --git a/src/components/AppMenu.vue b/src/components/AppMenu.vue
-index 6b8ddfac..00aaaa2a 100644
+index 6b8ddfac..629a8e51 100644
 --- a/src/components/AppMenu.vue
 +++ b/src/components/AppMenu.vue
-@@ -1,6 +1,5 @@
+@@ -1,7 +1,4 @@
  <script setup lang="ts">
 -import { watch } from 'vue'
 -import { templateRef } from '@vueuse/core'
-+import { computed } from 'vue'
- 
+-
  import {
    MenubarCheckboxItem,
-@@ -19,13 +18,11 @@ import {
+   MenubarContent,
+@@ -19,13 +16,11 @@ import {
  
  import IconChevronRight from '~icons/lucide/chevron-right'
  
@@ -502,7 +506,7 @@ index 6b8ddfac..00aaaa2a 100644
  import {
    hasMenuSubItems,
    isMenuCheckbox,
-@@ -38,55 +35,24 @@ import {
+@@ -38,18 +33,6 @@ import {
    runMenuAction,
    updateMenuChecked
  } from '@/app/shell/menu/entry'
@@ -518,21 +522,10 @@ index 6b8ddfac..00aaaa2a 100644
 -})
 -
 -const { menu: t } = useI18n()
-+import { worksyManualSave, worksySaveStatus } from '@/app/worksy/bridge'
  
  const { topMenus } = useAppMenu()
  const menuCls = useMenuUI()
- const mainMenuCls = useMenuUI({ content: 'min-w-52' })
- const subMenuCls = useMenuUI({ content: 'min-w-44' })
-+
-+// Worksy 持久化「保存」快捷按钮：状态由桥提供（已保存/保存中/未保存），点击=手动保存。
-+const saveLabel = computed(
-+  () => ({ idle: '', saved: '已保存', saving: '保存中…', dirty: '保存' })[worksySaveStatus.value],
-+)
-+function onSave() {
-+  worksyManualSave()
-+}
- </script>
+@@ -59,34 +42,6 @@ const subMenuCls = useMenuUI({ content: 'min-w-44' })
  
  <template>
    <div class="shrink-0 border-b border-border">
@@ -567,33 +560,6 @@ index 6b8ddfac..00aaaa2a 100644
      <div v-if="!IS_TAURI" class="flex items-center px-1 pb-1">
        <MenubarRoot class="scrollbar-none flex items-center gap-0.5 overflow-x-auto">
          <MenubarMenu v-for="menu in topMenus" :key="menu.label">
-@@ -163,6 +129,26 @@ const subMenuCls = useMenuUI({ content: 'min-w-44' })
-           </MenubarPortal>
-         </MenubarMenu>
-       </MenubarRoot>
-+
-+      <!-- Worksy 持久化「保存」按钮：填充菜单栏右侧空白，显示保存状态 -->
-+      <button
-+        v-if="worksySaveStatus !== 'idle'"
-+        data-test-id="worksy-save"
-+        class="ml-auto flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-1 text-xs transition-colors disabled:cursor-default"
-+        :class="
-+          worksySaveStatus === 'dirty'
-+            ? 'text-accent hover:bg-hover'
-+            : 'text-muted hover:bg-hover hover:text-surface'
-+        "
-+        :disabled="worksySaveStatus === 'saving'"
-+        :title="saveLabel"
-+        @click="onSave"
-+      >
-+        <icon-lucide-loader-2 v-if="worksySaveStatus === 'saving'" class="size-3.5 animate-spin" />
-+        <icon-lucide-check v-else-if="worksySaveStatus === 'saved'" class="size-3.5" />
-+        <icon-lucide-save v-else class="size-3.5" />
-+        {{ saveLabel }}
-+      </button>
-     </div>
-   </div>
- </template>
 diff --git a/src/components/SafariBanner.vue b/src/components/SafariBanner.vue
 index 49b0b587..a9ae94f1 100644
 --- a/src/components/SafariBanner.vue
