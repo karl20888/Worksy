@@ -558,6 +558,29 @@ index 49b0b587..a9ae94f1 100644
  </script>
  
  <template>
+diff --git a/src/components/chat/ChatInput.vue b/src/components/chat/ChatInput.vue
+index e8b9e59e..2ab05d37 100644
+--- a/src/components/chat/ChatInput.vue
++++ b/src/components/chat/ChatInput.vue
+@@ -3,7 +3,6 @@ import { TooltipProvider } from 'reka-ui'
+ import { computed, ref } from 'vue'
+ 
+ import ProviderModelSelect from '@/components/chat/ProviderModelSelect.vue'
+-import ProviderSettings from '@/components/chat/ProviderSettings/ProviderSettings.vue'
+ import AppInput from '@/components/ui/AppInput.vue'
+ import Tip from '@/components/ui/Tip.vue'
+ import { useButtonUI } from '@/components/ui/button'
+@@ -78,10 +77,6 @@ function handleSubmit(e: Event) {
+         <ProviderModelSelect v-else>
+           <template #value>{{ selectedModelName }}</template>
+         </ProviderModelSelect>
+-
+-        <div class="ml-auto">
+-          <ProviderSettings />
+-        </div>
+       </div>
+ 
+       <!-- Input form -->
 diff --git a/src/components/chat/ProviderSetup.vue b/src/components/chat/ProviderSetup.vue
 index db2e82b0..e2bce07e 100644
 --- a/src/components/chat/ProviderSetup.vue
