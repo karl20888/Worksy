@@ -71,8 +71,10 @@ watch(dsnId, loadAll)
 const OP_SOURCE = 'worksy-openpencil'
 
 function postToIframe(message: Record<string, unknown>) {
+  // 结构化克隆无法序列化 Vue 响应式 Proxy（如 content_json）→ JSON 往返转纯对象再发，
+  // 否则 postMessage 抛 DataCloneError、op-load 发不出去 → 编辑器空白 + 保存状态卡死。
   iframeRef.value?.contentWindow?.postMessage(
-    { source: OP_SOURCE, ...message },
+    JSON.parse(JSON.stringify({ source: OP_SOURCE, ...message })),
     window.location.origin,
   )
 }
