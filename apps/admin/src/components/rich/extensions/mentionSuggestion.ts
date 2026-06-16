@@ -61,9 +61,15 @@ export function buildMentionSuggestion(): Omit<SuggestionOptions, 'editor'> {
     render: () => {
       let renderer: VueRenderer | null = null
       let popup: HTMLElement | null = null
+      let getRect: (() => DOMRect | null) | null = null
+      // 实时按光标重定位（onStart 存的 clientRect 是 live 函数，滚动后返回新视口坐标）
+      const reposition = () => {
+        if (popup) positionPopup(popup, getRect?.() ?? null)
+      }
 
       return {
         onStart: (props: SuggestionProps<MentionItem>) => {
+          getRect = props.clientRect ?? null
           renderer = new VueRenderer(MentionList, {
             props: { items: props.items, command: props.command },
             editor: props.editor,
@@ -71,11 +77,15 @@ export function buildMentionSuggestion(): Omit<SuggestionOptions, 'editor'> {
           popup = document.createElement('div')
           popup.appendChild(renderer.element as HTMLElement)
           document.body.appendChild(popup)
-          positionPopup(popup, props.clientRect?.() ?? null)
+          reposition()
+          // 跟随外层任意祖先滚动 + 窗口缩放重定位（capture 捕获所有滚动容器的 scroll）
+          window.addEventListener('scroll', reposition, true)
+          window.addEventListener('resize', reposition)
         },
         onUpdate: (props: SuggestionProps<MentionItem>) => {
+          getRect = props.clientRect ?? null
           renderer?.updateProps({ items: props.items, command: props.command })
-          if (popup) positionPopup(popup, props.clientRect?.() ?? null)
+          reposition()
         },
         onKeyDown: (props: SuggestionKeyDownProps): boolean => {
           if (props.event.key === 'Escape') {
@@ -86,10 +96,13 @@ export function buildMentionSuggestion(): Omit<SuggestionOptions, 'editor'> {
           return ref?.onKeyDown?.(props.event) ?? false
         },
         onExit: () => {
+          window.removeEventListener('scroll', reposition, true)
+          window.removeEventListener('resize', reposition)
           popup?.remove()
           popup = null
           renderer?.destroy()
           renderer = null
+          getRect = null
         },
       }
     },
