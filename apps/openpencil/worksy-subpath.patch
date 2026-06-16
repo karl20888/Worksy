@@ -1216,10 +1216,10 @@ index 00000000..743f8785
 +</template>
 diff --git a/src/components/chat/WorksyRefDrawer.vue b/src/components/chat/WorksyRefDrawer.vue
 new file mode 100644
-index 00000000..0f32e490
+index 00000000..112ed38d
 --- /dev/null
 +++ b/src/components/chat/WorksyRefDrawer.vue
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,46 @@
 +<script setup lang="ts">
 +import { Markdown } from 'vue-stream-markdown'
 +import 'vue-stream-markdown/index.css'
@@ -1228,11 +1228,12 @@ index 00000000..0f32e490
 +</script>
 +
 +<template>
-+  <div
-+    v-if="worksyDrawerState"
-+    class="fixed inset-0 z-[100] flex justify-end bg-black/30"
-+    @click.self="closeRefDrawer()"
-+  >
++  <Teleport to="body">
++    <div
++      v-if="worksyDrawerState"
++      class="fixed inset-0 z-[100] flex justify-end bg-black/30"
++      @click.self="closeRefDrawer()"
++    >
 +    <div class="flex h-full w-[420px] max-w-[90vw] flex-col border-l border-border bg-canvas">
 +      <div class="flex items-center gap-2 border-b border-border px-4 py-3">
 +        <span class="text-xs text-muted">{{
@@ -1262,7 +1263,8 @@ index 00000000..0f32e490
 +        <Markdown :content="worksyDrawerState.content" :mermaid="false" class="chat-markdown" />
 +      </div>
 +    </div>
-+  </div>
++    </div>
++  </Teleport>
 +</template>
 diff --git a/src/main.ts b/src/main.ts
 index 8bfd6d26..2dc15e5f 100644
