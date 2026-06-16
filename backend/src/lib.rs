@@ -69,18 +69,78 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::repos::list_repos).post(handlers::repos::create_repo),
         )
         .route(
+            "/projects/:id/repos/import",
+            post(handlers::repos::import_repo),
+        )
+        .route(
             "/repos/:id",
             get(handlers::repos::get_repo)
                 .patch(handlers::repos::update_repo)
                 .delete(handlers::repos::delete_repo),
         )
-        .route("/repos/:id/branches", get(handlers::repos::list_branches))
+        .route(
+            "/repos/:id/branches",
+            get(handlers::repos::list_branches)
+                .post(handlers::repos::create_branch)
+                .delete(handlers::repos::delete_branch),
+        )
         .route("/repos/:id/commits", get(handlers::repos::list_commits))
         .route("/repos/:id/commits/:sha", get(handlers::repos::get_commit))
         .route("/repos/:id/tree", get(handlers::repos::get_tree))
+        .route("/repos/:id/tree-rich", get(handlers::repos::get_tree_rich))
+        .route("/repos/:id/compare", get(handlers::repos::compare))
+        .route("/repos/:id/overview", get(handlers::repos::repo_overview))
+        .route("/repos/:id/languages", get(handlers::repos::language_stats))
+        .route(
+            "/repos/:id/contributors",
+            get(handlers::repos::contributors),
+        )
+        .route(
+            "/repos/:id/protection",
+            get(handlers::branch_protection::list_rules).put(handlers::branch_protection::put_rule),
+        )
+        .route(
+            "/repos/:id/protection/:rule_id",
+            axum::routing::delete(handlers::branch_protection::delete_rule),
+        )
         .route("/repos/:id/blob", get(handlers::repos::get_blob))
+        .route("/repos/:id/readme", get(handlers::repos::get_readme))
+        .route("/repos/:id/tags", get(handlers::repos::list_tags))
+        .route("/repos/:id/blame", get(handlers::repos::get_blame))
+        .route(
+            "/repos/:id/file-history",
+            get(handlers::repos::file_history),
+        )
+        .route("/repos/:id/files", get(handlers::repos::list_files))
+        // iter/17 单仓代码搜索（git grep）
+        .route("/repos/:id/search", get(handlers::repos::code_search))
+        // iter/17 仓库订阅 watch
+        .route(
+            "/repos/:id/watch",
+            get(handlers::repos::get_watch_status)
+                .post(handlers::repos::watch_repo)
+                .delete(handlers::repos::unwatch_repo),
+        )
+        // iter/17 发布 Release
+        .route(
+            "/repos/:id/releases",
+            get(handlers::releases::list_releases).post(handlers::releases::create_release),
+        )
+        .route(
+            "/releases/:id",
+            get(handlers::releases::get_release)
+                .patch(handlers::releases::update_release)
+                .delete(handlers::releases::delete_release),
+        )
         // global search
         .route("/search", get(handlers::search::search))
+        // 统一 @ 引用系统
+        .route(
+            "/projects/:id/mention-search",
+            get(handlers::references::mention_search),
+        )
+        .route("/references/resolve", get(handlers::references::resolve_refs))
+        .route("/references/backlinks", get(handlers::references::backlinks))
         // audit logs
         .route("/audit-logs", get(handlers::audit::list_audit_logs))
         // LLM 配置（super_admin）
@@ -120,6 +180,8 @@ pub fn build_app(state: AppState) -> Router {
             "/ai/work-item-breakdown",
             post(handlers::ai::work_item_breakdown),
         )
+        .route("/ai/design-config", get(handlers::ai_proxy::design_config))
+        .route("/ai/llm-proxy/*rest", post(handlers::ai_proxy::llm_proxy))
         // admin: 用户管理（super_admin）
         .route(
             "/admin/users",
@@ -241,6 +303,11 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::pulls::list_comments).post(handlers::pulls::create_comment),
         )
         .route("/pulls/:id/merge", post(handlers::pulls::merge_pull))
+        .route("/pulls/:id/ai-summary", post(handlers::ai::pr_summary))
+        .route(
+            "/pr-comments/:comment_id",
+            patch(handlers::pulls::set_comment_resolved),
+        )
         // test cases
         .route(
             "/projects/:id/test-cases",
@@ -276,6 +343,10 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/projects/:id/documents",
             get(handlers::documents::list_documents).post(handlers::documents::create_document),
+        )
+        .route(
+            "/projects/:id/documents/upload",
+            post(handlers::documents::upload_document_file),
         )
         .route(
             "/documents/:id",
@@ -366,6 +437,21 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/drawings/:id/thumbnail",
             post(handlers::drawings::upload_thumbnail).get(handlers::drawings::get_thumbnail),
+        )
+        // designs（内置 OpenPencil 设计稿）
+        .route(
+            "/projects/:id/designs",
+            get(handlers::designs::list_designs).post(handlers::designs::create_design),
+        )
+        .route(
+            "/designs/:id",
+            get(handlers::designs::get_design)
+                .patch(handlers::designs::update_design)
+                .delete(handlers::designs::delete_design),
+        )
+        .route(
+            "/designs/:id/thumbnail",
+            post(handlers::designs::upload_thumbnail).get(handlers::designs::get_thumbnail),
         )
         // dashboard
         .route("/dashboard/overview", get(handlers::dashboard::overview))

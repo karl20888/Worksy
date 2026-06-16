@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { GitCommit, Loader2 } from 'lucide-vue-next'
-import { UiButton } from '@/ui'
+import { UiButton, UiAvatar } from '@/ui'
 import { listCommits, type CommitItem } from '@/api/repos'
 import CommitDetail from './CommitDetail.vue'
 
@@ -14,6 +14,12 @@ const loading = ref(false)
 const selectedSha = ref<string | null>(null)
 
 async function load(reset = false) {
+  // ref 未就绪（如从 PR 页跳「提交」时 RepoDetail 还在异步取 default_branch）：跳过空请求，待 ref 到位再触发
+  if (!props.currentRef) {
+    commits.value = []
+    hasMore.value = false
+    return
+  }
   loading.value = true
   try {
     if (reset) {
@@ -59,10 +65,18 @@ watch(() => [props.repoId, props.currentRef], () => load(true), { immediate: tru
         >
           <GitCommit :size="14" class="text-[var(--color-text-muted)] mt-1 shrink-0" />
           <div class="min-w-0 flex-1">
-            <div class="text-sm text-[var(--color-text)] truncate">{{ c.summary }}</div>
+            <div class="flex items-center gap-2">
+              <div class="text-sm text-[var(--color-text)] truncate flex-1">{{ c.summary }}</div>
+              <span v-if="c.stats" class="shrink-0 text-xs font-mono">
+                <span class="text-emerald-600">+{{ c.stats.insertions }}</span>
+                <span class="text-rose-600 ml-1">-{{ c.stats.deletions }}</span>
+                <span class="text-[var(--color-text-faint)] ml-1">· {{ c.stats.files_changed }} 文件</span>
+              </span>
+            </div>
             <div class="text-xs text-[var(--color-text-faint)] mt-0.5">
               <span class="font-mono">{{ c.short_sha }}</span>
-              · {{ c.author_name }}
+              · <UiAvatar :name="c.author_user?.display_name ?? c.author_name" :src="c.author_user?.avatar_url ?? null" :size="14" class="inline-block align-middle" />
+              {{ c.author_user?.display_name ?? c.author_name }}
               · {{ new Date(c.committed_at).toLocaleString('zh-CN') }}
             </div>
           </div>

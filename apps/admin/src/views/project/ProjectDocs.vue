@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { toast, confirmDialog, promptDialog } from '@/ui'
 import {
   AlertTriangle,
   Clock,
+  Download,
+  FileUp,
   FolderPlus,
   History,
   Loader2,
@@ -12,6 +15,8 @@ import {
 } from 'lucide-vue-next'
 import RichEditor from '@/components/rich/RichEditor.vue'
 import RichViewer from '@/components/rich/RichViewer.vue'
+import ReferenceBacklinks from '@/components/ReferenceBacklinks.vue'
+import FilePreview from '@/components/preview/FilePreview.vue'
 
 import { useProjectStore } from '@/stores/project'
 import CommentSection from '@/components/CommentSection.vue'
@@ -26,12 +31,17 @@ import {
   listDocuments,
   listRevisions,
   updateDocument,
+  uploadDocumentFile,
   type DocumentBrief,
   type DocumentDetail,
   type DocumentTreeNode,
   type RevisionView,
 } from '@/api/documents'
+import { downloadAttachment, humanSize } from '@/api/attachments'
 import { UiBadge, UiButton } from '@/ui'
+
+// 50MB，须与后端 MAX_UPLOAD_BYTES 默认值对齐
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 const store = useProjectStore()
 
@@ -43,6 +53,12 @@ const selected = ref<DocumentDetail | null>(null)
 const editorContent = ref('')
 const dirty = computed(() => selected.value && editorContent.value !== (selected.value.content ?? ''))
 const saving = ref(false)
+
+// 资料库文件节点预览 / 上传
+const selectedFile = ref<DocumentTreeNode | null>(null)
+const uploadInput = ref<HTMLInputElement | null>(null)
+const uploading = ref(false)
+const uploadParentId = ref<number | null>(null)
 
 const revisions = ref<RevisionView[]>([])
 const viewingRevisionId = ref<number | null>(null)
@@ -62,6 +78,7 @@ async function refreshTree() {
 }
 
 async function openDoc(id: number) {
+  selectedFile.value = null
   selected.value = await getDocument(id)
   editorContent.value = selected.value.content ?? ''
   viewingRevisionId.value = null
@@ -69,8 +86,53 @@ async function openDoc(id: number) {
   revisions.value = await listRevisions(id)
 }
 
+function openFile(node: DocumentTreeNode) {
+  selected.value = null
+  editorContent.value = ''
+  selectedFile.value = node
+}
+
 async function onTreeNodeClick(node: DocumentTreeNode) {
   if (node.kind === 'doc') await openDoc(node.id)
+  else if (node.kind === 'file') openFile(node)
+}
+
+// ====== 上传文件 ======
+function triggerUpload(parentId: number | null) {
+  uploadParentId.value = parentId
+  uploadInput.value?.click()
+}
+
+async function onFileChosen(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = '' // 复位，方便再次选同一文件
+  if (!file || !store.current) return
+  if (file.size > MAX_UPLOAD_BYTES) {
+    toast.warning(`文件超过 50MB 限制（${humanSize(file.size)}）`)
+    return
+  }
+  uploading.value = true
+  try {
+    const created = await uploadDocumentFile(store.current.id, file, uploadParentId.value)
+    toast.success(`已上传「${created.title}」`)
+    await refreshTree()
+    // 上传后自动选中预览（DocumentBrief 携带 attachment_id/mime/size，可直接当文件节点用）
+    openFile({ ...created, children: [] })
+  } catch {
+    toast.error('上传失败')
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function downloadFileNode(node: DocumentTreeNode | null) {
+  if (!node || node.attachment_id == null) return
+  try {
+    await downloadAttachment(node.attachment_id, node.title)
+  } catch {
+    toast.error('下载失败')
+  }
 }
 
 async function onCreate(kind: 'doc' | 'folder', parentId: number | null) {
@@ -105,11 +167,17 @@ async function onRename(node: DocumentTreeNode) {
   if (selected.value?.id === node.id) {
     selected.value = { ...selected.value, title }
   }
+  if (selectedFile.value?.id === node.id) {
+    selectedFile.value = { ...selectedFile.value, title }
+  }
 }
+
+const kindLabel = (k: DocumentTreeNode['kind']) =>
+  k === 'folder' ? '文件夹' : k === 'file' ? '文件' : '文档'
 
 async function onDelete(node: DocumentTreeNode) {
   if (!(await confirmDialog({
-    message: `确认删除${node.kind === 'folder' ? '文件夹' : '文档'}「${node.title}」？`,
+    message: `确认删除${kindLabel(node.kind)}「${node.title}」？`,
     type: 'danger',
   }))) return
   await deleteDocument(node.id)
@@ -118,6 +186,9 @@ async function onDelete(node: DocumentTreeNode) {
   if (selected.value?.id === node.id) {
     selected.value = null
     editorContent.value = ''
+  }
+  if (selectedFile.value?.id === node.id) {
+    selectedFile.value = null
   }
 }
 
@@ -183,13 +254,28 @@ watch(
   (v, old) => {
     if (v !== old) {
       selected.value = null
+      selectedFile.value = null
       editorContent.value = ''
       revisions.value = []
       refreshTree()
     }
   },
 )
-onMounted(refreshTree)
+const route = useRoute()
+onMounted(async () => {
+  await refreshTree()
+  // 深链：?doc=:id 自动打开对应文档（文档引用 chip 跳转用）
+  const docId = Number(route.query.doc)
+  if (docId) openDoc(docId).catch(() => {})
+})
+// SPA 内 query.doc 变化也跟随打开
+watch(
+  () => route.query.doc,
+  (v) => {
+    const docId = Number(v)
+    if (docId && docId !== selected.value?.id) openDoc(docId).catch(() => {})
+  },
+)
 
 const authorLabel = (uid: number) => store.memberOf(uid)?.display_name ?? `#${uid}`
 
@@ -206,22 +292,38 @@ function toggleExpand(id: number) {
 
 <template>
   <div
-    class="grid gap-3 min-h-[480px] h-[calc(100vh-240px)] transition-[grid-template-columns] duration-200"
+    class="grid gap-3 min-h-[480px] h-full transition-[grid-template-columns] duration-200"
     :class="selected && showRevisions ? 'grid-cols-[260px_1fr_280px]' : 'grid-cols-[260px_1fr]'"
   >
     <!-- ============ 左：目录树 ============ -->
     <div class="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5">
-      <div class="flex items-center justify-between mb-2">
-        <span class="font-semibold text-[var(--color-text)]">目录</span>
+      <div class="flex items-center justify-between mb-2 gap-1">
+        <span class="font-semibold text-[var(--color-text)] shrink-0">资料库</span>
         <div v-if="canEdit" class="flex items-center gap-1">
-          <UiButton variant="secondary" size="sm" @click="onCreate('folder', null)">
-            <FolderPlus :size="13" /> 文件夹
+          <UiButton variant="ghost" size="sm" title="新建文件夹" @click="onCreate('folder', null)">
+            <FolderPlus :size="13" />
           </UiButton>
-          <UiButton variant="primary" size="sm" @click="onCreate('doc', null)">
-            <Plus :size="13" /> 文档
+          <UiButton variant="ghost" size="sm" title="新建文档" @click="onCreate('doc', null)">
+            <Plus :size="13" />
+          </UiButton>
+          <UiButton
+            variant="primary"
+            size="sm"
+            :loading="uploading"
+            title="上传文件到根目录"
+            @click="triggerUpload(null)"
+          >
+            <FileUp :size="13" /> 上传
           </UiButton>
         </div>
       </div>
+      <!-- 隐藏的文件选择器，triggerUpload 触发 -->
+      <input
+        ref="uploadInput"
+        type="file"
+        class="hidden"
+        @change="onFileChosen"
+      />
 
       <div
         v-if="treeLoading"
@@ -238,7 +340,7 @@ function toggleExpand(id: number) {
           v-for="n in tree"
           :key="n.id"
           :node="n"
-          :selected-id="selected?.id ?? null"
+          :selected-id="selected?.id ?? selectedFile?.id ?? null"
           :expanded="expanded"
           :can-edit="canEdit"
           :can-manage="canManage"
@@ -248,14 +350,39 @@ function toggleExpand(id: number) {
           @create="(kind, pid) => onCreate(kind, pid)"
           @rename="onRename"
           @delete="onDelete"
+          @download="downloadFileNode"
+          @upload="triggerUpload"
         />
       </div>
     </div>
 
     <!-- ============ 中：编辑器 ============ -->
     <div class="flex flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
-      <EmptyArt v-if="!selected" type="box" title="左侧选择一个文档开始编辑" />
-      <template v-else>
+      <!-- 文件预览（资料库文件节点） -->
+      <template v-if="selectedFile">
+        <div class="flex items-center gap-2 mb-3">
+          <h2 class="m-0 flex-1 truncate text-lg font-bold text-[var(--color-text)]">
+            {{ selectedFile.title }}
+          </h2>
+          <UiBadge v-if="selectedFile.size_bytes != null">
+            {{ humanSize(selectedFile.size_bytes) }}
+          </UiBadge>
+          <UiButton variant="secondary" size="sm" @click="downloadFileNode(selectedFile)">
+            <Download :size="14" /> 下载
+          </UiButton>
+        </div>
+        <div class="flex-1 min-h-0 overflow-auto">
+          <FilePreview
+            :attachment-id="selectedFile.attachment_id ?? null"
+            :filename="selectedFile.title"
+            :mime="selectedFile.mime ?? ''"
+            @download="downloadFileNode(selectedFile)"
+          />
+        </div>
+      </template>
+
+      <!-- 文档编辑器 -->
+      <template v-else-if="selected">
         <div class="flex flex-col gap-2 mb-2">
           <h2 class="m-0 text-lg font-bold text-[var(--color-text)]">{{ selected.title }}</h2>
           <div class="flex items-center gap-2.5 text-[13px] text-[var(--color-text-muted)]">
@@ -324,12 +451,22 @@ function toggleExpand(id: number) {
           class="flex-1 min-h-0"
         />
 
+        <ReferenceBacklinks
+          v-if="selected.kind === 'doc'"
+          target-type="document"
+          :target-id="selected.id"
+          class="mt-3"
+        />
+
         <CommentSection
           v-if="selected.kind === 'doc'"
           target-type="document"
           :target-id="selected.id"
         />
       </template>
+
+      <!-- 空态 -->
+      <EmptyArt v-else type="box" title="左侧选择文档预览，或上传文件到资料库" />
     </div>
 
     <!-- ============ 右：版本历史（默认收起，点头部按钮展开） ============ -->

@@ -39,6 +39,26 @@ pub async fn select_for_breakdown<C: ConnectionTrait>(db: &C) -> Result<LlmDecis
     ))
 }
 
+/// PR AI 摘要入口：task_type=pr_summary。
+pub async fn select_for_pr_summary<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, model_config::TASK_PR_SUMMARY).await? {
+        return Ok(d);
+    }
+    Err(ApiError::BadRequest(
+        "未配置可用的 PR 摘要 LLM：请在「系统设置 → 模型配置」给 task_type=pr_summary 绑定一个启用的供应商和模型".into(),
+    ))
+}
+
+/// 设计 AI 辅助入口：task_type=design_assist。
+pub async fn select_for_design_assist<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, model_config::TASK_DESIGN_ASSIST).await? {
+        return Ok(d);
+    }
+    Err(ApiError::BadRequest(
+        "未配置可用的设计 AI：请在「系统设置 → 模型配置」给 task_type=design_assist 绑定一个启用的供应商和模型".into(),
+    ))
+}
+
 /// 取某 task_type 下的启用配置 + 其启用的供应商。任一缺失/停用 → None。
 /// 多条活跃绑定并存时取 id 最大（最新配置优先），保证选择确定性。
 async fn fetch_default<C: ConnectionTrait>(
@@ -187,6 +207,20 @@ mod tests {
         let d = select_for_breakdown(&txn).await.unwrap();
         assert_eq!(d.provider_id, p.id);
         assert_eq!(d.model, "m1");
+        txn.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    async fn design_picks_active_binding() {
+        let db = db().await;
+        let txn = db.begin().await.unwrap();
+        let p = seed_binding(&txn, "design_assist", "gpt-4o").await;
+
+        let d = select_for_design_assist(&txn).await.unwrap();
+        assert_eq!(d.provider_id, p.id);
+        assert_eq!(d.model, "gpt-4o");
         txn.rollback().await.unwrap();
     }
 }

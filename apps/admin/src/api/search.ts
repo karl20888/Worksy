@@ -26,6 +26,15 @@ export interface DocumentHit {
   kind: 'doc' | 'folder'
 }
 
+export interface RepoHit {
+  id: number
+  project_id: number
+  project_key: string
+  slug: string
+  name: string
+  description: string | null
+}
+
 export interface UserHit {
   id: number
   username: string
@@ -38,6 +47,7 @@ export interface SearchHits {
   projects: ProjectHit[]
   work_items: WorkItemHit[]
   documents: DocumentHit[]
+  repos: RepoHit[]
   users: UserHit[]
   total: number
 }
@@ -49,7 +59,7 @@ export async function globalSearch(q: string, limit = 8): Promise<SearchHits> {
 
 /** 把扁平结果展开成线性的可键盘导航列表 */
 export interface HitRow {
-  kind: 'project' | 'work_item' | 'document' | 'user'
+  kind: 'project' | 'work_item' | 'document' | 'repo' | 'user'
   id: string // 唯一 key
   /** 跳转目标 vue-router 路径 */
   to: string
@@ -107,6 +117,17 @@ export function flattenHits(hits: SearchHits): HitRow[] {
       subtitle: `${d.kind === 'folder' ? '目录' : '文档'} · ${d.project_key}`,
       badge: d.project_key,
       iconEmoji: d.kind === 'folder' ? '📂' : '📄',
+    })
+  }
+  for (const r of hits.repos) {
+    rows.push({
+      kind: 'repo',
+      id: `r-${r.id}`,
+      to: `/projects/${r.project_id}/code/${r.id}`,
+      title: r.name,
+      subtitle: r.description || `仓库 · ${r.slug}`,
+      badge: r.project_key,
+      iconEmoji: '📦',
     })
   }
   for (const u of hits.users) {

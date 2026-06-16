@@ -8,6 +8,7 @@ import {
   type PublicUser,
   type RegisterPayload,
 } from '@/api/auth'
+import { clearDesignAiSeed } from '@/api/designAiSeed'
 
 const TOKEN_KEY = 'worksy_token'
 
@@ -49,6 +50,7 @@ export const useAuthStore = defineStore('auth', () => {
   function logout() {
     setToken(null)
     user.value = null
+    clearDesignAiSeed() // 同时清掉注入到共享 localStorage 的设计 AI JWT 凭据，与 worksy_token 同生命周期
   }
 
   return {

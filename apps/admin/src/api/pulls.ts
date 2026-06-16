@@ -1,9 +1,36 @@
 import client from './client'
 import type { AxiosError } from 'axios'
-import type { FileDiff, CommitItem } from './repos'
+import type { FileDiff, CommitItem, ResolvedUser } from './repos'
 
 export type PrStatus = 'open' | 'merged' | 'closed'
 export type ReviewState = 'approved' | 'changes_requested' | 'commented'
+
+/** PR 状态中文（PrList/PrDetail 共用） */
+export const PR_STATUS_LABEL: Record<PrStatus, string> = {
+  open: '进行中',
+  merged: '已合并',
+  closed: '已关闭',
+}
+/** 审批态中文 */
+export const REVIEW_STATE_LABEL: Record<string, string> = {
+  approved: '已批准',
+  changes_requested: '请求修改',
+  commented: '已评论',
+}
+/** PR 状态语义色（open 绿 / merged 紫 / closed 灰） */
+export function prStatusColor(s: PrStatus): string {
+  return s === 'open'
+    ? 'text-emerald-600'
+    : s === 'merged'
+      ? 'text-violet-600'
+      : 'text-[var(--color-text-faint)]'
+}
+
+export interface ReviewCounts {
+  approved: number
+  changes_requested: number
+  commented: number
+}
 
 export interface PrListItem {
   id: number
@@ -16,6 +43,8 @@ export interface PrListItem {
   work_item_id: number | null
   created_at: string
   updated_at: string
+  review_summary: ReviewCounts
+  commit_count: number | null
 }
 
 export interface PrListResponse {
@@ -29,6 +58,7 @@ export interface ReviewSummaryItem {
   reviewer_id: number
   state: ReviewState
   created_at: string
+  reviewer_user: ResolvedUser | null
 }
 
 export interface PrComment {
@@ -38,7 +68,9 @@ export interface PrComment {
   line_number: number | null
   commit_sha: string | null
   body: string
+  resolved: boolean
   created_at: string
+  author_user: ResolvedUser | null
 }
 
 export interface PrDetail {
@@ -61,6 +93,7 @@ export interface PrDetail {
   updated_at: string
   reviews: ReviewSummaryItem[]
   overview_comments: PrComment[]
+  author_user: ResolvedUser | null
 }
 
 export interface CreatePrPayload {
@@ -132,6 +165,14 @@ export async function createComment(
   return data
 }
 
+/** 切换行内评论的已解决标记 */
+export async function setCommentResolved(commentId: number, resolved: boolean): Promise<PrComment> {
+  const { data } = await client.patch<PrComment>(`/pr-comments/${commentId}`, { resolved })
+  return data
+}
+
+export type MergeStrategy = 'merge' | 'squash'
+
 export interface MergeResult {
   status: 'merged'
   merge_commit_sha: string
@@ -143,10 +184,14 @@ export interface MergeConflictError {
   files: string[]
 }
 
-/** 合并 PR。冲突时抛 { kind:'conflict', files } 供调用方弹专门对话框。 */
-export async function mergePull(prId: number): Promise<MergeResult> {
+/** 合并 PR。冲突时抛 { kind:'conflict', files } 供调用方弹专门对话框。strategy 默认 merge。 */
+export async function mergePull(prId: number, strategy: MergeStrategy = 'merge'): Promise<MergeResult> {
   try {
-    const { data } = await client.post<MergeResult>(`/pulls/${prId}/merge`)
+    const { data } = await client.post<MergeResult>(
+      `/pulls/${prId}/merge`,
+      undefined,
+      strategy === 'squash' ? { params: { strategy: 'squash' } } : undefined,
+    )
     return data
   } catch (e) {
     const err = e as AxiosError<{ code?: string; details?: { conflict_files?: string[] } }>

@@ -25,6 +25,7 @@ watch(
 const TAB_ALIAS: Record<string, string> = {
   'project-test-case-detail': 'project-test-cases',
   'project-drawing-detail': 'project-drawings',
+  'project-design-detail': 'project-designs',
   'project-repo-detail': 'project-code',
 }
 
@@ -42,6 +43,7 @@ const TAB_ITEMS = computed(() => {
     { value: 'project-gantt',        label: '甘特' },
     { value: 'project-docs',         label: '文档' },
     { value: 'project-drawings',     label: '画板' },
+    { value: 'project-designs',      label: '设计' },
     { value: 'project-code',         label: '代码' },
     { value: 'project-members',      label: '成员' },
     { value: 'project-activity',     label: '动态' },
@@ -102,7 +104,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div class="flex flex-col gap-3 h-full min-h-0">
     <div
       v-if="store.loading && !store.current"
       class="inline-flex items-center gap-1.5 text-sm text-[var(--color-text-muted)] py-6"
@@ -135,7 +137,8 @@ onBeforeUnmount(() => {
 
       <UiTabs :model-value="activeTab" :items="TAB_ITEMS" @update:model-value="onTabChange" />
 
-      <div class="min-h-[200px]">
+      <!-- 内容区：填满剩余高度并自身滚动，使项目头+tabs 固定、详情页(设计/画板)可用 h-full 精确占满视口 -->
+      <div class="flex-1 min-h-0 overflow-y-auto">
         <router-view />
       </div>
     </template>

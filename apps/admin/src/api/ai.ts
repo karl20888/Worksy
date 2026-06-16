@@ -147,3 +147,49 @@ export async function streamBreakdown(
     if (!(e instanceof StreamClosed)) throw e // 正常关流静默返回
   }
 }
+
+export interface PrSummaryHandlers {
+  onDelta: (text: string) => void
+  onDone: () => void
+  onError: (message: string) => void
+}
+
+/** 发起 PR AI 摘要，SSE 回流 delta(摘要片段)/done/error。 */
+export async function streamPrSummary(
+  prId: number,
+  handlers: PrSummaryHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const auth = useAuthStore()
+  try {
+    await fetchEventSource(`/api/pulls/${prId}/ai-summary`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${auth.token}` },
+      signal,
+      openWhenHidden: true,
+      async onopen(res) {
+        if (res.status === 401) {
+          location.replace('/auth/login')
+          throw new Error('登录已过期，请重新登录')
+        }
+        if (!res.ok) throw new Error(`请求失败 (HTTP ${res.status})`)
+      },
+      onmessage(msg) {
+        if (msg.event === 'delta') handlers.onDelta(msg.data)
+        else if (msg.event === 'done') handlers.onDone()
+        else if (msg.event === 'error') handlers.onError(msg.data)
+      },
+      onclose() {
+        throw new StreamClosed()
+      },
+      onerror(err) {
+        if (!(err instanceof StreamClosed)) {
+          handlers.onError(err instanceof Error ? err.message : '连接中断，请重试')
+        }
+        throw err
+      },
+    })
+  } catch (e) {
+    if (!(e instanceof StreamClosed)) throw e
+  }
+}

@@ -4,10 +4,11 @@
 // - 每个槽位最多 1 条激活配置（后端 partial unique index + 保存时自动停用旧配置兜底）
 // - 卡片内：选供应商 → 选/输入模型 → 温度滑杆 → max_tokens → 保存；没有「新增」按钮
 import { onMounted, reactive, ref } from 'vue'
-import { Boxes, Save } from 'lucide-vue-next'
-import { UiButton, UiInput, UiCard, UiBadge, UiSelect, toast, type SelectOption } from '@/ui'
+import { Boxes, Save, Trash2 } from 'lucide-vue-next'
+import { UiButton, UiInput, UiCard, UiBadge, UiSelect, toast, confirmDialog, type SelectOption } from '@/ui'
+import { errMsg } from '@/api/client'
 import {
-  listProviders, listModels, createModel, updateModel, getProviderModels,
+  listProviders, listModels, createModel, updateModel, deleteModel, getProviderModels,
   type LlmProvider, type ModelConfig,
 } from '@/api/llmAdmin'
 
@@ -27,6 +28,16 @@ const TASK_SLOTS: SlotMeta[] = [
     key: 'work_item_breakdown',
     title: '需求拆解',
     desc: 'Story 详情「AI 拆解」：把用户故事流式拆成 Task / Bug 子任务清单',
+  },
+  {
+    key: 'pr_summary',
+    title: 'PR 评审摘要',
+    desc: 'PR 详情「AI 摘要」：根据标题/描述/代码 diff 流式产出变更摘要 + 风险 + 评审建议',
+  },
+  {
+    key: 'design_assist',
+    title: '设计 AI 助手',
+    desc: 'OpenPencil 设计画布「AI 助手」：对话式生成/修改高保真 UI（经 Worksy LLM 代理，真实 key 不出后端）',
   },
 ]
 
@@ -159,6 +170,33 @@ async function save(slot: SlotMeta) {
   }
 }
 
+/** 清除该槽位的模型绑定（彻底删除配置行，区别于「停用」）。 */
+async function onClear(slot: SlotMeta) {
+  const cur = currentOf(slot.key)
+  if (!cur) return
+  const ok = await confirmDialog({
+    title: '清除绑定',
+    message: `确定清除「${slot.title}」的模型绑定？该功能将回到「未配置」状态（如只想临时关闭，去掉「启用」勾选再保存即可）。`,
+    confirmText: '清除',
+    type: 'danger',
+  })
+  if (!ok) return
+  const s = slots[slot.key]
+  s.saving = true
+  try {
+    await deleteModel(cur.id)
+    toast.success(`「${slot.title}」绑定已清除`)
+    await load()
+    // 重置该槽位草稿为初始态
+    s.draft = { provider_id: null, model_name: '', temperature: 0.7, max_tokens: 2048, is_active: true }
+    s.models = []
+  } catch (e) {
+    toast.error(errMsg(e, '清除失败'))
+  } finally {
+    s.saving = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -255,20 +293,32 @@ onMounted(load)
             <UiInput v-model="slots[slot.key].draft.max_tokens" type="number" placeholder="2048" />
           </div>
 
-          <!-- 底部：启用 + 保存 -->
+          <!-- 底部：启用 + 清除 + 保存 -->
           <div class="flex items-center justify-between pt-2 border-t border-dashed border-[var(--color-border)]">
             <label class="flex items-center gap-2 text-sm text-[var(--color-text)]">
               <input v-model="slots[slot.key].draft.is_active" type="checkbox" /> 启用
             </label>
-            <UiButton
-              variant="primary"
-              size="sm"
-              :loading="slots[slot.key].saving"
-              :disabled="!isDirty(slot.key)"
-              @click="save(slot)"
-            >
-              <Save :size="14" /> 保存
-            </UiButton>
+            <div class="flex items-center gap-2">
+              <UiButton
+                v-if="currentOf(slot.key)"
+                variant="ghost"
+                size="sm"
+                class="!text-[var(--color-danger)]"
+                :disabled="slots[slot.key].saving"
+                @click="onClear(slot)"
+              >
+                <Trash2 :size="14" /> 清除
+              </UiButton>
+              <UiButton
+                variant="primary"
+                size="sm"
+                :loading="slots[slot.key].saving"
+                :disabled="!isDirty(slot.key)"
+                @click="save(slot)"
+              >
+                <Save :size="14" /> 保存
+              </UiButton>
+            </div>
           </div>
         </div>
       </UiCard>

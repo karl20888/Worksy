@@ -11,12 +11,29 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 working/
 ├── backend/         Rust + Axum + SeaORM + PostgreSQL
 ├── apps/admin/      Vue 3 + Vite + reka-ui/Tailwind v4 管理后台（@/ui 自封装）
+├── apps/excalidraw/ 画板编辑器子应用（React + Vite，dev 跑 :5274，被 admin 代理 /excalidraw）
 └── docker-compose.yml  本地 PostgreSQL (端口 5434)
 ```
 
 完整设计计划：`/home/karl/.claude/plans/bug-toasty-iverson.md`
 
 ## 常用命令
+
+> **本地开发栈共 4 个进程**：PostgreSQL(5434) + backend(18090) + admin(5273) + **excalidraw 画板(5274)**。
+> 强烈建议用一键脚本拉起，免得漏掉某个——尤其画板子应用，漏了它画板就报 500、整块"失效"。
+
+### 一键启停（推荐）
+
+```bash
+./scripts/start-services.sh          # 起全栈（PG + backend + admin + excalidraw）
+./scripts/start-services.sh status   # 看 4 端口 + 健康探测
+./scripts/start-services.sh restart  # 改完代码重启（按需 cargo build）
+./scripts/start-services.sh stop     # 停（PG 默认保留）
+./scripts/start-services.sh logs excalidraw   # tail 画板日志（backend / admin / all 同理）
+./scripts/start-services.sh check    # 启动前体检（依赖 / 端口 / 二进制）
+```
+
+也可按下面分节手动单独启动，但需自己保证这 4 个进程都在跑。
 
 ### 数据库
 
@@ -32,7 +49,7 @@ docker compose down -v          # 停止并清数据卷（销毁所有数据）
 cd backend
 cp .env.example .env            # 首次准备环境变量（默认对齐 docker-compose）
 cargo check                     # 快速语法/类型检查
-cargo run                       # 开发服务器 http://127.0.0.1:8080
+cargo run                       # 开发服务器（默认 :8080；本项目 .env 设 PORT=18090，与 vite 代理对齐）
 cargo build --release           # 生产构建
 
 RUST_LOG=worksy_backend=debug,sea_orm=warn cargo run   # 业务 debug
@@ -43,13 +60,27 @@ RUST_LOG=worksy_backend=debug,sea_orm=warn cargo run   # 业务 debug
 ```bash
 cd apps/admin
 pnpm install                    # 装依赖（首次）
-pnpm dev                        # 开发服务器 http://localhost:5173
+pnpm dev                        # 开发服务器 http://localhost:5273
 pnpm type-check                 # vue-tsc 类型检查
 pnpm build                      # 生产构建（输出 dist/）
 pnpm lint                       # ESLint 检查
 ```
 
-Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前后端各跑各端口即可联调。
+Vite 已配置 `/api/*` 代理到 `localhost:18090`（后端，含 SSE 长连接）、`/excalidraw` 代理到 `localhost:5274`（画板子应用），前后端各跑各端口即可联调。
+
+### Excalidraw 画板子应用
+
+画板（项目空间 `code`/`drawings` 里的编辑器）是个**独立的 React + Vite 子应用** `apps/excalidraw`，dev 跑在 **5274**（`vite.config.ts` strictPort）。admin 的 vite 把 `/excalidraw` 代理过去，`DrawingDetail.vue` 用 `<iframe src="/excalidraw/index.html?id=&token=">` 嵌入。
+
+```bash
+cd apps/excalidraw
+pnpm install                    # 装依赖（首次）
+pnpm dev                        # 开发服务器 :5274（predev 自动复制字体/语言包到 public，自托管不依赖外网 CDN）
+pnpm build                      # 生产构建（输出 dist/）
+```
+
+> ⚠️ **漏启动它，画板必失效**：admin 代理 `/excalidraw` 连不上 5274 → 返回 **HTTP 500**，前端表现为"画板功能失效"。一键脚本 `start-services.sh` 已含它；手动启动务必记得这"第 4 个进程"。
+> 生产单端口（`--prod`）下画板需 backend 托管 `apps/excalidraw/dist`——`build-prod.sh` 会产出该 dist，但 backend 目前只用 `STATIC_DIR` 托管 admin dist、尚未挂 `/excalidraw`，故 prod 模式画板暂不可用（待后续补后端路由）。
 
 ## Demo 账号
 
@@ -84,7 +115,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `db.rs` — SeaORM `DatabaseConnection` 池
 - `state.rs` — `AppState { db, config, notifier }`，注入所有 handler
 - `error.rs` — 统一 `ApiError → IntoResponse`：`{ code, message, details }` JSON
-- `bootstrap.rs` — 启动时建 27 张表（实体 create_table + PR/git 迁移）+ 种子 + 上传目录
+- `bootstrap.rs` — 启动时建 32 张表（实体 create_table + PR/git 迁移）+ 种子 + 上传目录
 - `services/notify.rs` — `NotifyDispatcher`（DB 入库 + 出站邮件 + 内存 broadcast 三合一）
 - `workers/mailer.rs` — Tokio 后台扫表 + lettre SMTP + 指数退避
 
@@ -96,7 +127,7 @@ Vite 已配置 `/api/*` 代理到 `localhost:8080`（含 SSE 长连接），前�
 - `auth/` — `jwt.rs` + `password.rs` + `middleware.rs`（`CurrentUser` 提取器）+ `project_role.rs`（成员/角色门槛）
 - `utils/` — 通用工具（`time::now()` 默认 Asia/Shanghai 时区）
 
-**已实现实体（27 张表，一表一文件）**：
+**已实现实体（32 张表，一表一文件）**：
 
 核心（M0~M5）：
 - `organizations` — 多租户预留（MVP 仅 1 条）
@@ -132,6 +163,17 @@ AI 能力（iter/8~9，v0.5.0~v0.6.0）：
 系统配置（iter/10~11，v0.7.0）：
 - `system_settings` — 通用 KV（org 内 key 唯一 + 白名单校验）；现有键：`ai_rate_limit_per_minute`（AI 限流）、`registration_enabled`（注册开关）
 
+Git 增强（iter/12~17，v0.8.0，对标 GitHub/GitLab/Gitee）：
+- `branch_protection_rules` — 分支保护规则（PR 合并门禁）
+- `releases` — 版本发布（关联 tag + Markdown 说明 + 预发布标记 + 产物附件复用 attachments）
+- `repo_watchers` — 仓库订阅（复合主键 `(repo_id, user_id)`，PR/Release 通知 watchers）
+
+设计（iter/18，v1.0.0）：
+- `designs` — 内置 OpenPencil 高保真设计稿（`content_json` 落库 + 缩略图回写）
+
+引用（iter/19，v1.0.0）：
+- `entity_references` — 统一 @ 引用索引（多态 source→target，token `[label](worksy:type:id)`，双向反查 + 被引用通知）
+
 **主要接口（前缀 `/api`）**：
 
 | 模块 | 路径 |
@@ -160,6 +202,9 @@ AI 能力（iter/8~9，v0.5.0~v0.6.0）：
 | LLM Admin | `GET/POST /llm/providers`、`PATCH/DELETE /llm/providers/:id`、`POST /llm/providers/:id/test`（免填模型探活）、`GET /llm/providers/:id/models`（拉模型列表）、`GET/POST /llm/models`、`PATCH/DELETE /llm/models/:id`（均 super_admin） |
 | Audit | `GET /audit-logs`（操作审计，按 actor/action/target 过滤） |
 | Dashboard | `GET /dashboard/{overview,gantt,burndown,bug-trend,velocity}`（带 scope/iteration_id/project_id 参数） |
+| Designs | `GET/POST /projects/:id/designs`、`GET/PATCH/DELETE /designs/:id`、`POST/GET /designs/:id/thumbnail`（内置 OpenPencil 设计稿 + 缩略图） |
+| References | `GET /projects/:id/mention-search`、`GET /references/resolve`、`GET /references/backlinks`（统一 @ 引用：搜索 / 批量解析 / 反链） |
+| AI Proxy | `GET /ai/design-config`、`POST /ai/llm-proxy/*`（设计 AI 透明双协议 LLM 代理网关，配置注入 + 砸 BYO-key） |
 | Health | `GET /health` |
 
 ### Admin Dashboard
@@ -174,7 +219,7 @@ AI 能力（iter/8~9，v0.5.0~v0.6.0）：
 **关键视图**：
 - 工作台 `/` — 三大数字 + 分配给我（未完成）+ 最近通知
 - 项目 `/projects` — 项目卡片列表 + 新建对话框
-- 项目空间 `/projects/:id/{overview,board,list,iterations,test-cases,docs,drawings,code,gantt,members,activity}` — 11 Tab（含代码托管 / 画板 / 测试用例 / 审计活动）
+- 项目空间 `/projects/:id/{overview,board,list,iterations,test-cases,docs,designs,drawings,code,gantt,members,activity}` — 12 Tab（含代码托管 / 设计 / 画板 / 测试用例 / 审计活动）
 - 老板驾驶舱 `/dashboard/{overview,gantt,burndown}` — 跨项目卡片 + 全公司/我经办甘特 + 燃尽与 Bug 趋势
 - 系统配置 `/settings/{llm-providers,llm-models,system,users}` — 超管侧栏一级菜单+二级四项：供应商管理 / 模型配置（槽位卡片）/ 参数设置（AI 限流 + 注册开关）/ 用户管理（启停·调角·重置密码·新建）
 - 个人设置 `/settings/profile` — 所有用户：头像上传 / 资料编辑 / 自助改密（顶栏头像下拉进入）
@@ -212,6 +257,8 @@ AI 能力（iter/8~9，v0.5.0~v0.6.0）：
 > - ✅ **v0.5.0**（iter/8）— AI 工作项起草（SSE 流式）+ LLM 供应商/模型配置管理
 > - ✅ **v0.6.0**（iter/9）— AI 需求拆解（Story→子任务流式拆解+批量创建）+ 系统配置中心（侧栏二级菜单/槽位式模型配置，对齐 amis-ai）
 > - ✅ **v0.7.0**（iter/10~11）— AI 限流可配置（system_settings KV）+ 上线就绪：账号生命周期（用户管理/自助改密/头像/注册开关）+ 安全收口（CORS 白名单/SVG-XSS CSP/JWT 弱密钥拒启）+ 部署备份文档
+> - ✅ **v0.8.0**（iter/12~17）— 内置 Git Server 对标 GitHub/GitLab/Gitee：UI 可达性收口 + 门面浏览（README/clone/blame/文件历史/行锚点/代码查找）+ PR 改造 + 分支保护治理 + 差异化（compare/导入外部仓库/PR AI 摘要）+ 便利（Release 发布/仓库 watch/单仓代码搜索）
+> - ✅ **v1.0.0**（iter/18~19）— 首个正式版：内置 OpenPencil 高保真 AI 设计工具（设计 Tab + 透明双协议 LLM 代理网关 + 持久化桥）+ 文档资料库（多类型文件上传/在线预览）+ 统一 @ 引用系统（需求/任务/Bug/文档/画板/设计/代码/人用 @ 串联，引用索引 + 双向反链 + 被引用通知）
 
 ## MVP 显式不做
 

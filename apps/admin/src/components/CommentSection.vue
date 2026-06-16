@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { toast, confirmDialog } from '@/ui'
 import { MessageCircle, Pencil, Trash2 } from 'lucide-vue-next'
 import {
@@ -14,12 +14,15 @@ import {
   createComment,
   deleteComment,
   listComments,
-  renderCommentHtml,
   updateComment,
   type Comment,
   type CommentTargetType,
 } from '@/api/comments'
 import { UiAvatar, UiButton, UiTextarea } from '@/ui'
+import { useMentionSuggest } from '@/composables/useMentionSuggest'
+import ReferencePicker from '@/components/rich/ReferencePicker.vue'
+import CommentBody from '@/components/CommentBody.vue'
+import type { MentionItem } from '@/api/references'
 
 const props = defineProps<{
   targetType: CommentTargetType
@@ -38,23 +41,10 @@ const inputEl = ref<HTMLTextAreaElement | null>(null)
 const editingId = ref<number | null>(null)
 const editingContent = ref('')
 
+// 统一 @ 引用：搜人 + 内容
+const suggest = useMentionSuggest()
 const showMention = ref(false)
-const mentionQuery = ref('')
-const mentionCursor = ref(0)
 const mentionAnchor = ref<{ start: number; end: number; el: HTMLTextAreaElement } | null>(null)
-
-const candidates = computed(() => {
-  const members = project.members
-  const q = mentionQuery.value.toLowerCase()
-  if (!q) return members.slice(0, 6)
-  return members
-    .filter(
-      (m) =>
-        m.username.toLowerCase().includes(q) ||
-        m.display_name.toLowerCase().includes(q),
-    )
-    .slice(0, 6)
-})
 
 async function refresh() {
   if (!props.targetId) {
@@ -146,14 +136,14 @@ function checkMentionTrigger(textarea: HTMLTextAreaElement) {
         return
       }
       const tail = value.slice(i + 1, cursor)
-      if (!/^[A-Za-z0-9_-]*$/.test(tail)) {
+      // 允许 @ 后接「类型前缀:关键词」（如 @doc:登录）；普通字符也放行
+      if (!/^[A-Za-z0-9_一-龥:.\-/]*$/.test(tail)) {
         closeMentionDropdown()
         return
       }
-      mentionQuery.value = tail
       mentionAnchor.value = { start: i, end: cursor, el: textarea }
-      mentionCursor.value = 0
-      showMention.value = candidates.value.length > 0
+      showMention.value = true
+      if (project.current) suggest.run(project.current.id, tail)
       return
     }
     if (/\s/.test(c)) break
@@ -164,26 +154,29 @@ function checkMentionTrigger(textarea: HTMLTextAreaElement) {
 
 function closeMentionDropdown() {
   showMention.value = false
-  mentionQuery.value = ''
   mentionAnchor.value = null
+  suggest.reset()
 }
 
 function onInputBlur() {
   setTimeout(closeMentionDropdown, 150)
 }
 
-function insertMention(username: string) {
+/** 选中候选：user → @username；内容 → [label](token) */
+function onPick(item: MentionItem) {
   const anchor = mentionAnchor.value
   if (!anchor) return
   const el = anchor.el
   const before = el.value.slice(0, anchor.start)
   const after = el.value.slice(anchor.end)
-  const newValue = `${before}@${username} ${after}`
+  const token =
+    item.kind === 'user' ? `@${item.username} ` : `[${item.label}](${item.token}) `
+  const newValue = `${before}${token}${after}`
   el.value = newValue
   if (el === inputEl.value) {
     input.value = newValue
   }
-  const newCursor = (`${before}@${username} `).length
+  const newCursor = (before + token).length
   nextTick(() => {
     el.focus()
     el.setSelectionRange(newCursor, newCursor)
@@ -206,15 +199,14 @@ function onKeydownInput(e: KeyboardEvent) {
   }
   if (e.key === 'ArrowDown') {
     e.preventDefault()
-    mentionCursor.value = (mentionCursor.value + 1) % Math.max(candidates.value.length, 1)
+    suggest.move(1)
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
-    mentionCursor.value = (mentionCursor.value - 1 + candidates.value.length) % Math.max(candidates.value.length, 1)
+    suggest.move(-1)
   } else if (e.key === 'Enter' || e.key === 'Tab') {
-    const target = candidates.value[mentionCursor.value]
-    if (target) {
+    if (suggest.active.value) {
       e.preventDefault()
-      insertMention(target.username)
+      onPick(suggest.active.value)
     }
   } else if (e.key === 'Escape') {
     e.preventDefault()
@@ -271,18 +263,13 @@ function onKeydownInput(e: KeyboardEvent) {
           </div>
 
           <div v-if="editingId === c.id" class="flex flex-col gap-1.5">
-            <UiTextarea v-model="editingContent" :rows="3" autosize placeholder="使用 @用户名 提及他人" />
+            <UiTextarea v-model="editingContent" :rows="3" autosize placeholder="使用 @用户名 提及他人 · @ 也可引用需求/文档" />
             <div class="flex justify-end gap-1.5">
               <UiButton variant="secondary" size="sm" @click="cancelEdit">取消</UiButton>
               <UiButton variant="primary" size="sm" @click="saveEdit(c)">保存</UiButton>
             </div>
           </div>
-          <!-- eslint-disable-next-line vue/no-v-html -->
-          <div
-            v-else
-            class="text-sm leading-relaxed text-[var(--color-text)] whitespace-pre-wrap break-words comment-html"
-            v-html="renderCommentHtml(c.content)"
-          />
+          <CommentBody v-else :content="c.content" />
         </div>
       </div>
     </div>
@@ -299,7 +286,7 @@ function onKeydownInput(e: KeyboardEvent) {
                      border border-[var(--color-border)] bg-[var(--color-surface-soft)] text-sm text-[var(--color-text)]
                      placeholder:text-[var(--color-text-faint)]
                      focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
-              placeholder="发表评论… 支持 @ 提及成员，⌘+Enter 快速发布"
+              placeholder="发表评论… @ 提及成员或引用需求/文档/画板，⌘+Enter 快速发布"
               rows="3"
               @input="onInputEvent"
               @click="(e) => checkMentionTrigger(e.target as HTMLTextAreaElement)"
@@ -312,31 +299,24 @@ function onKeydownInput(e: KeyboardEvent) {
               side="bottom"
               align="start"
               :side-offset="4"
-              class="z-[100] min-w-[240px] max-w-[320px] p-1
-                     bg-[var(--color-surface)] border border-[var(--color-border)] rounded-md shadow-[var(--shadow)]"
+              class="z-[100]"
               @open-auto-focus.prevent
               @close-auto-focus.prevent
               @interact-outside.prevent
             >
-              <button
-                v-for="(m, idx) in candidates"
-                :key="m.user_id"
-                type="button"
-                class="flex items-center gap-2 w-full text-left px-2 py-1.5 rounded text-[13px] cursor-pointer transition-colors"
-                :class="idx === mentionCursor && 'bg-[var(--color-primary-soft)]'"
-                @mousedown.prevent="insertMention(m.username)"
-                @mouseenter="mentionCursor = idx"
-              >
-                <UiAvatar :name="m.display_name" :src="m.avatar_url" :size="22" />
-                <span class="font-medium text-[var(--color-text)]">{{ m.display_name }}</span>
-                <span class="text-[11px] text-[var(--color-text-faint)]">@{{ m.username }}</span>
-              </button>
+              <ReferencePicker
+                :groups="suggest.groups.value"
+                :active-uid="suggest.activeUid.value"
+                :loading="suggest.loading.value"
+                @pick="onPick"
+                @hover="suggest.hover"
+              />
             </PopoverContent>
           </PopoverPortal>
         </PopoverRoot>
         <div class="flex items-center justify-between mt-1.5 text-xs">
           <span class="text-[var(--color-text-faint)]">
-            支持 <span class="kbd">@</span> 提及 · <span class="kbd">⌘↵</span> 发布
+            支持 <span class="kbd">@</span> 提及/引用 · <span class="kbd">⌘↵</span> 发布
           </span>
           <UiButton
             variant="primary"
@@ -352,13 +332,3 @@ function onKeydownInput(e: KeyboardEvent) {
     </div>
   </div>
 </template>
-
-<style scoped>
-.comment-html :deep(.mention) {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-weight: 600;
-}
-</style>

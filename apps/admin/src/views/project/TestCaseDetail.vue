@@ -6,14 +6,18 @@ import {
   Pencil,
   Archive,
   RotateCcw,
+  Trash2,
   Loader2,
 } from 'lucide-vue-next'
 import { toast, confirmDialog, UiButton } from '@/ui'
+import { errMsg } from '@/api/client'
 import { StepEditor, TestCaseDialog } from '@/components/test'
 import WorkItemDialog from '@/components/WorkItemDialog.vue'
+import { useProjectStore } from '@/stores/project'
 import {
   archiveTestCase,
   approveReview,
+  deleteTestCase,
   getTestCase,
   listTestCaseBugs,
   reactivateTestCase,
@@ -29,6 +33,7 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const projectStore = useProjectStore()
 const projectId = computed(() => Number(route.params.id))
 const tcId = computed(() => Number(route.params.tcId))
 
@@ -130,6 +135,24 @@ async function onApproveReview() {
   }
 }
 
+async function onDelete() {
+  if (!tc.value) return
+  const ok = await confirmDialog({
+    title: '删除用例',
+    message: `确定永久删除用例「${tc.value.key} ${tc.value.title}」？此操作不可恢复（如只想暂时隐藏，请用「归档」）。`,
+    confirmText: '永久删除',
+    type: 'danger',
+  })
+  if (!ok) return
+  try {
+    await deleteTestCase(tc.value.id)
+    toast.success('用例已删除')
+    router.push({ name: 'project-test-cases', params: { id: projectId.value } })
+  } catch (e) {
+    toast.error(errMsg(e, '删除失败（仅 owner/pm 可删除）'))
+  }
+}
+
 function onCreateBug() {
   showBugDialog.value = true
 }
@@ -217,6 +240,15 @@ void router
           </UiButton>
           <UiButton variant="ghost" size="sm" @click="editingDialog = true">
             <Pencil :size="14" /> 编辑
+          </UiButton>
+          <UiButton
+            v-if="projectStore.canManage"
+            variant="ghost"
+            size="sm"
+            class="!text-[var(--color-danger)]"
+            @click="onDelete"
+          >
+            <Trash2 :size="14" /> 删除
           </UiButton>
         </div>
       </div>

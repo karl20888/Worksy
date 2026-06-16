@@ -14,6 +14,7 @@ import {
   type DrawingRevisionListItem,
 } from '@/api/drawings'
 import { useAuthStore } from '@/stores/auth'
+import ReferenceBacklinks from '@/components/ReferenceBacklinks.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -104,7 +105,7 @@ function rename() {
   <div v-if="loading && !drawing" class="p-6 text-[var(--color-text-muted)]">
     <Loader2 class="inline-block animate-spin" :size="16" /> 加载中…
   </div>
-  <div v-else-if="drawing" class="flex flex-col h-[calc(100vh-120px)]">
+  <div v-else-if="drawing" class="flex flex-col h-full min-h-0">
     <!-- Header -->
     <div
       class="flex items-center gap-3 p-4 border-b border-[var(--color-border)] bg-[var(--color-surface)]"
@@ -170,6 +171,8 @@ function rename() {
         >
           恢复编辑当前版本
         </UiButton>
+
+        <ReferenceBacklinks target-type="drawing" :target-id="drwId" class="mt-4" />
       </aside>
     </div>
 

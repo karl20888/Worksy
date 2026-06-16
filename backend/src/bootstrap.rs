@@ -106,6 +106,22 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
     ON pr_comments(pr_id, created_at) WHERE deleted_at IS NULL"#,
     r#"CREATE INDEX IF NOT EXISTS pr_comments_pr_file_idx
     ON pr_comments(pr_id, file_path) WHERE file_path IS NOT NULL AND deleted_at IS NULL"#,
+    // iter/15：分支保护规则（仓库级，精确分支名）
+    r#"CREATE TABLE IF NOT EXISTS branch_protection_rules (
+    id                 BIGSERIAL    PRIMARY KEY,
+    org_id             BIGINT       NOT NULL DEFAULT 1,
+    repo_id            BIGINT       NOT NULL REFERENCES repositories(id),
+    branch             VARCHAR(255) NOT NULL,
+    require_pr         BOOLEAN      NOT NULL DEFAULT FALSE,
+    no_force_push      BOOLEAN      NOT NULL DEFAULT TRUE,
+    no_delete          BOOLEAN      NOT NULL DEFAULT TRUE,
+    required_approvals INTEGER      NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ  NOT NULL,
+    updated_at         TIMESTAMPTZ  NOT NULL,
+    deleted_at         TIMESTAMPTZ
+)"#,
+    r#"CREATE UNIQUE INDEX IF NOT EXISTS branch_protection_repo_branch_uq
+    ON branch_protection_rules(repo_id, branch) WHERE deleted_at IS NULL"#,
 ];
 
 /// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，
@@ -148,6 +164,8 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         // ============ iter/1 产品文档 ============
         // projects 增加 next_requirement_seq（对齐 next_work_item_seq 模式）
         "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_requirement_seq BIGINT NOT NULL DEFAULT 1",
+        // iter/15：PR 行内评论 resolve 标记
+        "ALTER TABLE pr_comments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT FALSE",
 
         // requirements 主表
         r#"CREATE TABLE IF NOT EXISTS requirements (
@@ -392,6 +410,25 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         )"#,
         "CREATE INDEX IF NOT EXISTS drawing_links_target_idx ON drawing_links(target_type, target_id)",
 
+        // ============ 内置 OpenPencil 设计稿 ============
+        "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_design_seq BIGINT NOT NULL DEFAULT 1",
+
+        r#"CREATE TABLE IF NOT EXISTS designs (
+            id              BIGSERIAL PRIMARY KEY,
+            org_id          BIGINT       NOT NULL DEFAULT 1,
+            project_id      BIGINT       NOT NULL REFERENCES projects(id),
+            key             VARCHAR(64)  NOT NULL UNIQUE,
+            title           VARCHAR(255) NOT NULL DEFAULT '未命名设计',
+            content_json    JSONB        NOT NULL DEFAULT '{}'::jsonb,
+            thumbnail_path  VARCHAR(255),
+            author_id       BIGINT       NOT NULL REFERENCES users(id),
+            created_at      TIMESTAMPTZ  NOT NULL,
+            updated_at      TIMESTAMPTZ  NOT NULL,
+            deleted_at      TIMESTAMPTZ
+        )"#,
+        "CREATE INDEX IF NOT EXISTS designs_project_idx ON designs(project_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS designs_author_idx ON designs(author_id)",
+
         // ============ iter/7 内置 git server（M1：2 表）============
         r#"CREATE TABLE IF NOT EXISTS repositories (
             id              BIGSERIAL    PRIMARY KEY,
@@ -454,6 +491,58 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
            WHERE is_active AND deleted_at IS NULL"#,
         // ============ iter/10 系统参数（AI 限流等全局配置） ============
         "CREATE UNIQUE INDEX IF NOT EXISTS system_settings_org_key_uq ON system_settings(org_id, key)",
+
+        // ============ iter/17 便利补全：Release + 仓库 watch ============
+        // 发布（挂在 git tag 之上，产物附件复用 attachments target_type='release'）
+        r#"CREATE TABLE IF NOT EXISTS releases (
+            id             BIGSERIAL    PRIMARY KEY,
+            org_id         BIGINT       NOT NULL DEFAULT 1,
+            repo_id        BIGINT       NOT NULL REFERENCES repositories(id),
+            tag_name       VARCHAR(255) NOT NULL,
+            name           VARCHAR(255) NOT NULL,
+            body           TEXT,
+            is_prerelease  BOOLEAN      NOT NULL DEFAULT FALSE,
+            created_by     BIGINT       NOT NULL REFERENCES users(id),
+            created_at     TIMESTAMPTZ  NOT NULL,
+            updated_at     TIMESTAMPTZ  NOT NULL,
+            deleted_at     TIMESTAMPTZ
+        )"#,
+        "CREATE UNIQUE INDEX IF NOT EXISTS releases_repo_tag_uq ON releases(repo_id, tag_name) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS releases_repo_time_idx ON releases(repo_id, created_at DESC) WHERE deleted_at IS NULL",
+        // 仓库订阅（watch 整仓动态）
+        r#"CREATE TABLE IF NOT EXISTS repo_watchers (
+            repo_id     BIGINT      NOT NULL REFERENCES repositories(id),
+            user_id     BIGINT      NOT NULL REFERENCES users(id),
+            org_id      BIGINT      NOT NULL DEFAULT 1,
+            created_at  TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (repo_id, user_id)
+        )"#,
+        "CREATE INDEX IF NOT EXISTS repo_watchers_repo_idx ON repo_watchers(repo_id)",
+        "CREATE INDEX IF NOT EXISTS repo_watchers_user_idx ON repo_watchers(user_id)",
+
+        // ============ iter/18 文档资料库：文件节点（kind='file' + attachment_id 1:1 关联物理文件） ============
+        "ALTER TABLE documents ADD COLUMN IF NOT EXISTS attachment_id BIGINT",
+
+        // ============ iter/19 统一 @ 引用系统：引用边索引 ============
+        r#"CREATE TABLE IF NOT EXISTS entity_references (
+            id           BIGSERIAL    PRIMARY KEY,
+            org_id       BIGINT       NOT NULL DEFAULT 1,
+            project_id   BIGINT       NOT NULL REFERENCES projects(id),
+            source_type  VARCHAR(32)  NOT NULL,
+            source_id    BIGINT       NOT NULL,
+            target_type  VARCHAR(32)  NOT NULL,
+            target_id    BIGINT       NOT NULL,
+            target_ref   TEXT,
+            target_path  TEXT,
+            created_at   TIMESTAMPTZ  NOT NULL,
+            updated_at   TIMESTAMPTZ  NOT NULL,
+            deleted_at   TIMESTAMPTZ
+        )"#,
+        // 反链查询：谁引用了我
+        "CREATE INDEX IF NOT EXISTS entity_refs_target_idx ON entity_references(target_type, target_id) WHERE deleted_at IS NULL",
+        // 重建某 source 的引用集合（先删后插用）
+        "CREATE INDEX IF NOT EXISTS entity_refs_source_idx ON entity_references(source_type, source_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS entity_refs_project_idx ON entity_references(project_id) WHERE deleted_at IS NULL",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {
@@ -494,6 +583,8 @@ pub fn ensure_upload_dir(upload_dir: &str) -> anyhow::Result<()> {
     }
     let thumb_dir = std::path::PathBuf::from(upload_dir).join("drawing-thumbnails");
     std::fs::create_dir_all(&thumb_dir)?;
+    let design_thumb_dir = std::path::PathBuf::from(upload_dir).join("design-thumbnails");
+    std::fs::create_dir_all(&design_thumb_dir)?;
     // git 裸仓库根目录（与 storage/uploads 同卷管理）。
     // upload_dir 形如 "./storage/uploads"，其父目录下建 "repos"。
     let repos_root = Path::new(upload_dir)

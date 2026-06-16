@@ -52,6 +52,13 @@ pub struct ListPrQuery {
     pub page: Option<u64>,
 }
 
+#[derive(Debug, Serialize, Default)]
+pub struct ReviewCounts {
+    pub approved: usize,
+    pub changes_requested: usize,
+    pub commented: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct PrListItem {
     pub id: i64,
@@ -64,6 +71,10 @@ pub struct PrListItem {
     pub work_item_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
+    /// 审批计数（每审查人取最新态后聚合，由 handler enrich）
+    pub review_summary: ReviewCounts,
+    /// source 相对 target 的提交数（git2 计，异常 None）
+    pub commit_count: Option<usize>,
 }
 
 impl From<pull_request::Model> for PrListItem {
@@ -79,6 +90,8 @@ impl From<pull_request::Model> for PrListItem {
             work_item_id: m.work_item_id,
             created_at: m.created_at.to_rfc3339(),
             updated_at: m.updated_at.to_rfc3339(),
+            review_summary: ReviewCounts::default(),
+            commit_count: None,
         }
     }
 }
@@ -135,6 +148,8 @@ pub struct ReviewSummaryItem {
     pub reviewer_id: i64,
     pub state: String,
     pub created_at: String,
+    /// 解析后的审查人（由 handler enrich）。
+    pub reviewer_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 #[derive(Debug, Serialize)]
@@ -145,7 +160,10 @@ pub struct PrCommentView {
     pub line_number: Option<i32>,
     pub commit_sha: Option<String>,
     pub body: String,
+    pub resolved: bool,
     pub created_at: String,
+    /// 解析后的评论作者（由 handler enrich）。
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 impl From<pr_comment::Model> for PrCommentView {
@@ -157,7 +175,9 @@ impl From<pr_comment::Model> for PrCommentView {
             line_number: m.line_number,
             commit_sha: m.commit_sha,
             body: m.body,
+            resolved: m.resolved,
             created_at: m.created_at.to_rfc3339(),
+            author_user: None,
         }
     }
 }
@@ -183,6 +203,8 @@ pub struct PrDetail {
     pub updated_at: String,
     pub reviews: Vec<ReviewSummaryItem>,
     pub overview_comments: Vec<PrCommentView>,
+    /// 解析后的 PR 作者（由 handler enrich）。
+    pub author_user: Option<crate::services::git_identity::ResolvedUser>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,6 +228,7 @@ pub(crate) fn latest_review_per_reviewer(
                 reviewer_id,
                 state,
                 created_at,
+                reviewer_user: None,
             });
         }
     }
@@ -214,6 +237,11 @@ pub(crate) fn latest_review_per_reviewer(
 
 /// 对账判定：source 是否已并入 target（merge_base(target_tip, source_tip) == source_tip）。
 /// 任一分支不存在 / git2 异常 → false（保守不回填）。
+///
+/// ⚠️ squash 盲区：squash 合并走单父 commit，source tip 不进 target 历史，本判据恒为 false。
+/// 即 5.4.1「git 已推 ref 但 DB 落库失败」的自愈对 squash PR 不生效（仅 merge 策略享受）。
+/// 正常路径无害（merge_pull 事务内置 status=merged，已 merged 的 PR 不进 get_pull 回填）；
+/// 仅 update_ref_cas 成功后、事务提交前进程崩溃这一极窄窗口，squash PR 会卡 open——概率极低，暂接受。
 pub fn source_merged_into_target(disk_path: &str, target: &str, source: &str) -> bool {
     let repo = match git2::Repository::open(disk_path) {
         Ok(r) => r,
@@ -341,6 +369,21 @@ pub async fn get_pull(
         }
     }
 
+    // 身份映射：PR 作者 + 各审查人 + 各概览评论作者，批量解析成 Worksy 用户。
+    let mut reviews = reviews;
+    let mut overview_comments = overview_comments;
+    let mut ids: Vec<i64> = vec![pr.author_id];
+    ids.extend(reviews.iter().map(|r| r.reviewer_id));
+    ids.extend(overview_comments.iter().map(|c| c.author_id));
+    let umap = crate::services::git_identity::resolve_by_ids(&state.db, &ids).await?;
+    for r in reviews.iter_mut() {
+        r.reviewer_user = umap.get(&r.reviewer_id).cloned();
+    }
+    for c in overview_comments.iter_mut() {
+        c.author_user = umap.get(&c.author_id).cloned();
+    }
+    let author_user = umap.get(&pr.author_id).cloned();
+
     Ok(Json(PrDetail {
         id: pr.id,
         repo_id: pr.repo_id,
@@ -361,6 +404,7 @@ pub async fn get_pull(
         updated_at: pr.updated_at.to_rfc3339(),
         reviews,
         overview_comments,
+        author_user,
     }))
 }
 
@@ -450,11 +494,19 @@ pub async fn update_pull(
 /// POST /api/pulls/:id/merge
 /// 门槛 = status=="open" && 操作者 ROLE_OWNER/PM/DEV+（super_admin 由 ensure_role_in 放行）。
 /// pr_reviews 不参与门槛判定。冲突 → 409 MergeConflict（携带文件清单）。
+#[derive(Debug, Deserialize)]
+pub struct MergeQuery {
+    /// 合并策略：merge（默认，双父 merge commit）| squash（单父压成一条）
+    pub strategy: Option<String>,
+}
+
 pub async fn merge_pull(
     State(state): State<AppState>,
     Path(pr_id): Path<i64>,
+    Query(q): Query<MergeQuery>,
     user: CurrentUser,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let squash = q.strategy.as_deref() == Some("squash");
     // 1) 取 PR + repo（软删早退）
     let pr = pull_request::Entity::find_by_id(pr_id)
         .filter(pull_request::Column::DeletedAt.is_null())
@@ -477,6 +529,47 @@ pub async fn merge_pull(
     .await?;
     if pr.status != STATUS_OPEN {
         return Err(ApiError::Conflict("PR 不是 open 状态，无法合并"));
+    }
+
+    // 2.5) 合并审批门：目标分支若有保护规则，按 required_approvals 校验 approve 数 + 无未撤销 changes_requested
+    if let Some(rule) = crate::entity::branch_protection_rule::Entity::find()
+        .filter(crate::entity::branch_protection_rule::Column::RepoId.eq(repo.id))
+        .filter(crate::entity::branch_protection_rule::Column::Branch.eq(&pr.target_branch))
+        .filter(crate::entity::branch_protection_rule::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+    {
+        if rule.required_approvals > 0 {
+            let review_rows = pr_review::Entity::find()
+                .filter(pr_review::Column::PrId.eq(pr.id))
+                .filter(pr_review::Column::DeletedAt.is_null())
+                .order_by_desc(pr_review::Column::CreatedAt)
+                .all(&state.db)
+                .await?;
+            let latest = latest_review_per_reviewer(
+                review_rows
+                    .into_iter()
+                    .map(|r| (r.reviewer_id, r.state, r.created_at.to_rfc3339()))
+                    .collect(),
+            );
+            if latest
+                .iter()
+                .any(|r| r.state == pr_review::STATE_CHANGES_REQUESTED)
+            {
+                return Err(ApiError::Conflict(
+                    "存在「请求修改」的评审，需处理后才能合并（该分支已开启保护）",
+                ));
+            }
+            let approved = latest
+                .iter()
+                .filter(|r| r.state == pr_review::STATE_APPROVED)
+                .count() as i32;
+            if approved < rule.required_approvals {
+                return Err(ApiError::Conflict(
+                    "审批数未达到该分支要求的合并门槛，请补足「批准」后再合并",
+                ));
+            }
+        }
     }
 
     let disk_path = repo.disk_path.clone();
@@ -505,17 +598,34 @@ pub async fn merge_pull(
         email: actor.email.clone(),
         date: time::now().to_rfc2822(),
     };
-    let subject = format!("Merge pull request #{} from {}", pr.number, source);
-    let merge_sha = git_merge::commit_tree(
-        &disk_path,
-        &merged_tree,
-        &target_sha,
-        &source_sha,
-        &subject,
-        &pr.title,
-        &ident,
-    )
-    .await?;
+    let subject = if squash {
+        format!("Squash pull request #{} from {}", pr.number, source)
+    } else {
+        format!("Merge pull request #{} from {}", pr.number, source)
+    };
+    let merge_sha = if squash {
+        // squash：单父（仅 target），把源分支改动压成一条
+        git_merge::commit_tree_squash(
+            &disk_path,
+            &merged_tree,
+            &target_sha,
+            &subject,
+            &pr.title,
+            &ident,
+        )
+        .await?
+    } else {
+        git_merge::commit_tree(
+            &disk_path,
+            &merged_tree,
+            &target_sha,
+            &source_sha,
+            &subject,
+            &pr.title,
+            &ident,
+        )
+        .await?
+    };
 
     // 6) CAS 推进目标分支（带合并前 old target sha；并发推进 → Conflict）
     git_merge::update_ref_cas(&disk_path, &target, &merge_sha, &target_sha).await?;
@@ -713,13 +823,13 @@ pub async fn create_pull(
     )
     .await;
 
-    // 通知 reviewer 候选（ROLE_OWNER/PM），自己不通知。fire-and-forget。
+    // 通知 reviewer 候选（ROLE_OWNER/PM）+ 仓库订阅者，自己不通知、去重。fire-and-forget。
     notify_reviewers_pr_created(&state, &repo, &pr, &user).await;
 
     Ok(Json(pr.into()))
 }
 
-/// 通知项目内 owner/pm 有新 PR（不含作者本人）。失败静默。
+/// 通知项目内 owner/pm + 仓库订阅者有新 PR（不含作者本人，且每人只收一条）。失败静默。
 async fn notify_reviewers_pr_created(
     state: &AppState,
     repo: &repository::Model,
@@ -727,24 +837,35 @@ async fn notify_reviewers_pr_created(
     actor: &CurrentUser,
 ) {
     use crate::entity::project_member::{self, ROLE_OWNER, ROLE_PM};
-    let Ok(members) = project_member::Entity::find()
+    use crate::entity::repo_watcher;
+    use std::collections::BTreeSet;
+
+    // 收件人 = owner/pm 候选 ∪ 仓库订阅者，去掉作者本人
+    let mut recipients: BTreeSet<i64> = BTreeSet::new();
+    if let Ok(members) = project_member::Entity::find()
         .filter(project_member::Column::ProjectId.eq(repo.project_id))
         .filter(project_member::Column::Role.is_in([ROLE_OWNER, ROLE_PM]))
         .all(&state.db)
         .await
-    else {
-        return;
-    };
-    for m in members {
-        if m.user_id == actor.id {
-            continue;
-        }
-        let email = lookup_email(&state.db, m.user_id).await;
+    {
+        recipients.extend(members.into_iter().map(|m| m.user_id));
+    }
+    if let Ok(watchers) = repo_watcher::Entity::find()
+        .filter(repo_watcher::Column::RepoId.eq(repo.id))
+        .all(&state.db)
+        .await
+    {
+        recipients.extend(watchers.into_iter().map(|w| w.user_id));
+    }
+    recipients.remove(&actor.id);
+
+    for uid in recipients {
+        let email = lookup_email(&state.db, uid).await;
         let _ = state
             .notifier
             .emit(
                 &state.db,
-                m.user_id,
+                uid,
                 "pr_created",
                 &format!("新 PR #{}: {}", pr.number, pr.title),
                 Some(&format!(
@@ -887,11 +1008,62 @@ pub async fn list_pulls(
         .all(&state.db)
         .await?;
     let has_more = rows.len() as u64 > PER_PAGE;
-    let items: Vec<PrListItem> = rows
+    let mut items: Vec<PrListItem> = rows
         .into_iter()
         .take(PER_PAGE as usize)
         .map(Into::into)
         .collect();
+
+    // 审批计数：一次查本页全部 PR 的 reviews，按 pr 分组取每审查人最新态再聚合
+    let pr_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    if !pr_ids.is_empty() {
+        let reviews = pr_review::Entity::find()
+            .filter(pr_review::Column::PrId.is_in(pr_ids.clone()))
+            .filter(pr_review::Column::DeletedAt.is_null())
+            .order_by_desc(pr_review::Column::CreatedAt)
+            .all(&state.db)
+            .await?;
+        let mut by_pr: std::collections::HashMap<i64, Vec<(i64, String, String)>> =
+            std::collections::HashMap::new();
+        for r in reviews {
+            by_pr.entry(r.pr_id).or_default().push((
+                r.reviewer_id,
+                r.state,
+                r.created_at.to_rfc3339(),
+            ));
+        }
+        for item in items.iter_mut() {
+            if let Some(rows) = by_pr.remove(&item.id) {
+                for rv in latest_review_per_reviewer(rows) {
+                    match rv.state.as_str() {
+                        pr_review::STATE_APPROVED => item.review_summary.approved += 1,
+                        pr_review::STATE_CHANGES_REQUESTED => {
+                            item.review_summary.changes_requested += 1
+                        }
+                        _ => item.review_summary.commented += 1,
+                    }
+                }
+            }
+        }
+    }
+
+    // 每 PR commit 数：单次开仓批量算（避免每 PR 重开 Repository + 串行 await）
+    if !items.is_empty() {
+        let dp = repo.disk_path.clone();
+        let pairs: Vec<(String, String)> = items
+            .iter()
+            .map(|i| (i.target_branch.clone(), i.source_branch.clone()))
+            .collect();
+        let counts = tokio::task::spawn_blocking(move || {
+            crate::services::repo_browse::count_commits_between_batch(&dp, &pairs)
+        })
+        .await
+        .unwrap_or_else(|_| vec![None; items.len()]);
+        for (item, c) in items.iter_mut().zip(counts) {
+            item.commit_count = c;
+        }
+    }
+
     Ok(Json(PrListResponse {
         page,
         per_page: PER_PAGE,
@@ -978,6 +1150,7 @@ pub async fn create_review(
         reviewer_id: inserted.reviewer_id,
         state: inserted.state,
         created_at: inserted.created_at.to_rfc3339(),
+        reviewer_user: None,
     }))
 }
 
@@ -1004,7 +1177,43 @@ pub async fn list_comments(
         .order_by_asc(pr_comment::Column::CreatedAt)
         .all(&state.db)
         .await?;
-    Ok(Json(rows.into_iter().map(Into::into).collect()))
+    let mut views: Vec<PrCommentView> = rows.into_iter().map(Into::into).collect();
+    let ids: Vec<i64> = views.iter().map(|c| c.author_id).collect();
+    let umap = crate::services::git_identity::resolve_by_ids(&state.db, &ids).await?;
+    for c in views.iter_mut() {
+        c.author_user = umap.get(&c.author_id).cloned();
+    }
+    Ok(Json(views))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveCommentPayload {
+    pub resolved: bool,
+}
+
+// PATCH /api/pr-comments/:comment_id —— 切换行内评论的已解决标记（项目成员可操作）。
+pub async fn set_comment_resolved(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(comment_id): Path<i64>,
+    Json(payload): Json<ResolveCommentPayload>,
+) -> ApiResult<Json<PrCommentView>> {
+    let comment = pr_comment::Entity::find_by_id(comment_id)
+        .filter(pr_comment::Column::DeletedAt.is_null())
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("评论"))?;
+    // 经 PR → repo 校验成员资格
+    let (_pr, _repo) = load_pr_as_member(&state, comment.pr_id, &user).await?;
+    // resolve 仅对行内评论（file_path 非空）有意义，保持「概览评论恒 false」不变式
+    if comment.file_path.is_none() {
+        return Err(ApiError::BadRequest("仅行内评论可标记解决".into()));
+    }
+    let mut am: pr_comment::ActiveModel = comment.into();
+    am.resolved = Set(payload.resolved);
+    am.updated_at = Set(time::now());
+    let updated = am.update(&state.db).await?;
+    Ok(Json(PrCommentView::from(updated)))
 }
 
 // POST /api/pulls/:id/comments

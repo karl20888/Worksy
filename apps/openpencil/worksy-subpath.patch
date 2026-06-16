@@ -1,0 +1,1375 @@
+diff --git a/packages/core/src/canvaskit.ts b/packages/core/src/canvaskit.ts
+index 839934ec..330858a6 100644
+--- a/packages/core/src/canvaskit.ts
++++ b/packages/core/src/canvaskit.ts
+@@ -17,7 +17,7 @@ export async function getCanvasKit(options?: CanvasKitOptions): Promise<CanvasKi
+       const ckPath = import.meta.resolve('canvaskit-wasm')
+       return decodeURIComponent(new URL(file, ckPath).pathname)
+     }
+-    const base = 'env' in import.meta ? import.meta.env.BASE_URL : '/'
++    const base = import.meta.env.BASE_URL
+     const prefix = base === '/' ? '' : base.replace(/\/$/, '')
+     return `${prefix}/${file}`
+   }
+diff --git a/packages/core/src/constants.ts b/packages/core/src/constants.ts
+index ee83891c..b72ed631 100644
+--- a/packages/core/src/constants.ts
++++ b/packages/core/src/constants.ts
+@@ -62,7 +62,10 @@ export const PEN_CLOSE_RADIUS_BOOST = 2
+ export const PEN_PATH_STROKE_WIDTH = 2
+ export const PARENT_OUTLINE_ALPHA = 0.5
+ export const PARENT_OUTLINE_DASH = 4
+-export const DEFAULT_FONT_FAMILY = 'Inter'
++// Worksy patch: 默认字体改为自托管的中文字体(BUNDLED_FONTS 里 'Noto Sans SC'=文泉驿微米黑,含拉丁+中文)。
++// 因 CanvasKit 不对 fontFamilies 列表做字形级 CJK 回退(实测中文渲染成方块□),把含中文字形的字体设为
++// 默认主字体是唯一可靠的中文渲染方式;拉丁文用该字体的拉丁字形(清晰可用)。
++export const DEFAULT_FONT_FAMILY = 'Noto Sans SC'
+ export const DEFAULT_FONT_SIZE = 14
+ export const DEFAULT_STROKE_MITER_LIMIT = 4
+ export const LABEL_FONT_SIZE = 11
+diff --git a/packages/core/src/text/fonts.ts b/packages/core/src/text/fonts.ts
+index cada408e..4949b1da 100644
+--- a/packages/core/src/text/fonts.ts
++++ b/packages/core/src/text/fonts.ts
+@@ -63,13 +63,20 @@ export function chooseLocalFontMatch<T extends LocalFontMatch>(
+   return undefined
+ }
+ 
++// Worksy patch: 子路径部署须带 base 前缀（A 原硬编码根路径 /Inter-*.ttf，在 /openpencil/ 下 404）
++const FONT_ASSET_BASE = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '')
+ const BUNDLED_FONTS: Record<string, string> = {
+-  'Inter|Regular': '/Inter-Regular.ttf',
+-  'Inter|Medium': '/Inter-Medium.ttf',
+-  'Inter|SemiBold': '/Inter-SemiBold.ttf',
+-  'Inter|Bold': '/Inter-Bold.ttf',
+-  'Inter|ExtraBold': '/Inter-ExtraBold.ttf',
+-  'Noto Naskh Arabic|Regular': '/NotoNaskhArabic-Regular.ttf'
++  'Inter|Regular': `${FONT_ASSET_BASE}/Inter-Regular.ttf`,
++  'Inter|Medium': `${FONT_ASSET_BASE}/Inter-Medium.ttf`,
++  'Inter|SemiBold': `${FONT_ASSET_BASE}/Inter-SemiBold.ttf`,
++  'Inter|Bold': `${FONT_ASSET_BASE}/Inter-Bold.ttf`,
++  'Inter|ExtraBold': `${FONT_ASSET_BASE}/Inter-ExtraBold.ttf`,
++  'Noto Naskh Arabic|Regular': `${FONT_ASSET_BASE}/NotoNaskhArabic-Regular.ttf`,
++  // Worksy patch: 打包一个中文字体修豆腐块。上游只打包了 Inter(拉丁)+Arabic,中文(CJK)回退只指望
++  // 本地字体访问/Google Fonts(国内常被墙)→ 无字形渲染成方块。'Noto Sans SC' 已在 CJK 回退的
++  // remoteFamilies(constants.CJK_GOOGLE_FONTS),loadFont 又是 BUNDLED 先于 Google——故只需在此登记,
++  // 中文回退即命中本地打包字体。实际字体是文泉驿微米黑(自托管,以 SC 别名供回退查找)。
++  'Noto Sans SC|Regular': `${FONT_ASSET_BASE}/worksy-cjk-sc.ttf`
+ }
+ 
+ export const FONT_WEIGHT_NAMES: Record<number, string> = {
+diff --git a/src/app/ai/chat/transports.ts b/src/app/ai/chat/transports.ts
+index f4748086..3c14b3d6 100644
+--- a/src/app/ai/chat/transports.ts
++++ b/src/app/ai/chat/transports.ts
+@@ -11,6 +11,14 @@ import SYSTEM_PROMPT from '@/app/ai/chat/system-prompt.md?raw'
+ import { MAX_AGENT_STEPS, createAITools, recordStepUsage, resetRunSteps } from '@/app/ai/tools'
+ import type { getActiveEditorStore } from '@/app/editor/active-store'
+ 
++// Worksy 定制：团队默认中文 UI + 质量基线。追加在上游系统提示之后（不改 572 行 system-prompt.md，升级友好）。
++const WORKSY_DESIGN_DIRECTIVE = `
++
++# 语言与质量（Worksy 团队约定 · 高优先级，覆盖上文英文示例的语言取向）
++- **默认简体中文**：所有 UI 文案 / 标签 / 按钮 / 占位内容 / 示例文字一律用简体中文（如「邮箱 / 密码 / 登录 / 记住我 / 忘记密码？ / 注册」），设计完成后的 summary 也用简体中文；仅当用户明确要求英文或其他语言时才切换。上文示例中的英文文案仅示意结构、不代表语言要求。
++- **质量基线**：现代、精致、有层次——充足留白、清晰的字号 / 字重 / 颜色层级、克制和谐的配色、真实可信的中文文案与合适图标；避免平庸的纯占位感。
++- **字体（关键）**：文本节点**不要指定 font 属性**（用默认字体即可，默认字体已内置中文字形）；若确需指定，只用 \`font="Noto Sans SC"\`。**绝不要给含中文的文本指定 Inter / Playfair Display 等纯西文字体**——画布无法回退、中文会渲染成方块 □。`
++
+ type EditorStore = ReturnType<typeof getActiveEditorStore>
+ 
+ type ChatSessionOptions = {
+@@ -84,7 +92,7 @@ export function createToolLoopTransport({
+       customBaseURL,
+       customAPIType
+     }),
+-    instructions: SYSTEM_PROMPT,
++    instructions: SYSTEM_PROMPT + WORKSY_DESIGN_DIRECTIVE,
+     tools,
+     stopWhen: stepCountIs(MAX_AGENT_STEPS),
+     maxOutputTokens,
+diff --git a/src/app/shell/keyboard/registry.ts b/src/app/shell/keyboard/registry.ts
+index 7dbb0e61..c5096df8 100644
+--- a/src/app/shell/keyboard/registry.ts
++++ b/src/app/shell/keyboard/registry.ts
+@@ -13,6 +13,7 @@ import type {
+   KeyboardShortcutRunOptions
+ } from '@/app/shell/keyboard/types'
+ import { appMenuTinykeysShortcut } from '@/app/shell/menu/shortcut'
++import { worksyManualSave } from '@/app/worksy/bridge'
+ 
+ type ShortcutAction = (options: KeyboardShortcutRunOptions) => void
+ 
+@@ -116,7 +117,9 @@ export function registerKeyboardShortcuts(options: KeyboardShortcutOptions) {
+     {
+       id: 'save',
+       keys: appMenuTinykeysShortcut('save') ?? '$mod+KeyS',
+-      run: ({ store }) => void store.saveFigFile()
++      run: ({ store }) => {
++        if (!worksyManualSave()) void store.saveFigFile()
++      }
+     },
+     {
+       id: 'open-file',
+diff --git a/src/app/shell/menu/app-menu.ts b/src/app/shell/menu/app-menu.ts
+index e7b692fa..49d1ac48 100644
+--- a/src/app/shell/menu/app-menu.ts
++++ b/src/app/shell/menu/app-menu.ts
+@@ -8,7 +8,8 @@ import { createSharedEditorMenuActions } from '@/app/shell/menu/editor-actions'
+ import { APP_MENU_SCHEMA } from '@/app/shell/menu/schema'
+ import type { AppMenuActionItem, AppMenuEntry, AppMenuGroupSchema } from '@/app/shell/menu/schema'
+ import { appMenuShortcutLabel } from '@/app/shell/menu/shortcut'
+-import { openFileDialog } from '@/app/shell/menu/use'
++import { importFileDialog } from '@/app/shell/menu/files'
++import { worksyManualSave } from '@/app/worksy/bridge'
+ import { useAppTheme } from '@/app/shell/theme'
+ 
+ export interface AppMenuGroup {
+@@ -61,17 +62,18 @@ export function useAppMenu() {
+   }
+ 
+   const actions: Partial<Record<string, () => void>> = {
+-    new: () => {
+-      void import('@/app/tabs').then((m) => m.createTab())
++    save: () => {
++      if (!worksyManualSave()) void store.saveFigFile()
+     },
+-    open: () => void openFileDialog(),
+-    save: () => void store.saveFigFile(),
+-    'save-as': () => void store.saveFigFileAs(),
++    import: () => void importFileDialog(),
++    'export-doc-fig': () => void store.exportTarget({ scope: 'document' }, 'fig'),
++    'export-doc-png': () => void store.exportTarget({ scope: 'document' }, 'png', { scale: 1 }),
++    'export-doc-svg': () => void store.exportTarget({ scope: 'document' }, 'svg'),
+     'export-selection': () => exportSelection('png'),
+-    cut: () => document.execCommand('cut'),
+     'export-png': () => exportSelection('png'),
+     'export-svg': () => exportSelection('svg'),
+     'export-fig': () => exportSelection('fig'),
++    cut: () => document.execCommand('cut'),
+     ...createSharedEditorMenuActions(setTheme)
+   }
+ 
+diff --git a/src/app/shell/menu/files.ts b/src/app/shell/menu/files.ts
+index 50b6ea02..af9709c8 100644
+--- a/src/app/shell/menu/files.ts
++++ b/src/app/shell/menu/files.ts
+@@ -1,7 +1,7 @@
+ import { useFileDialog } from '@vueuse/core'
+ 
+ import { setOpenPencilOpenFileHandler } from '@/app/browser-bridge'
+-import { openFileInNewTab } from '@/app/tabs'
++import { openFileInCurrentTab } from '@/app/tabs'
+ import { isTauri } from '@/app/tauri/env'
+ import { IS_BROWSER } from '@/constants'
+ 
+@@ -9,7 +9,7 @@ const fileDialog = useFileDialog({ accept: '.fig,.pen', multiple: false, reset:
+ 
+ fileDialog.onChange((files) => {
+   const file = files?.[0]
+-  if (file) void openFileInNewTab(file)
++  if (file) void openFileInCurrentTab(file)
+ })
+ 
+ if (IS_BROWSER && 'window' in globalThis) {
+@@ -18,7 +18,7 @@ if (IS_BROWSER && 'window' in globalThis) {
+     const blob = await response.blob()
+     const name = path.split('/').pop() ?? 'file.fig'
+     const file = new File([blob], name, { type: 'application/octet-stream' })
+-    await openFileInNewTab(file, undefined, path)
++    await openFileInCurrentTab(file, undefined, path)
+   })
+ }
+ 
+@@ -40,7 +40,7 @@ export async function chooseTauriOpenPath(): Promise<string | null> {
+ export async function openFileFromPath(path: string) {
+   if (!isTauri()) return
+   const file = await readTauriDesignFile(path)
+-  await openFileInNewTab(file, undefined, path)
++  await openFileInCurrentTab(file, undefined, path)
+ }
+ 
+ export async function openFileDialog() {
+@@ -66,7 +66,7 @@ export async function openFileDialog() {
+         ]
+       })
+       const file = await handle.getFile()
+-      await openFileInNewTab(file, handle)
++      await openFileInCurrentTab(file, handle)
+       return
+     } catch (e) {
+       if ((e as Error).name === 'AbortError') return
+diff --git a/src/app/shell/menu/schema.ts b/src/app/shell/menu/schema.ts
+index 2dc96872..35d54ddc 100644
+--- a/src/app/shell/menu/schema.ts
++++ b/src/app/shell/menu/schema.ts
+@@ -31,12 +31,16 @@ export const APP_MENU_SCHEMA = [
+   {
+     label: 'File',
+     items: [
+-      { id: 'new', label: 'New', shortcut: 'MOD+N' },
+-      { id: 'open', label: 'Open…', shortcut: 'MOD+O' },
+-      { type: 'separator' },
+       { id: 'save', label: 'Save', shortcut: 'MOD+S' },
+-      { id: 'save-as', label: 'Save As…', shortcut: 'MOD+SHIFT+S' },
+-      { type: 'separator' },
++      {
++        id: 'export',
++        label: '导出',
++        sub: [
++          { id: 'export-doc-fig', label: '.fig' },
++          { id: 'export-doc-png', label: 'PNG' },
++          { id: 'export-doc-svg', label: 'SVG' }
++        ]
++      },
+       {
+         id: 'export-selection',
+         label: 'Export Selection',
+@@ -47,9 +51,7 @@ export const APP_MENU_SCHEMA = [
+           { id: 'export-fig', label: '.fig' }
+         ]
+       },
+-      { type: 'separator' },
+-      { id: 'autosave', label: 'Autosave', checkbox: true },
+-      { id: 'close', label: 'Close Tab', shortcut: 'MOD+W' }
++      { id: 'import', label: '导入' }
+     ]
+   },
+   {
+diff --git a/src/app/tabs/index.ts b/src/app/tabs/index.ts
+index 4a8291b2..46029817 100644
+--- a/src/app/tabs/index.ts
++++ b/src/app/tabs/index.ts
+@@ -91,18 +91,13 @@ function yieldToUI(): Promise<void> {
+   })
+ }
+ 
+-export async function openFileInNewTab(
++async function loadFileIntoStore(
++  store: EditorStore,
+   file: File,
+   handle?: FileSystemFileHandle,
+   path?: string
+ ): Promise<void> {
+-  const current = activeTab.value
+-  const isUntouched =
+-    current?.store.state.documentName === 'Untitled' && !current.store.undo.canUndo
+-  const store = isUntouched ? current.store : createTab().store
+-  const documentName = file.name.replace(/\.[^.]+$/i, '')
+-
+-  store.state.documentName = documentName
++  store.state.documentName = file.name.replace(/\.[^.]+$/i, '')
+   store.state.loading = true
+   await yieldToUI()
+ 
+@@ -130,6 +125,27 @@ export async function openFileInNewTab(
+   }
+ }
+ 
++export async function openFileInNewTab(
++  file: File,
++  handle?: FileSystemFileHandle,
++  path?: string
++): Promise<void> {
++  const current = activeTab.value
++  const isUntouched =
++    current?.store.state.documentName === 'Untitled' && !current.store.undo.canUndo
++  const store = isUntouched ? current.store : createTab().store
++  await loadFileIntoStore(store, file, handle, path)
++}
++
++// Worksy: 始终载入当前活动 tab（替换其内容），用于"导入到当前设计"与桥的内容加载。
++export async function openFileInCurrentTab(
++  file: File,
++  handle?: FileSystemFileHandle,
++  path?: string
++): Promise<void> {
++  await loadFileIntoStore(getActiveStore(), file, handle, path)
++}
++
+ export function tabCount(): number {
+   return tabsRef.value.length
+ }
+diff --git a/src/app/worksy/bridge.ts b/src/app/worksy/bridge.ts
+new file mode 100644
+index 00000000..f7017368
+--- /dev/null
++++ b/src/app/worksy/bridge.ts
+@@ -0,0 +1,142 @@
++// Worksy 持久化桥：iframe 内 OpenPencil 经 postMessage 与父页(admin)通信，完成
++// 加载 / 手动保存 / 防抖自动保存。纯胶水：消息收发 + .fig 序列化(exportFigFile)/加载。
++// 仅当处于 iframe 且 URL 带 ?id 时启用；独立打开 OpenPencil 退化为原生本地文件行为。
++import { ref, watch } from 'vue'
++
++import { exportFigFile } from '@open-pencil/core/io/formats/fig'
++
++import type { EditorStore } from '@/app/editor/session'
++import { openFileInCurrentTab } from '@/app/tabs'
++import { bytesToBase64, unwrapFigContent, wrapFigContent } from '@/app/worksy/codec'
++
++const SOURCE = 'worksy-openpencil'
++const AUTOSAVE_DEBOUNCE_MS = 2000
++
++type GetStore = () => EditorStore
++
++// 保存状态（供菜单栏「保存」按钮读取的反应式状态）。
++// idle = 桥未启用（独立打开 OpenPencil）→ 按钮隐藏；其余三态对应 已保存/保存中/未保存。
++export type WorksySaveStatus = 'idle' | 'saved' | 'saving' | 'dirty'
++export const worksySaveStatus = ref<WorksySaveStatus>('idle')
++
++let active = false
++let manualSaveHandler: (() => void) | null = null
++
++// 供菜单「保存」/ Ctrl+S 调用。已启用桥则触发 Worksy 保存并返回 true；否则 false（回退原生）。
++export function worksyManualSave(): boolean {
++  if (manualSaveHandler) {
++    manualSaveHandler()
++    return true
++  }
++  return false
++}
++
++function isFromWorksy(ev: MessageEvent): boolean {
++  return (
++    ev.origin === window.location.origin &&
++    !!ev.data &&
++    typeof ev.data === 'object' &&
++    (ev.data as { source?: string }).source === SOURCE
++  )
++}
++
++function post(message: Record<string, unknown>): void {
++  window.parent.postMessage({ source: SOURCE, ...message }, window.location.origin)
++}
++
++// 与 src/app/document/io/source.ts:53-55 的 buildFigFile 同构
++async function buildFigBytes(store: EditorStore): Promise<Uint8Array> {
++  return exportFigFile(store.graph, undefined, store.renderer ?? undefined, store.state.currentPageId)
++}
++
++export function initWorksyBridge(getStore: GetStore): void {
++  if (active) return
++  const params = new URLSearchParams(window.location.search)
++  const id = params.get('id')
++  const inIframe = window.parent !== window
++  if (!inIframe || !id) return // 非嵌入 / 无文档 id：保留原生行为
++  active = true
++
++  let loaded = false
++  let savedVersion = -1
++  let saving = false
++  let timer: ReturnType<typeof setTimeout> | null = null
++
++  async function load(content: unknown): Promise<void> {
++    const bytes = unwrapFigContent(content)
++    if (bytes) {
++      const file = new File([bytes], 'worksy.fig', { type: 'application/octet-stream' })
++      try {
++        await openFileInCurrentTab(file)
++      } catch (e) {
++        console.error('[worksy-bridge] load failed', e)
++      }
++    }
++    loaded = true
++    savedVersion = getStore().state.sceneVersion // 加载后基线，避免立刻自动保存
++    worksySaveStatus.value = 'saved'
++  }
++
++  async function save(reason: 'manual' | 'auto'): Promise<void> {
++    if (!loaded || saving) return
++    const store = getStore()
++    const version = store.state.sceneVersion
++    if (reason === 'auto' && version === savedVersion) return
++    saving = true
++    worksySaveStatus.value = 'saving'
++    try {
++      const content = wrapFigContent(await buildFigBytes(store))
++      let thumbnail: string | undefined
++      try {
++        const png = await store.renderExportImage([], 0.5, 'PNG') // 空 ids = 整页
++        if (png) thumbnail = bytesToBase64(png)
++      } catch {
++        /* 缩略图 best-effort，失败不阻断保存 */
++      }
++      post({ type: 'op-save', content, thumbnail, reason })
++      savedVersion = version
++    } finally {
++      saving = false
++      // 若保存期间又有新编辑（version 已推进），补排一次防抖保存，避免漏存最后一笔。
++      // 收敛性：下次保存把 savedVersion 推到新值后即相等、不再补排，不会成环。
++      if (loaded && getStore().state.sceneVersion !== savedVersion) {
++        if (timer) clearTimeout(timer)
++        timer = setTimeout(() => void save('auto'), AUTOSAVE_DEBOUNCE_MS)
++      }
++    }
++  }
++
++  window.addEventListener('message', (ev) => {
++    if (!isFromWorksy(ev)) return
++    const msg = ev.data as { type?: string; content?: unknown; ok?: boolean; error?: string }
++    if (msg.type === 'op-load') void load(msg.content)
++    else if (msg.type === 'op-save-request') void save('manual')
++    else if (msg.type === 'op-saved') {
++      if (msg.ok === false) {
++        worksySaveStatus.value = 'dirty' // 落库失败：回到未保存，待重试
++        console.error('[worksy-bridge] save rejected', msg.error)
++      } else {
++        // 落库成功：若期间无新编辑则「已保存」，否则仍「未保存」
++        worksySaveStatus.value =
++          getStore().state.sceneVersion === savedVersion ? 'saved' : 'dirty'
++      }
++    }
++  })
++
++  // 自动保存：sceneVersion 变化 → 标脏 + 防抖
++  watch(
++    () => getStore().state.sceneVersion,
++    (v) => {
++      if (!loaded || v === savedVersion) return
++      worksySaveStatus.value = 'dirty'
++      if (timer) clearTimeout(timer)
++      timer = setTimeout(() => void save('auto'), AUTOSAVE_DEBOUNCE_MS)
++    }
++  )
++
++  // 向父页同步保存状态（父页 Worksy 页头的「保存」按钮据此显示 已保存/保存中/未保存）
++  watch(worksySaveStatus, (s) => post({ type: 'op-status', status: s }), { immediate: true })
++
++  manualSaveHandler = () => void save('manual')
++  post({ type: 'op-ready' })
++}
+diff --git a/src/app/worksy/codec.ts b/src/app/worksy/codec.ts
+new file mode 100644
+index 00000000..820c7b42
+--- /dev/null
++++ b/src/app/worksy/codec.ts
+@@ -0,0 +1,37 @@
++// Worksy 持久化编解码：.fig 字节 <-> designs.content_json。纯函数、无副作用、可单测。
++export interface FigContent {
++  format: 'fig'
++  v: 1
++  data: string // base64(.fig bytes)
++}
++
++export function bytesToBase64(bytes: Uint8Array): string {
++  let binary = ''
++  const chunk = 0x8000 // 分片避免 String.fromCharCode 参数过多爆栈
++  for (let i = 0; i < bytes.length; i += chunk) {
++    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
++  }
++  return btoa(binary)
++}
++
++export function base64ToBytes(b64: string): Uint8Array {
++  const binary = atob(b64)
++  const bytes = new Uint8Array(binary.length)
++  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
++  return bytes
++}
++
++export function wrapFigContent(bytes: Uint8Array): FigContent {
++  return { format: 'fig', v: 1, data: bytesToBase64(bytes) }
++}
++
++export function unwrapFigContent(content: unknown): Uint8Array | null {
++  if (!content || typeof content !== 'object') return null
++  const c = content as Partial<FigContent>
++  if (c.format !== 'fig' || typeof c.data !== 'string' || c.data.length === 0) return null
++  try {
++    return base64ToBytes(c.data)
++  } catch {
++    return null
++  }
++}
+diff --git a/src/app/worksy/references.ts b/src/app/worksy/references.ts
+new file mode 100644
+index 00000000..4e4fca72
+--- /dev/null
++++ b/src/app/worksy/references.ts
+@@ -0,0 +1,137 @@
++// Worksy 设计 AI 聊天引用：同源调 Worksy 接口搜需求/文档、取正文、拼隐藏上下文块。
++// 仅当 iframe 内 + URL 带 token + project 时启用。
++import { ref } from 'vue'
++
++const params = new URLSearchParams(window.location.search)
++const TOKEN = params.get('token') ?? ''
++const PROJECT_ID = params.get('project') ?? ''
++const IN_IFRAME = window.parent !== window
++
++export const worksyRefsEnabled = IN_IFRAME && !!TOKEN && !!PROJECT_ID
++
++// 上下文预算（32k tokens 模型）：单条 ~8000 字、总 ~12000 字
++export const PER_REF_LIMIT = 8000
++export const TOTAL_LIMIT = 12000
++
++// 隐藏上下文分隔符（用罕见角括字符，避免与正文冲突）
++export const CTX_OPEN = '‹worksy-ctx›'
++export const CTX_CLOSE = '‹/worksy-ctx›'
++
++export type RefType = 'work_item' | 'document'
++export interface WorksyRef {
++  type: RefType
++  id: number
++  label: string
++  sublabel?: string
++}
++export interface RefContent extends WorksyRef {
++  content: string
++  truncated: boolean
++}
++
++interface MentionItem {
++  kind: string
++  type: string | null
++  id: number
++  label: string
++  sublabel: string | null
++}
++
++async function api<T>(path: string): Promise<T> {
++  const res = await fetch(path, { headers: { Authorization: `Bearer ${TOKEN}` } })
++  if (!res.ok) throw new Error(`HTTP ${res.status}`)
++  return res.json() as Promise<T>
++}
++
++export async function mentionSearch(q: string): Promise<WorksyRef[]> {
++  if (!worksyRefsEnabled) return []
++  const data = await api<{ items: MentionItem[] }>(
++    `/api/projects/${PROJECT_ID}/mention-search?types=work_item,document&q=${encodeURIComponent(q)}`
++  )
++  return data.items
++    .filter((i) => i.type === 'work_item' || i.type === 'document')
++    .map((i) => ({
++      type: i.type as RefType,
++      id: i.id,
++      label: i.label,
++      sublabel: i.sublabel ?? undefined
++    }))
++}
++
++export async function fetchRefContent(ref: WorksyRef): Promise<RefContent> {
++  let raw = ''
++  if (ref.type === 'work_item') {
++    const w = await api<{ title: string; description?: string; acceptance_criteria?: string }>(
++      `/api/work-items/${ref.id}`
++    )
++    raw = `标题：${w.title}\n\n描述：\n${w.description ?? '(无)'}\n\n验收标准：\n${w.acceptance_criteria ?? '(无)'}`
++  } else {
++    const d = await api<{ title: string; content?: string }>(`/api/documents/${ref.id}`)
++    raw = `标题：${d.title}\n\n${d.content ?? '(无正文)'}`
++  }
++  const truncated = raw.length > PER_REF_LIMIT
++  return { ...ref, content: truncated ? raw.slice(0, PER_REF_LIMIT) : raw, truncated }
++}
++
++/** 失败不抛：删/4xx 返回 null，调用方过滤 */
++export async function safeFetchRefContent(ref: WorksyRef): Promise<RefContent | null> {
++  try {
++    return await fetchRefContent(ref)
++  } catch {
++    return null
++  }
++}
++
++/** 拼隐藏上下文块（总量封顶）。anyTruncated=是否有内容被截 */
++export function buildContextBlock(contents: RefContent[]): { block: string; anyTruncated: boolean } {
++  let used = 0
++  let anyTruncated = false
++  const parts: string[] = []
++  for (const c of contents) {
++    if (c.truncated) anyTruncated = true
++    let body = c.content
++    if (used + body.length > TOTAL_LIMIT) {
++      body = body.slice(0, Math.max(0, TOTAL_LIMIT - used))
++      anyTruncated = true
++    }
++    used += body.length
++    const kind = c.type === 'work_item' ? '需求' : '文档'
++    parts.push(`【${kind} ${c.label}】\n${body}`)
++    if (used >= TOTAL_LIMIT) break
++  }
++  const block = `${CTX_OPEN}\n以下是用户引用的参考资料，设计时请参考：\n\n${parts.join('\n\n')}\n${CTX_CLOSE}`
++  return { block, anyTruncated }
++}
++
++/** 显示侧：从消息 text 剥掉 ‹worksy-ctx›…‹/worksy-ctx› 段 */
++export function stripContext(text: string): string {
++  const open = text.indexOf(CTX_OPEN)
++  if (open < 0) return text
++  const close = text.indexOf(CTX_CLOSE)
++  const end = close >= 0 ? close + CTX_CLOSE.length : text.length
++  return (text.slice(0, open) + text.slice(end)).trim()
++}
++
++// ===== 抽屉单例（ChatMessage 点 Tag → 打开；WorksyRefDrawer 渲染）=====
++export interface RefMeta {
++  type: RefType
++  id: number
++  label: string
++  content: string
++  truncated: boolean
++}
++export const worksyDrawerState = ref<RefMeta | null>(null)
++export function openRefDrawer(meta: RefMeta): void {
++  worksyDrawerState.value = meta
++}
++export function closeRefDrawer(): void {
++  worksyDrawerState.value = null
++}
++
++// 「在 Worksy 中打开」：通知父页跳转
++export function navigateInWorksy(meta: RefMeta): void {
++  window.parent.postMessage(
++    { source: 'worksy-openpencil', type: 'op-navigate', target: { type: meta.type, id: meta.id } },
++    window.location.origin
++  )
++}
+diff --git a/src/components/AppMenu.vue b/src/components/AppMenu.vue
+index 6b8ddfac..629a8e51 100644
+--- a/src/components/AppMenu.vue
++++ b/src/components/AppMenu.vue
+@@ -1,7 +1,4 @@
+ <script setup lang="ts">
+-import { watch } from 'vue'
+-import { templateRef } from '@vueuse/core'
+-
+ import {
+   MenubarCheckboxItem,
+   MenubarContent,
+@@ -19,13 +16,11 @@ import {
+ 
+ import IconChevronRight from '~icons/lucide/chevron-right'
+ 
+-import { vTestId, useI18n } from '@open-pencil/vue'
++import { vTestId } from '@open-pencil/vue'
+ import AppShortcutText from '@/components/ui/AppShortcutText.vue'
+ import { useMenuUI } from '@/components/ui/menu'
+ import { IS_TAURI } from '@/constants'
+ import { useAppMenu } from '@/app/shell/menu/app-menu'
+-import { useDocumentNameRename } from '@/app/shell/menu/document-name'
+-import { appMenuShortcutLabel } from '@/app/shell/menu/shortcut'
+ import {
+   hasMenuSubItems,
+   isMenuCheckbox,
+@@ -38,18 +33,6 @@ import {
+   runMenuAction,
+   updateMenuChecked
+ } from '@/app/shell/menu/entry'
+-import { useEditorStore } from '@/app/editor/active-store'
+-
+-const store = useEditorStore()
+-
+-const { rename, editingName, startRename, commitRename } = useDocumentNameRename(store)
+-const nameInput = templateRef<HTMLInputElement>('nameInput')
+-
+-watch(nameInput, (input) => {
+-  if (input) void rename.focusInput(input)
+-})
+-
+-const { menu: t } = useI18n()
+ 
+ const { topMenus } = useAppMenu()
+ const menuCls = useMenuUI()
+@@ -59,34 +42,6 @@ const subMenuCls = useMenuUI({ content: 'min-w-44' })
+ 
+ <template>
+   <div class="shrink-0 border-b border-border">
+-    <div class="flex items-center gap-2 px-2 py-1.5">
+-      <img data-test-id="app-logo" src="/favicon-32.png" class="size-4" alt="OpenPencil" />
+-      <input
+-        v-if="editingName"
+-        ref="nameInput"
+-        data-test-id="app-document-name-input"
+-        class="min-w-0 flex-1 rounded border border-accent bg-input px-1 py-0.5 text-xs text-surface outline-none"
+-        :value="store.state.documentName"
+-        @blur="commitRename($event)"
+-        @keydown="rename.onKeydown"
+-      />
+-      <span
+-        v-else
+-        data-test-id="app-document-name"
+-        class="min-w-0 flex-1 cursor-default truncate rounded px-1 py-0.5 text-xs text-surface hover:bg-hover"
+-        @dblclick="startRename"
+-        >{{ store.state.documentName }}</span
+-      >
+-      <Tip :label="`${t.toggleUI} (${appMenuShortcutLabel('toggle-ui')})`">
+-        <button
+-          data-test-id="app-toggle-ui"
+-          class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-surface"
+-          @click="store.state.showUI = !store.state.showUI"
+-        >
+-          <icon-lucide-sidebar class="size-3.5" />
+-        </button>
+-      </Tip>
+-    </div>
+     <div v-if="!IS_TAURI" class="flex items-center px-1 pb-1">
+       <MenubarRoot class="scrollbar-none flex items-center gap-0.5 overflow-x-auto">
+         <MenubarMenu v-for="menu in topMenus" :key="menu.label">
+diff --git a/src/components/ChatPanel.vue b/src/components/ChatPanel.vue
+index 8e5b3aee..e18d14f8 100644
+--- a/src/components/ChatPanel.vue
++++ b/src/components/ChatPanel.vue
+@@ -10,6 +10,8 @@ import { activeTab } from '@/app/tabs'
+ import AcpPermissionDialog from '@/components/chat/AcpPermissionDialog.vue'
+ import ChatInput from '@/components/chat/ChatInput.vue'
+ import ChatMessage from '@/components/chat/ChatMessage.vue'
++import WorksyRefDrawer from '@/components/chat/WorksyRefDrawer.vue'
++import { safeFetchRefContent, buildContextBlock, type WorksyRef } from '@/app/worksy/references'
+ import AppTextButton from '@/components/ui/AppTextButton.vue'
+ import ProviderSetup from '@/components/chat/ProviderSetup.vue'
+ import { useAIChat } from '@/app/ai/chat/use'
+@@ -79,7 +81,7 @@ watch(
+   }
+ )
+ 
+-async function handleSubmit(text: string) {
++async function handleSubmit(text: string, refs: WorksyRef[] = []) {
+   if (status.value === 'streaming' || status.value === 'submitted') return
+   try {
+     const c = await ensureChat()
+@@ -89,10 +91,33 @@ async function handleSubmit(text: string) {
+     toast.error(e instanceof Error ? e.message : String(e))
+     return
+   }
+-  chat.value?.sendMessage({ text }).catch((e: unknown) => {
+-    console.error('Chat error:', e)
+-    toast.error(e instanceof Error ? e.message : String(e))
+-  })
++  let finalText = text
++  let metadata: { worksyRefs: unknown[] } | undefined
++  if (refs.length > 0) {
++    const contents = (await Promise.all(refs.map(safeFetchRefContent))).filter(
++      (c): c is NonNullable<typeof c> => c !== null
++    )
++    if (contents.length > 0) {
++      const { block, anyTruncated } = buildContextBlock(contents)
++      finalText = `${block}\n\n${text}`
++      metadata = {
++        worksyRefs: contents.map((c) => ({
++          type: c.type,
++          id: c.id,
++          label: c.label,
++          content: c.content,
++          truncated: c.truncated
++        }))
++      }
++      if (anyTruncated) toast.warning('部分引用内容较长已截断，AI 可能看不到完整内容')
++    }
++  }
++  chat.value
++    ?.sendMessage(metadata ? { text: finalText, metadata } : { text: finalText })
++    .catch((e: unknown) => {
++      console.error('Chat error:', e)
++      toast.error(e instanceof Error ? e.message : String(e))
++    })
+ }
+ 
+ function handleStop() {
+@@ -218,5 +243,7 @@ function handleClearChat() {
+ 
+       <AcpPermissionDialog />
+     </template>
++
++    <WorksyRefDrawer />
+   </div>
+ </template>
+diff --git a/src/components/SafariBanner.vue b/src/components/SafariBanner.vue
+index 49b0b587..a9ae94f1 100644
+--- a/src/components/SafariBanner.vue
++++ b/src/components/SafariBanner.vue
+@@ -1,10 +1,10 @@
+ <script setup lang="ts">
+ import { useLocalStorage } from '@vueuse/core'
+ 
+-import { IS_BROWSER, IS_TAURI } from '@/constants'
+-
+ const dismissed = useLocalStorage('safari-banner-dismissed', false)
+-const show = !IS_TAURI && IS_BROWSER && !window.showSaveFilePicker
++// Worksy embed: OpenPencil 嵌在 Worksy 的 iframe 中、文件存进 Worksy 后端,
++// "浏览器不支持本地文件 API" 的提示对用户无意义,直接隐藏。
++const show = false
+ </script>
+ 
+ <template>
+diff --git a/src/components/chat/ChatInput.vue b/src/components/chat/ChatInput.vue
+index e8b9e59e..979f6fb4 100644
+--- a/src/components/chat/ChatInput.vue
++++ b/src/components/chat/ChatInput.vue
+@@ -1,10 +1,11 @@
+ <script setup lang="ts">
+ import { TooltipProvider } from 'reka-ui'
+-import { computed, ref } from 'vue'
++import { computed, ref, watch } from 'vue'
+ 
+ import ProviderModelSelect from '@/components/chat/ProviderModelSelect.vue'
+-import ProviderSettings from '@/components/chat/ProviderSettings/ProviderSettings.vue'
++import WorksyRefBar from '@/components/chat/WorksyRefBar.vue'
+ import AppInput from '@/components/ui/AppInput.vue'
++import type { WorksyRef } from '@/app/worksy/references'
+ import Tip from '@/components/ui/Tip.vue'
+ import { useButtonUI } from '@/components/ui/button'
+ import { useAIChat } from '@/app/ai/chat/use'
+@@ -20,11 +21,19 @@ const { status } = defineProps<{
+ }>()
+ 
+ const emit = defineEmits<{
+-  submit: [text: string]
++  submit: [text: string, refs: WorksyRef[]]
+   stop: []
+ }>()
+ 
+ const input = ref('')
++const refBar = ref<InstanceType<typeof WorksyRefBar> | null>(null)
++watch(input, (v) => refBar.value?.handleInput(v))
++function onKeydown(e: KeyboardEvent) {
++  if (refBar.value?.handleKeydown(e)) e.preventDefault()
++}
++function onPicked() {
++  input.value = input.value.replace(/@([^\s@]*)$/, '')
++}
+ 
+ const isStreaming = computed(() => status === 'streaming' || status === 'submitted')
+ const isACPProvider = computed(() => providerID.value.startsWith('acp:'))
+@@ -49,9 +58,11 @@ const selectedModelName = computed(() => {
+ function handleSubmit(e: Event) {
+   e.preventDefault()
+   const text = input.value.trim()
+-  if (!text) return
+-  emit('submit', text)
++  const refs = refBar.value?.getRefs() ?? []
++  if (!text && refs.length === 0) return
++  emit('submit', text, refs)
+   input.value = ''
++  refBar.value?.clearRefs()
+ }
+ </script>
+ 
+@@ -78,14 +89,12 @@ function handleSubmit(e: Event) {
+         <ProviderModelSelect v-else>
+           <template #value>{{ selectedModelName }}</template>
+         </ProviderModelSelect>
+-
+-        <div class="ml-auto">
+-          <ProviderSettings />
+-        </div>
+       </div>
+ 
++      <!-- Worksy 引用：待发 chip + @ 候选 -->
++      <WorksyRefBar ref="refBar" @picked="onPicked" />
+       <!-- Input form -->
+-      <form class="flex gap-1.5" @submit="handleSubmit">
++      <form class="flex gap-1.5" @submit="handleSubmit" @keydown="onKeydown">
+         <AppInput
+           v-model="input"
+           test-id="chat-input"
+diff --git a/src/components/chat/ChatMessage.vue b/src/components/chat/ChatMessage.vue
+index acda55e8..2e20023f 100644
+--- a/src/components/chat/ChatMessage.vue
++++ b/src/components/chat/ChatMessage.vue
+@@ -7,8 +7,24 @@ import 'vue-stream-markdown/index.css'
+ 
+ import type { UIDataTypes, UIMessage, UIMessagePart, UITools } from 'ai'
+ 
++import { computed } from 'vue'
++
++import { stripContext, openRefDrawer, type RefMeta } from '@/app/worksy/references'
++
+ const { message } = defineProps<{ message: UIMessage }>()
+ 
++const worksyRefs = computed<RefMeta[]>(
++  () => (message.metadata as { worksyRefs?: RefMeta[] } | undefined)?.worksyRefs ?? []
++)
++const userText = computed(() =>
++  stripContext(
++    message.parts
++      .filter(isTextUIPart)
++      .map((p) => p.text)
++      .join('')
++  )
++)
++
+ type ToolPart = Extract<UIMessagePart<UIDataTypes, UITools>, { toolCallId: string }>
+ 
+ function toolDisplayName(part: ToolPart): string {
+@@ -112,17 +128,26 @@ function partKey(part: UIMessagePart<UIDataTypes, UITools>, index: number): stri
+       </template>
+ 
+       <!-- User message -->
+-      <div
+-        v-else-if="message.role === 'user'"
+-        data-test-id="chat-text-bubble"
+-        class="rounded-xl rounded-br-md bg-accent px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-white"
+-      >
+-        {{
+-          message.parts
+-            .filter(isTextUIPart)
+-            .map((p) => p.text)
+-            .join('')
+-        }}
++      <div v-else-if="message.role === 'user'" class="flex flex-col items-end gap-1">
++        <div
++          v-if="userText"
++          data-test-id="chat-text-bubble"
++          class="rounded-xl rounded-br-md bg-accent px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-white"
++        >
++          {{ userText }}
++        </div>
++        <div v-if="worksyRefs.length" class="flex flex-wrap justify-end gap-1">
++          <button
++            v-for="r in worksyRefs"
++            :key="`${r.type}:${r.id}`"
++            type="button"
++            class="inline-flex items-center gap-1 rounded bg-hover px-1.5 py-0.5 text-[10px] text-surface hover:bg-accent/20"
++            @click="openRefDrawer(r)"
++          >
++            <icon-lucide-at-sign class="size-2.5 text-accent" />
++            {{ r.label }}
++          </button>
++        </div>
+       </div>
+     </div>
+   </div>
+diff --git a/src/components/chat/ProviderSetup.vue b/src/components/chat/ProviderSetup.vue
+index db2e82b0..e2bce07e 100644
+--- a/src/components/chat/ProviderSetup.vue
++++ b/src/components/chat/ProviderSetup.vue
+@@ -1,121 +1,21 @@
+ <script setup lang="ts">
+-import { computed, ref } from 'vue'
+-
+-import ProviderSelectField from '@/components/chat/ProviderSelect/ProviderSelectField.vue'
+-import AppInput from '@/components/ui/AppInput.vue'
+-import AppTextButton from '@/components/ui/AppTextButton.vue'
+-import { useAIChat } from '@/app/ai/chat/use'
+-import { ACP_AGENTS } from '@open-pencil/core/constants'
+-import { openExternalLink } from '@/app/shell/ui'
+-import { useI18n } from '@open-pencil/vue'
+-
+-const { providerID, providerDef, setAPIKey, customBaseURL, customModelID } = useAIChat()
+-const { dialogs } = useI18n()
+-
+-const isACP = computed(() => providerID.value.startsWith('acp:'))
+-const acpAgent = computed(() => {
+-  if (!isACP.value) return null
+-  const id = providerID.value.replace('acp:', '')
+-  return ACP_AGENTS.find((a) => a.id === id) ?? null
+-})
+-
+-const keyInput = ref('')
+-const baseURLInput = ref(customBaseURL.value)
+-const customModelInput = ref(customModelID.value)
+-
+-function save() {
+-  const key = keyInput.value.trim()
+-  if (!key) return
+-  if (providerDef.value.supportsCustomBaseURL) {
+-    customBaseURL.value = baseURLInput.value.trim()
+-  }
+-  if (providerDef.value.supportsCustomModel) {
+-    customModelID.value = customModelInput.value.trim()
+-  }
+-  setAPIKey(key)
+-  keyInput.value = ''
+-}
++// Worksy 定制（iter/18 阶段3）：设计 AI 由平台「系统设置 → 模型配置」的 design_assist 槽位统一托管，
++// 经后端 LLM 代理网关调用，真实 key 不出后端、用户无需自带 key。
++// 故砸掉上游的 BYO-key 表单（供应商选择 / base-url / api-key 输入），仅在「未配置」时显示引导提示。
++// 已配置时 isConfigured=true，ChatPanel 直接进入对话，根本不渲染本组件。
+ </script>
+ 
+ <template>
+-  <div data-test-id="provider-setup" class="flex flex-1 flex-col items-center justify-center px-6">
++  <div
++    data-test-id="provider-setup"
++    class="flex flex-1 flex-col items-center justify-center px-6 text-center"
++  >
+     <icon-lucide-sparkles class="mb-3 size-7 text-muted" />
+-    <p class="mb-5 text-center text-xs text-muted">{{ dialogs.connectAIProvider }}</p>
+-
+-    <form v-if="!isACP" class="flex w-full flex-col gap-2" @submit.prevent="save">
+-      <ProviderSelectField test-id="provider-selector" />
+-
+-      <!-- Base URL (compatible providers only) -->
+-      <AppInput
+-        v-if="providerDef.supportsCustomBaseURL"
+-        v-model="baseURLInput"
+-        test-id="provider-base-url"
+-        :placeholder="dialogs.baseURLPlaceholder"
+-      />
+-
+-      <!-- Optional custom model ID for providers that support arbitrary model IDs. -->
+-      <AppInput
+-        v-if="providerDef.supportsCustomModel && providerID !== 'openrouter'"
+-        v-model="customModelInput"
+-        test-id="provider-custom-model"
+-        :placeholder="dialogs.modelIDPlaceholder"
+-      />
+-
+-      <AppInput
+-        v-model="keyInput"
+-        type="password"
+-        test-id="api-key-input"
+-        :placeholder="providerDef.keyPlaceholder"
+-      />
+-
+-      <button
+-        type="submit"
+-        data-test-id="api-key-save"
+-        class="mt-1 w-full rounded bg-accent py-1.5 text-xs font-medium text-white hover:bg-accent/90"
+-        :disabled="!keyInput.trim()"
+-      >
+-        {{ dialogs.connect }}
+-      </button>
+-    </form>
+-
+-    <!-- ACP agent — no API key needed -->
+-    <div v-else class="flex w-full flex-col gap-2">
+-      <ProviderSelectField test-id="provider-selector" />
+-
+-      <p class="text-center text-[10px] leading-relaxed text-muted">
+-        Uses your existing {{ acpAgent?.name }} subscription.
+-        <template v-if="acpAgent?.installCommand">
+-          Install it with
+-          <code class="rounded bg-input px-1 py-0.5 font-mono text-[9px]">{{
+-            acpAgent.installCommand
+-          }}</code>
+-          and sign in before sending your first message.
+-        </template>
+-        <template v-else>
+-          Make sure
+-          <code class="rounded bg-input px-1 py-0.5 font-mono text-[9px]">{{
+-            acpAgent?.command
+-          }}</code>
+-          is installed and authenticated.
+-        </template>
+-      </p>
+-    </div>
+-
+-    <AppTextButton
+-      v-if="!isACP && providerDef.keyURL"
+-      test-id="api-key-get-link"
+-      underline
+-      :ui="{ base: 'mt-2.5' }"
+-      @click="openExternalLink(providerDef.keyURL as string)"
+-    >
+-      {{ dialogs.getAPIKey({ provider: providerDef.name }) }}
+-    </AppTextButton>
+-
+-    <p
+-      v-if="providerID === 'openrouter'"
+-      class="mt-3 text-center text-[10px] leading-relaxed text-muted/50"
+-    >
+-      {{ dialogs.oneKeyManyModels }}
++    <p class="mb-2 text-sm font-medium">设计 AI 暂不可用</p>
++    <p class="max-w-xs text-xs leading-relaxed text-muted">
++      AI 助手由 Worksy 统一配置。请联系管理员在「系统设置 → 模型配置」为
++      <span class="font-mono">design_assist</span>
++      槽位绑定一个启用的供应商与模型，然后刷新本页。
+     </p>
+   </div>
+ </template>
+diff --git a/src/components/chat/WorksyRefBar.vue b/src/components/chat/WorksyRefBar.vue
+new file mode 100644
+index 00000000..743f8785
+--- /dev/null
++++ b/src/components/chat/WorksyRefBar.vue
+@@ -0,0 +1,142 @@
++<script setup lang="ts">
++import { ref, computed } from 'vue'
++
++import { worksyRefsEnabled, mentionSearch, type WorksyRef } from '@/app/worksy/references'
++
++const pending = ref<WorksyRef[]>([])
++const open = ref(false)
++const query = ref('')
++const candidates = ref<WorksyRef[]>([])
++const active = ref(0)
++let seq = 0
++let timer: ReturnType<typeof setTimeout> | null = null
++
++const emit = defineEmits<{ picked: [] }>()
++
++function refKey(r: WorksyRef) {
++  return `${r.type}:${r.id}`
++}
++
++async function search(q: string) {
++  const mine = ++seq
++  try {
++    const res = await mentionSearch(q)
++    if (mine !== seq) return
++    candidates.value = res.filter((r) => !pending.value.some((p) => refKey(p) === refKey(r)))
++    active.value = 0
++  } catch {
++    if (mine === seq) candidates.value = []
++  }
++}
++
++/** 输入变化：检测尾部 @token */
++function handleInput(text: string) {
++  if (!worksyRefsEnabled) return
++  const m = /@([^\s@]*)$/.exec(text)
++  if (!m) {
++    close()
++    return
++  }
++  open.value = true
++  query.value = m[1]
++  if (timer) clearTimeout(timer)
++  timer = setTimeout(() => search(query.value), 160)
++}
++
++function pick(r: WorksyRef) {
++  if (!pending.value.some((p) => refKey(p) === refKey(r))) pending.value.push(r)
++  close()
++  emit('picked') // 通知 ChatInput 去掉尾部 @token
++}
++
++/** 键盘：开时拦 ↑↓/Enter/Esc，返回 true 表示已处理 */
++function handleKeydown(e: KeyboardEvent): boolean {
++  if (!open.value || candidates.value.length === 0) return false
++  if (e.key === 'ArrowDown') {
++    active.value = (active.value + 1) % candidates.value.length
++    return true
++  }
++  if (e.key === 'ArrowUp') {
++    active.value = (active.value - 1 + candidates.value.length) % candidates.value.length
++    return true
++  }
++  if (e.key === 'Enter') {
++    pick(candidates.value[active.value])
++    return true
++  }
++  if (e.key === 'Escape') {
++    close()
++    return true
++  }
++  return false
++}
++
++function close() {
++  open.value = false
++  candidates.value = []
++  query.value = ''
++}
++function removeRef(i: number) {
++  pending.value.splice(i, 1)
++}
++function getRefs(): WorksyRef[] {
++  return [...pending.value]
++}
++function clearRefs() {
++  pending.value = []
++  close()
++}
++
++defineExpose({ handleInput, handleKeydown, getRefs, clearRefs })
++
++const grouped = computed(() => {
++  const wi = candidates.value.filter((c) => c.type === 'work_item')
++  const doc = candidates.value.filter((c) => c.type === 'document')
++  return [
++    { key: 'work_item', title: '需求 · 任务 · Bug', items: wi },
++    { key: 'document', title: '文档', items: doc }
++  ].filter((g) => g.items.length > 0)
++})
++function flatIndex(r: WorksyRef): number {
++  return candidates.value.findIndex((c) => c.type === r.type && c.id === r.id)
++}
++</script>
++
++<template>
++  <div v-if="worksyRefsEnabled" class="relative">
++    <!-- 待发 chip 行 -->
++    <div v-if="pending.length" class="mb-1 flex flex-wrap gap-1">
++      <span
++        v-for="(r, i) in pending"
++        :key="refKey(r)"
++        class="inline-flex items-center gap-1 rounded bg-hover px-1.5 py-0.5 text-[10px] text-surface"
++      >
++        <icon-lucide-at-sign class="size-2.5 text-accent" />
++        {{ r.label }}
++        <button type="button" class="text-muted hover:text-surface" @click="removeRef(i)">
++          <icon-lucide-x class="size-2.5" />
++        </button>
++      </span>
++    </div>
++    <!-- @ 候选下拉 -->
++    <div
++      v-if="open && grouped.length"
++      class="absolute bottom-full left-0 z-50 mb-1 max-h-60 w-72 overflow-auto rounded-lg border border-border bg-canvas p-1 shadow-lg"
++    >
++      <div v-for="g in grouped" :key="g.key">
++        <div class="px-2 py-1 text-[10px] text-muted">{{ g.title }}</div>
++        <button
++          v-for="r in g.items"
++          :key="refKey(r)"
++          type="button"
++          class="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs text-surface"
++          :class="flatIndex(r) === active ? 'bg-accent/20' : 'hover:bg-hover'"
++          @mousedown.prevent="pick(r)"
++        >
++          <span class="truncate font-medium">{{ r.label }}</span>
++          <span v-if="r.sublabel" class="truncate text-[10px] text-muted">{{ r.sublabel }}</span>
++        </button>
++      </div>
++    </div>
++  </div>
++</template>
+diff --git a/src/components/chat/WorksyRefDrawer.vue b/src/components/chat/WorksyRefDrawer.vue
+new file mode 100644
+index 00000000..112ed38d
+--- /dev/null
++++ b/src/components/chat/WorksyRefDrawer.vue
+@@ -0,0 +1,46 @@
++<script setup lang="ts">
++import { Markdown } from 'vue-stream-markdown'
++import 'vue-stream-markdown/index.css'
++
++import { worksyDrawerState, closeRefDrawer, navigateInWorksy } from '@/app/worksy/references'
++</script>
++
++<template>
++  <Teleport to="body">
++    <div
++      v-if="worksyDrawerState"
++      class="fixed inset-0 z-[100] flex justify-end bg-black/30"
++      @click.self="closeRefDrawer()"
++    >
++    <div class="flex h-full w-[420px] max-w-[90vw] flex-col border-l border-border bg-canvas">
++      <div class="flex items-center gap-2 border-b border-border px-4 py-3">
++        <span class="text-xs text-muted">{{
++          worksyDrawerState.type === 'work_item' ? '需求' : '文档'
++        }}</span>
++        <span class="flex-1 truncate text-sm font-semibold text-surface">{{
++          worksyDrawerState.label
++        }}</span>
++        <button
++          type="button"
++          class="rounded px-2 py-1 text-[11px] text-accent hover:bg-hover"
++          @click="navigateInWorksy(worksyDrawerState)"
++        >
++          在 Worksy 中打开
++        </button>
++        <button type="button" class="text-muted hover:text-surface" @click="closeRefDrawer()">
++          <icon-lucide-x class="size-4" />
++        </button>
++      </div>
++      <div
++        v-if="worksyDrawerState.truncated"
++        class="border-b border-border bg-accent/10 px-4 py-1.5 text-[11px] text-accent"
++      >
++        ⚠️ 内容较长已截断，点「在 Worksy 中打开」看完整
++      </div>
++      <div class="min-h-0 flex-1 overflow-auto px-4 py-3">
++        <Markdown :content="worksyDrawerState.content" :mermaid="false" class="chat-markdown" />
++      </div>
++    </div>
++    </div>
++  </Teleport>
++</template>
+diff --git a/src/main.ts b/src/main.ts
+index 8bfd6d26..2dc15e5f 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -12,6 +12,10 @@ preloadFonts()
+ const head = createHead()
+ createApp(App).use(router).use(head).mount('#app')
+ 
++// Worksy patch: 嵌入式 iframe(被 Worksy 后端实时托管)不需要 PWA/离线缓存。
++// 配合 vite/pwa.ts 的 selfDestroying:true——注册的是"自毁型" SW:激活即注销自身 + 清空所有缓存。
++// 旧版用户浏览器里遗留的缓存型 SW 会经 autoUpdate 拉到此自毁 SW 而清除,根治"重建 dist 后读到旧 bundle、
++// AI 配置注入失效、设计 AI 暂不可用反复复发"。
+ if (!IS_TAURI) {
+   void import('virtual:pwa-register').then(({ registerSW }) => {
+     registerSW({ immediate: true })
+diff --git a/src/router.ts b/src/router.ts
+index 6d1c2ac8..4798c3d4 100644
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -3,7 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
+ import EditorView from './views/EditorView.vue'
+ 
+ const router = createRouter({
+-  history: createWebHistory(),
++  history: createWebHistory(import.meta.env.BASE_URL),
+   routes: [
+     { path: '/', component: EditorView },
+     { path: '/demo', component: EditorView, meta: { demo: true } },
+diff --git a/src/views/EditorView.vue b/src/views/EditorView.vue
+index 8c431229..f27cd9d3 100644
+--- a/src/views/EditorView.vue
++++ b/src/views/EditorView.vue
+@@ -17,8 +17,9 @@ import { appMenuShortcut } from '@/app/shell/menu/shortcut'
+ import { createDemoShapes } from '@/app/demo/document'
+ import { useEditorStore } from '@/app/editor/active-store'
+ import { createTab, activeTab, getActiveStore, tabCount } from '@/app/tabs'
++import { initWorksyBridge } from '@/app/worksy/bridge'
+ 
+-import CollabPanel from '@/components/CollabPanel/CollabPanel.vue'
++// Worksy patch: 移除 collab 顶栏（Share + 外部协作头像），嵌入 Worksy 时多余；编辑器主体保留
+ import EditorCanvas from '@/components/EditorCanvas.vue'
+ import LayersPanel from '@/components/LayersPanel.vue'
+ import MobileDrawer from '@/components/MobileDrawer.vue'
+@@ -86,6 +87,7 @@ async function bindAssociatedFileOpen() {
+ }
+ 
+ onMounted(async () => {
++  initWorksyBridge(getActiveStore)
+   try {
+     const mcp = await spawnMCPIfNeeded()
+     mcpCleanup.value = mcp?.disconnect ?? null
+@@ -155,11 +157,6 @@ onUnmounted(() => {
+         :max-size="30"
+         class="flex flex-col"
+       >
+-        <div
+-          class="flex shrink-0 items-center justify-between border-b border-border px-1.5 py-1.5"
+-        >
+-          <CollabPanel />
+-        </div>
+         <PropertiesPanel />
+       </SplitterPanel>
+     </SplitterGroup>
+diff --git a/tests/worksy/codec.test.ts b/tests/worksy/codec.test.ts
+new file mode 100644
+index 00000000..4b90d512
+--- /dev/null
++++ b/tests/worksy/codec.test.ts
+@@ -0,0 +1,23 @@
++import { test, expect } from 'bun:test'
++
++import { base64ToBytes, bytesToBase64, unwrapFigContent, wrapFigContent } from '../../src/app/worksy/codec'
++
++test('base64 round-trips arbitrary bytes', () => {
++  const bytes = new Uint8Array([0, 1, 2, 255, 128, 64, 7, 13, 0, 200])
++  expect(Array.from(base64ToBytes(bytesToBase64(bytes)))).toEqual(Array.from(bytes))
++})
++
++test('wrap then unwrap returns identical bytes', () => {
++  const bytes = new Uint8Array([10, 20, 30, 200, 0, 99])
++  const content = wrapFigContent(bytes)
++  expect(content.format).toBe('fig')
++  expect(content.v).toBe(1)
++  expect(Array.from(unwrapFigContent(content)!)).toEqual(Array.from(bytes))
++})
++
++test('unwrap rejects null / empty / wrong format', () => {
++  expect(unwrapFigContent(null)).toBeNull()
++  expect(unwrapFigContent({})).toBeNull()
++  expect(unwrapFigContent({ format: 'fig', v: 1, data: '' })).toBeNull()
++  expect(unwrapFigContent({ format: 'png', v: 1, data: 'AAAA' })).toBeNull()
++})
+diff --git a/vite/pwa.ts b/vite/pwa.ts
+index 4e185ac4..5c7a81fc 100644
+--- a/vite/pwa.ts
++++ b/vite/pwa.ts
+@@ -3,6 +3,10 @@ import { VitePWA } from 'vite-plugin-pwa'
+ export function openPencilPwaPlugin() {
+   return VitePWA({
+     registerType: 'autoUpdate',
++    // Worksy patch: 嵌入式 iframe 不需要离线 PWA;且 SW 缓存旧 bundle 会在每次重建 dist 后让用户读到旧版、
++    // AI 配置注入失效"设计 AI 暂不可用"复发。selfDestroying 生成自毁型 SW:激活即注销自身+清所有缓存,
++    // 旧版浏览器经 autoUpdate 拉到它即自愈,且此后不再有持久 SW。
++    selfDestroying: true,
+     devOptions: { enabled: false },
+     workbox: {
+       maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,

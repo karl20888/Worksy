@@ -78,6 +78,72 @@ pub fn init_bare(disk_path: &Path, default_branch: &str) -> Result<(), ApiError>
     Ok(())
 }
 
+/// 脱敏 URL 里的 userinfo（`scheme://user:pass@host` → `scheme://***@host`），用于回显/日志/审计。
+pub fn redact_url(url: &str) -> String {
+    if let Some(scheme_end) = url.find("://") {
+        let after = scheme_end + 3;
+        let rest = &url[after..];
+        let authority_end = rest.find('/').unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        if let Some(at) = authority.find('@') {
+            return format!(
+                "{}***@{}{}",
+                &url[..after],
+                &authority[at + 1..],
+                &rest[authority_end..]
+            );
+        }
+    }
+    url.to_string()
+}
+
+/// `git clone --bare <url> <disk_path>`（同步阻塞，调用方包 spawn_blocking）。仅供导入外部仓库用。
+/// ⚠️ 安全：仅校验 scheme=http/https，**不挡内网地址**——团队从内网 GitLab/Gitea 导入是本功能的主用例，
+/// 故内网可达按设计放行；触发者须有项目写权限（owner/pm/dev）。回显/日志/审计前对 URL userinfo 脱敏。
+pub fn clone_bare(url: &str, disk_path: &Path) -> Result<(), ApiError> {
+    if let Some(parent) = disk_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("建仓库父目录失败: {e}")))?;
+    }
+    let output = std::process::Command::new("git")
+        .arg("clone")
+        .arg("--bare")
+        .arg(url)
+        .arg(disk_path)
+        // 关掉交互式凭据提示，避免私有仓库 URL 卡住进程等输入
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("spawn git clone 失败: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // stderr 常含完整 URL（带 user:token），回显/日志前把原 URL 替成脱敏形式
+        let redacted_url = redact_url(url);
+        let snippet: String = stderr
+            .replace(url, &redacted_url)
+            .chars()
+            .take(300)
+            .collect();
+        tracing::warn!("git clone --bare 失败: {snippet}");
+        return Err(ApiError::BadRequest(format!(
+            "克隆失败：{}",
+            snippet.trim()
+        )));
+    }
+    Ok(())
+}
+
+/// 读裸仓库 HEAD 指向的默认分支短名（克隆后探测；失败回退 "main"）。
+pub fn detect_default_branch(disk_path: &Path) -> String {
+    git2::Repository::open(disk_path)
+        .ok()
+        .and_then(|repo| {
+            repo.head()
+                .ok()
+                .and_then(|h| h.shorthand().map(String::from))
+        })
+        .unwrap_or_else(|| "main".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +175,23 @@ mod tests {
         assert!(!is_valid_branch_name("a..b")); // 双点
         assert!(!is_valid_branch_name("x/")); // 斜杠结尾
         assert!(!is_valid_branch_name("a~b")); // 非法字符
+    }
+
+    #[test]
+    fn redact_url_strips_credentials() {
+        assert_eq!(
+            redact_url("https://user:token@github.com/o/r.git"),
+            "https://***@github.com/o/r.git"
+        );
+        assert_eq!(
+            redact_url("http://bob:pw@10.0.0.5/x.git"),
+            "http://***@10.0.0.5/x.git"
+        );
+        // 无凭据原样返回
+        assert_eq!(
+            redact_url("https://github.com/o/r.git"),
+            "https://github.com/o/r.git"
+        );
     }
 
     #[test]

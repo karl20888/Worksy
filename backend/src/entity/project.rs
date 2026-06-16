@@ -34,6 +34,9 @@ pub struct Model {
     /// 下一个画板编号种子；新建画板时原子 +1。
     pub next_drawing_seq: i64,
 
+    /// 下一个设计稿编号种子；新建设计时原子 +1。
+    pub next_design_seq: i64,
+
     /// 看板 WIP 限制，结构 `{"doing": 5, "reviewing": 3}`，缺失键表示不限。
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub wip_limits: Option<JsonValue>,

@@ -39,7 +39,14 @@ impl ActiveModelBehavior for ActiveModel {}
 
 pub const TASK_WORK_ITEM_DRAFT: &str = "work_item_draft";
 pub const TASK_WORK_ITEM_BREAKDOWN: &str = "work_item_breakdown";
-pub const ALL_TASK_TYPES: &[&str] = &[TASK_WORK_ITEM_DRAFT, TASK_WORK_ITEM_BREAKDOWN];
+pub const TASK_PR_SUMMARY: &str = "pr_summary";
+pub const TASK_DESIGN_ASSIST: &str = "design_assist";
+pub const ALL_TASK_TYPES: &[&str] = &[
+    TASK_WORK_ITEM_DRAFT,
+    TASK_WORK_ITEM_BREAKDOWN,
+    TASK_PR_SUMMARY,
+    TASK_DESIGN_ASSIST,
+];
 
 pub fn is_valid_task_type(t: &str) -> bool {
     ALL_TASK_TYPES.contains(&t)
@@ -52,6 +59,7 @@ mod tests {
     #[test]
     fn task_type_validation() {
         assert!(is_valid_task_type("work_item_draft"));
+        assert!(is_valid_task_type("design_assist"));
         assert!(!is_valid_task_type("unknown"));
     }
 }

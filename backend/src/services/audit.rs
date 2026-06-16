@@ -86,6 +86,10 @@ pub const ACTION_DRAWING_SNAPSHOT: &str = "drawing.snapshot";
 pub const ACTION_DRAWING_LINK: &str = "drawing.link";
 pub const ACTION_DRAWING_UNLINK: &str = "drawing.unlink";
 
+pub const ACTION_DESIGN_CREATE: &str = "design.create";
+pub const ACTION_DESIGN_UPDATE: &str = "design.update";
+pub const ACTION_DESIGN_DELETE: &str = "design.delete";
+
 pub const ACTION_REPO_CREATE: &str = "repo.create";
 pub const ACTION_REPO_DELETE: &str = "repo.delete";
 
@@ -104,5 +108,6 @@ pub const TARGET_COMMENT: &str = "comment";
 pub const TARGET_ATTACHMENT: &str = "attachment";
 pub const TARGET_TEST_CASE: &str = "test_case";
 pub const TARGET_DRAWING: &str = "drawing";
+pub const TARGET_DESIGN: &str = "design";
 pub const TARGET_REPOSITORY: &str = "repository";
 pub const TARGET_PULL_REQUEST: &str = "pull_request";

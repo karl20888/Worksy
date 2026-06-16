@@ -38,6 +38,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import CommentSection from '@/components/CommentSection.vue'
 import WorkItemLinksSection from '@/components/WorkItemLinksSection.vue'
+import WorkItemCodeSection from '@/components/WorkItemCodeSection.vue'
 import {
   UiAvatar,
   UiBadge,
@@ -390,6 +391,16 @@ const SEVERITY_OPTIONS: SelectOption[] = [
           <!-- 关联（沿用现有，视觉自带分隔） -->
           <section class="rekaui-island">
             <WorkItemLinksSection :work-item-id="wi.id" />
+          </section>
+
+          <!-- 关联代码（工作项↔分支/PR 闭环） -->
+          <section class="rekaui-island">
+            <WorkItemCodeSection
+              :work-item-id="wi.id"
+              :project-id="wi.project_id"
+              :item-key="wi.key"
+              :title="wi.title"
+            />
           </section>
 
           <!-- 讨论 -->
