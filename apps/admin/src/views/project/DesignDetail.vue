@@ -7,6 +7,7 @@ import { getDesign, getDesignAiConfig, updateDesign, uploadThumbnail, type Desig
 import { clearDesignAiSeed, OP_AI_PREFIX } from '@/api/designAiSeed'
 import { useAuthStore } from '@/stores/auth'
 import ReferenceBacklinks from '@/components/ReferenceBacklinks.vue'
+import { refToPath } from '@/api/references'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,7 +22,9 @@ const saveStatus = ref<'idle' | 'saved' | 'saving' | 'dirty'>('idle')
 
 // OpenPencil 设计子应用：base=/openpencil/ 的独立 SPA（dev 由 vite proxy 转发到 backend 18090）。
 // 通过 query 透传文档 id + 鉴权 token，编辑器自行拉取/保存内容。
-const iframeUrl = computed(() => `/openpencil/?id=${dsnId.value}&token=${auth.token ?? ''}`)
+const iframeUrl = computed(
+  () => `/openpencil/?id=${dsnId.value}&token=${auth.token ?? ''}&project=${route.params.id}`,
+)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 
 async function loadAll() {
@@ -132,6 +135,18 @@ async function onMessage(ev: MessageEvent) {
     }
     case 'op-status': {
       if (typeof msg.status === 'string') saveStatus.value = msg.status
+      break
+    }
+    case 'op-navigate': {
+      // OpenPencil 聊天「在 Worksy 中打开」→ 跳到被引需求/文档
+      const t = msg.target as { type: string; id: number } | undefined
+      if (t) {
+        const path = refToPath(
+          { type: t.type as 'work_item' | 'document', id: t.id },
+          Number(route.params.id),
+        )
+        if (path) router.push(path)
+      }
       break
     }
     default:

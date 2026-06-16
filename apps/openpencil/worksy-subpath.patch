@@ -479,6 +479,149 @@ index 00000000..820c7b42
 +    return null
 +  }
 +}
+diff --git a/src/app/worksy/references.ts b/src/app/worksy/references.ts
+new file mode 100644
+index 00000000..4e4fca72
+--- /dev/null
++++ b/src/app/worksy/references.ts
+@@ -0,0 +1,137 @@
++// Worksy 设计 AI 聊天引用：同源调 Worksy 接口搜需求/文档、取正文、拼隐藏上下文块。
++// 仅当 iframe 内 + URL 带 token + project 时启用。
++import { ref } from 'vue'
++
++const params = new URLSearchParams(window.location.search)
++const TOKEN = params.get('token') ?? ''
++const PROJECT_ID = params.get('project') ?? ''
++const IN_IFRAME = window.parent !== window
++
++export const worksyRefsEnabled = IN_IFRAME && !!TOKEN && !!PROJECT_ID
++
++// 上下文预算（32k tokens 模型）：单条 ~8000 字、总 ~12000 字
++export const PER_REF_LIMIT = 8000
++export const TOTAL_LIMIT = 12000
++
++// 隐藏上下文分隔符（用罕见角括字符，避免与正文冲突）
++export const CTX_OPEN = '‹worksy-ctx›'
++export const CTX_CLOSE = '‹/worksy-ctx›'
++
++export type RefType = 'work_item' | 'document'
++export interface WorksyRef {
++  type: RefType
++  id: number
++  label: string
++  sublabel?: string
++}
++export interface RefContent extends WorksyRef {
++  content: string
++  truncated: boolean
++}
++
++interface MentionItem {
++  kind: string
++  type: string | null
++  id: number
++  label: string
++  sublabel: string | null
++}
++
++async function api<T>(path: string): Promise<T> {
++  const res = await fetch(path, { headers: { Authorization: `Bearer ${TOKEN}` } })
++  if (!res.ok) throw new Error(`HTTP ${res.status}`)
++  return res.json() as Promise<T>
++}
++
++export async function mentionSearch(q: string): Promise<WorksyRef[]> {
++  if (!worksyRefsEnabled) return []
++  const data = await api<{ items: MentionItem[] }>(
++    `/api/projects/${PROJECT_ID}/mention-search?types=work_item,document&q=${encodeURIComponent(q)}`
++  )
++  return data.items
++    .filter((i) => i.type === 'work_item' || i.type === 'document')
++    .map((i) => ({
++      type: i.type as RefType,
++      id: i.id,
++      label: i.label,
++      sublabel: i.sublabel ?? undefined
++    }))
++}
++
++export async function fetchRefContent(ref: WorksyRef): Promise<RefContent> {
++  let raw = ''
++  if (ref.type === 'work_item') {
++    const w = await api<{ title: string; description?: string; acceptance_criteria?: string }>(
++      `/api/work-items/${ref.id}`
++    )
++    raw = `标题：${w.title}\n\n描述：\n${w.description ?? '(无)'}\n\n验收标准：\n${w.acceptance_criteria ?? '(无)'}`
++  } else {
++    const d = await api<{ title: string; content?: string }>(`/api/documents/${ref.id}`)
++    raw = `标题：${d.title}\n\n${d.content ?? '(无正文)'}`
++  }
++  const truncated = raw.length > PER_REF_LIMIT
++  return { ...ref, content: truncated ? raw.slice(0, PER_REF_LIMIT) : raw, truncated }
++}
++
++/** 失败不抛：删/4xx 返回 null，调用方过滤 */
++export async function safeFetchRefContent(ref: WorksyRef): Promise<RefContent | null> {
++  try {
++    return await fetchRefContent(ref)
++  } catch {
++    return null
++  }
++}
++
++/** 拼隐藏上下文块（总量封顶）。anyTruncated=是否有内容被截 */
++export function buildContextBlock(contents: RefContent[]): { block: string; anyTruncated: boolean } {
++  let used = 0
++  let anyTruncated = false
++  const parts: string[] = []
++  for (const c of contents) {
++    if (c.truncated) anyTruncated = true
++    let body = c.content
++    if (used + body.length > TOTAL_LIMIT) {
++      body = body.slice(0, Math.max(0, TOTAL_LIMIT - used))
++      anyTruncated = true
++    }
++    used += body.length
++    const kind = c.type === 'work_item' ? '需求' : '文档'
++    parts.push(`【${kind} ${c.label}】\n${body}`)
++    if (used >= TOTAL_LIMIT) break
++  }
++  const block = `${CTX_OPEN}\n以下是用户引用的参考资料，设计时请参考：\n\n${parts.join('\n\n')}\n${CTX_CLOSE}`
++  return { block, anyTruncated }
++}
++
++/** 显示侧：从消息 text 剥掉 ‹worksy-ctx›…‹/worksy-ctx› 段 */
++export function stripContext(text: string): string {
++  const open = text.indexOf(CTX_OPEN)
++  if (open < 0) return text
++  const close = text.indexOf(CTX_CLOSE)
++  const end = close >= 0 ? close + CTX_CLOSE.length : text.length
++  return (text.slice(0, open) + text.slice(end)).trim()
++}
++
++// ===== 抽屉单例（ChatMessage 点 Tag → 打开；WorksyRefDrawer 渲染）=====
++export interface RefMeta {
++  type: RefType
++  id: number
++  label: string
++  content: string
++  truncated: boolean
++}
++export const worksyDrawerState = ref<RefMeta | null>(null)
++export function openRefDrawer(meta: RefMeta): void {
++  worksyDrawerState.value = meta
++}
++export function closeRefDrawer(): void {
++  worksyDrawerState.value = null
++}
++
++// 「在 Worksy 中打开」：通知父页跳转
++export function navigateInWorksy(meta: RefMeta): void {
++  window.parent.postMessage(
++    { source: 'worksy-openpencil', type: 'op-navigate', target: { type: meta.type, id: meta.id } },
++    window.location.origin
++  )
++}
 diff --git a/src/components/AppMenu.vue b/src/components/AppMenu.vue
 index 6b8ddfac..629a8e51 100644
 --- a/src/components/AppMenu.vue
@@ -560,6 +703,74 @@ index 6b8ddfac..629a8e51 100644
      <div v-if="!IS_TAURI" class="flex items-center px-1 pb-1">
        <MenubarRoot class="scrollbar-none flex items-center gap-0.5 overflow-x-auto">
          <MenubarMenu v-for="menu in topMenus" :key="menu.label">
+diff --git a/src/components/ChatPanel.vue b/src/components/ChatPanel.vue
+index 8e5b3aee..e18d14f8 100644
+--- a/src/components/ChatPanel.vue
++++ b/src/components/ChatPanel.vue
+@@ -10,6 +10,8 @@ import { activeTab } from '@/app/tabs'
+ import AcpPermissionDialog from '@/components/chat/AcpPermissionDialog.vue'
+ import ChatInput from '@/components/chat/ChatInput.vue'
+ import ChatMessage from '@/components/chat/ChatMessage.vue'
++import WorksyRefDrawer from '@/components/chat/WorksyRefDrawer.vue'
++import { safeFetchRefContent, buildContextBlock, type WorksyRef } from '@/app/worksy/references'
+ import AppTextButton from '@/components/ui/AppTextButton.vue'
+ import ProviderSetup from '@/components/chat/ProviderSetup.vue'
+ import { useAIChat } from '@/app/ai/chat/use'
+@@ -79,7 +81,7 @@ watch(
+   }
+ )
+ 
+-async function handleSubmit(text: string) {
++async function handleSubmit(text: string, refs: WorksyRef[] = []) {
+   if (status.value === 'streaming' || status.value === 'submitted') return
+   try {
+     const c = await ensureChat()
+@@ -89,10 +91,33 @@ async function handleSubmit(text: string) {
+     toast.error(e instanceof Error ? e.message : String(e))
+     return
+   }
+-  chat.value?.sendMessage({ text }).catch((e: unknown) => {
+-    console.error('Chat error:', e)
+-    toast.error(e instanceof Error ? e.message : String(e))
+-  })
++  let finalText = text
++  let metadata: { worksyRefs: unknown[] } | undefined
++  if (refs.length > 0) {
++    const contents = (await Promise.all(refs.map(safeFetchRefContent))).filter(
++      (c): c is NonNullable<typeof c> => c !== null
++    )
++    if (contents.length > 0) {
++      const { block, anyTruncated } = buildContextBlock(contents)
++      finalText = `${block}\n\n${text}`
++      metadata = {
++        worksyRefs: contents.map((c) => ({
++          type: c.type,
++          id: c.id,
++          label: c.label,
++          content: c.content,
++          truncated: c.truncated
++        }))
++      }
++      if (anyTruncated) toast.warning('部分引用内容较长已截断，AI 可能看不到完整内容')
++    }
++  }
++  chat.value
++    ?.sendMessage(metadata ? { text: finalText, metadata } : { text: finalText })
++    .catch((e: unknown) => {
++      console.error('Chat error:', e)
++      toast.error(e instanceof Error ? e.message : String(e))
++    })
+ }
+ 
+ function handleStop() {
+@@ -218,5 +243,7 @@ function handleClearChat() {
+ 
+       <AcpPermissionDialog />
+     </template>
++
++    <WorksyRefDrawer />
+   </div>
+ </template>
 diff --git a/src/components/SafariBanner.vue b/src/components/SafariBanner.vue
 index 49b0b587..a9ae94f1 100644
 --- a/src/components/SafariBanner.vue
@@ -579,18 +790,59 @@ index 49b0b587..a9ae94f1 100644
  
  <template>
 diff --git a/src/components/chat/ChatInput.vue b/src/components/chat/ChatInput.vue
-index e8b9e59e..2ab05d37 100644
+index e8b9e59e..979f6fb4 100644
 --- a/src/components/chat/ChatInput.vue
 +++ b/src/components/chat/ChatInput.vue
-@@ -3,7 +3,6 @@ import { TooltipProvider } from 'reka-ui'
- import { computed, ref } from 'vue'
+@@ -1,10 +1,11 @@
+ <script setup lang="ts">
+ import { TooltipProvider } from 'reka-ui'
+-import { computed, ref } from 'vue'
++import { computed, ref, watch } from 'vue'
  
  import ProviderModelSelect from '@/components/chat/ProviderModelSelect.vue'
 -import ProviderSettings from '@/components/chat/ProviderSettings/ProviderSettings.vue'
++import WorksyRefBar from '@/components/chat/WorksyRefBar.vue'
  import AppInput from '@/components/ui/AppInput.vue'
++import type { WorksyRef } from '@/app/worksy/references'
  import Tip from '@/components/ui/Tip.vue'
  import { useButtonUI } from '@/components/ui/button'
-@@ -78,10 +77,6 @@ function handleSubmit(e: Event) {
+ import { useAIChat } from '@/app/ai/chat/use'
+@@ -20,11 +21,19 @@ const { status } = defineProps<{
+ }>()
+ 
+ const emit = defineEmits<{
+-  submit: [text: string]
++  submit: [text: string, refs: WorksyRef[]]
+   stop: []
+ }>()
+ 
+ const input = ref('')
++const refBar = ref<InstanceType<typeof WorksyRefBar> | null>(null)
++watch(input, (v) => refBar.value?.handleInput(v))
++function onKeydown(e: KeyboardEvent) {
++  if (refBar.value?.handleKeydown(e)) e.preventDefault()
++}
++function onPicked() {
++  input.value = input.value.replace(/@([^\s@]*)$/, '')
++}
+ 
+ const isStreaming = computed(() => status === 'streaming' || status === 'submitted')
+ const isACPProvider = computed(() => providerID.value.startsWith('acp:'))
+@@ -49,9 +58,11 @@ const selectedModelName = computed(() => {
+ function handleSubmit(e: Event) {
+   e.preventDefault()
+   const text = input.value.trim()
+-  if (!text) return
+-  emit('submit', text)
++  const refs = refBar.value?.getRefs() ?? []
++  if (!text && refs.length === 0) return
++  emit('submit', text, refs)
+   input.value = ''
++  refBar.value?.clearRefs()
+ }
+ </script>
+ 
+@@ -78,14 +89,12 @@ function handleSubmit(e: Event) {
          <ProviderModelSelect v-else>
            <template #value>{{ selectedModelName }}</template>
          </ProviderModelSelect>
@@ -600,7 +852,81 @@ index e8b9e59e..2ab05d37 100644
 -        </div>
        </div>
  
++      <!-- Worksy 引用：待发 chip + @ 候选 -->
++      <WorksyRefBar ref="refBar" @picked="onPicked" />
        <!-- Input form -->
+-      <form class="flex gap-1.5" @submit="handleSubmit">
++      <form class="flex gap-1.5" @submit="handleSubmit" @keydown="onKeydown">
+         <AppInput
+           v-model="input"
+           test-id="chat-input"
+diff --git a/src/components/chat/ChatMessage.vue b/src/components/chat/ChatMessage.vue
+index acda55e8..2e20023f 100644
+--- a/src/components/chat/ChatMessage.vue
++++ b/src/components/chat/ChatMessage.vue
+@@ -7,8 +7,24 @@ import 'vue-stream-markdown/index.css'
+ 
+ import type { UIDataTypes, UIMessage, UIMessagePart, UITools } from 'ai'
+ 
++import { computed } from 'vue'
++
++import { stripContext, openRefDrawer, type RefMeta } from '@/app/worksy/references'
++
+ const { message } = defineProps<{ message: UIMessage }>()
+ 
++const worksyRefs = computed<RefMeta[]>(
++  () => (message.metadata as { worksyRefs?: RefMeta[] } | undefined)?.worksyRefs ?? []
++)
++const userText = computed(() =>
++  stripContext(
++    message.parts
++      .filter(isTextUIPart)
++      .map((p) => p.text)
++      .join('')
++  )
++)
++
+ type ToolPart = Extract<UIMessagePart<UIDataTypes, UITools>, { toolCallId: string }>
+ 
+ function toolDisplayName(part: ToolPart): string {
+@@ -112,17 +128,26 @@ function partKey(part: UIMessagePart<UIDataTypes, UITools>, index: number): stri
+       </template>
+ 
+       <!-- User message -->
+-      <div
+-        v-else-if="message.role === 'user'"
+-        data-test-id="chat-text-bubble"
+-        class="rounded-xl rounded-br-md bg-accent px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-white"
+-      >
+-        {{
+-          message.parts
+-            .filter(isTextUIPart)
+-            .map((p) => p.text)
+-            .join('')
+-        }}
++      <div v-else-if="message.role === 'user'" class="flex flex-col items-end gap-1">
++        <div
++          v-if="userText"
++          data-test-id="chat-text-bubble"
++          class="rounded-xl rounded-br-md bg-accent px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-white"
++        >
++          {{ userText }}
++        </div>
++        <div v-if="worksyRefs.length" class="flex flex-wrap justify-end gap-1">
++          <button
++            v-for="r in worksyRefs"
++            :key="`${r.type}:${r.id}`"
++            type="button"
++            class="inline-flex items-center gap-1 rounded bg-hover px-1.5 py-0.5 text-[10px] text-surface hover:bg-accent/20"
++            @click="openRefDrawer(r)"
++          >
++            <icon-lucide-at-sign class="size-2.5 text-accent" />
++            {{ r.label }}
++          </button>
++        </div>
+       </div>
+     </div>
+   </div>
 diff --git a/src/components/chat/ProviderSetup.vue b/src/components/chat/ProviderSetup.vue
 index db2e82b0..e2bce07e 100644
 --- a/src/components/chat/ProviderSetup.vue
@@ -740,6 +1066,204 @@ index db2e82b0..e2bce07e 100644
      </p>
    </div>
  </template>
+diff --git a/src/components/chat/WorksyRefBar.vue b/src/components/chat/WorksyRefBar.vue
+new file mode 100644
+index 00000000..743f8785
+--- /dev/null
++++ b/src/components/chat/WorksyRefBar.vue
+@@ -0,0 +1,142 @@
++<script setup lang="ts">
++import { ref, computed } from 'vue'
++
++import { worksyRefsEnabled, mentionSearch, type WorksyRef } from '@/app/worksy/references'
++
++const pending = ref<WorksyRef[]>([])
++const open = ref(false)
++const query = ref('')
++const candidates = ref<WorksyRef[]>([])
++const active = ref(0)
++let seq = 0
++let timer: ReturnType<typeof setTimeout> | null = null
++
++const emit = defineEmits<{ picked: [] }>()
++
++function refKey(r: WorksyRef) {
++  return `${r.type}:${r.id}`
++}
++
++async function search(q: string) {
++  const mine = ++seq
++  try {
++    const res = await mentionSearch(q)
++    if (mine !== seq) return
++    candidates.value = res.filter((r) => !pending.value.some((p) => refKey(p) === refKey(r)))
++    active.value = 0
++  } catch {
++    if (mine === seq) candidates.value = []
++  }
++}
++
++/** 输入变化：检测尾部 @token */
++function handleInput(text: string) {
++  if (!worksyRefsEnabled) return
++  const m = /@([^\s@]*)$/.exec(text)
++  if (!m) {
++    close()
++    return
++  }
++  open.value = true
++  query.value = m[1]
++  if (timer) clearTimeout(timer)
++  timer = setTimeout(() => search(query.value), 160)
++}
++
++function pick(r: WorksyRef) {
++  if (!pending.value.some((p) => refKey(p) === refKey(r))) pending.value.push(r)
++  close()
++  emit('picked') // 通知 ChatInput 去掉尾部 @token
++}
++
++/** 键盘：开时拦 ↑↓/Enter/Esc，返回 true 表示已处理 */
++function handleKeydown(e: KeyboardEvent): boolean {
++  if (!open.value || candidates.value.length === 0) return false
++  if (e.key === 'ArrowDown') {
++    active.value = (active.value + 1) % candidates.value.length
++    return true
++  }
++  if (e.key === 'ArrowUp') {
++    active.value = (active.value - 1 + candidates.value.length) % candidates.value.length
++    return true
++  }
++  if (e.key === 'Enter') {
++    pick(candidates.value[active.value])
++    return true
++  }
++  if (e.key === 'Escape') {
++    close()
++    return true
++  }
++  return false
++}
++
++function close() {
++  open.value = false
++  candidates.value = []
++  query.value = ''
++}
++function removeRef(i: number) {
++  pending.value.splice(i, 1)
++}
++function getRefs(): WorksyRef[] {
++  return [...pending.value]
++}
++function clearRefs() {
++  pending.value = []
++  close()
++}
++
++defineExpose({ handleInput, handleKeydown, getRefs, clearRefs })
++
++const grouped = computed(() => {
++  const wi = candidates.value.filter((c) => c.type === 'work_item')
++  const doc = candidates.value.filter((c) => c.type === 'document')
++  return [
++    { key: 'work_item', title: '需求 · 任务 · Bug', items: wi },
++    { key: 'document', title: '文档', items: doc }
++  ].filter((g) => g.items.length > 0)
++})
++function flatIndex(r: WorksyRef): number {
++  return candidates.value.findIndex((c) => c.type === r.type && c.id === r.id)
++}
++</script>
++
++<template>
++  <div v-if="worksyRefsEnabled" class="relative">
++    <!-- 待发 chip 行 -->
++    <div v-if="pending.length" class="mb-1 flex flex-wrap gap-1">
++      <span
++        v-for="(r, i) in pending"
++        :key="refKey(r)"
++        class="inline-flex items-center gap-1 rounded bg-hover px-1.5 py-0.5 text-[10px] text-surface"
++      >
++        <icon-lucide-at-sign class="size-2.5 text-accent" />
++        {{ r.label }}
++        <button type="button" class="text-muted hover:text-surface" @click="removeRef(i)">
++          <icon-lucide-x class="size-2.5" />
++        </button>
++      </span>
++    </div>
++    <!-- @ 候选下拉 -->
++    <div
++      v-if="open && grouped.length"
++      class="absolute bottom-full left-0 z-50 mb-1 max-h-60 w-72 overflow-auto rounded-lg border border-border bg-canvas p-1 shadow-lg"
++    >
++      <div v-for="g in grouped" :key="g.key">
++        <div class="px-2 py-1 text-[10px] text-muted">{{ g.title }}</div>
++        <button
++          v-for="r in g.items"
++          :key="refKey(r)"
++          type="button"
++          class="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs text-surface"
++          :class="flatIndex(r) === active ? 'bg-accent/20' : 'hover:bg-hover'"
++          @mousedown.prevent="pick(r)"
++        >
++          <span class="truncate font-medium">{{ r.label }}</span>
++          <span v-if="r.sublabel" class="truncate text-[10px] text-muted">{{ r.sublabel }}</span>
++        </button>
++      </div>
++    </div>
++  </div>
++</template>
+diff --git a/src/components/chat/WorksyRefDrawer.vue b/src/components/chat/WorksyRefDrawer.vue
+new file mode 100644
+index 00000000..0f32e490
+--- /dev/null
++++ b/src/components/chat/WorksyRefDrawer.vue
+@@ -0,0 +1,44 @@
++<script setup lang="ts">
++import { Markdown } from 'vue-stream-markdown'
++import 'vue-stream-markdown/index.css'
++
++import { worksyDrawerState, closeRefDrawer, navigateInWorksy } from '@/app/worksy/references'
++</script>
++
++<template>
++  <div
++    v-if="worksyDrawerState"
++    class="fixed inset-0 z-[100] flex justify-end bg-black/30"
++    @click.self="closeRefDrawer()"
++  >
++    <div class="flex h-full w-[420px] max-w-[90vw] flex-col border-l border-border bg-canvas">
++      <div class="flex items-center gap-2 border-b border-border px-4 py-3">
++        <span class="text-xs text-muted">{{
++          worksyDrawerState.type === 'work_item' ? '需求' : '文档'
++        }}</span>
++        <span class="flex-1 truncate text-sm font-semibold text-surface">{{
++          worksyDrawerState.label
++        }}</span>
++        <button
++          type="button"
++          class="rounded px-2 py-1 text-[11px] text-accent hover:bg-hover"
++          @click="navigateInWorksy(worksyDrawerState)"
++        >
++          在 Worksy 中打开
++        </button>
++        <button type="button" class="text-muted hover:text-surface" @click="closeRefDrawer()">
++          <icon-lucide-x class="size-4" />
++        </button>
++      </div>
++      <div
++        v-if="worksyDrawerState.truncated"
++        class="border-b border-border bg-accent/10 px-4 py-1.5 text-[11px] text-accent"
++      >
++        ⚠️ 内容较长已截断，点「在 Worksy 中打开」看完整
++      </div>
++      <div class="min-h-0 flex-1 overflow-auto px-4 py-3">
++        <Markdown :content="worksyDrawerState.content" :mermaid="false" class="chat-markdown" />
++      </div>
++    </div>
++  </div>
++</template>
 diff --git a/src/main.ts b/src/main.ts
 index 8bfd6d26..2dc15e5f 100644
 --- a/src/main.ts
