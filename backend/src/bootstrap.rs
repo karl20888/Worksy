@@ -519,6 +519,9 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         )"#,
         "CREATE INDEX IF NOT EXISTS repo_watchers_repo_idx ON repo_watchers(repo_id)",
         "CREATE INDEX IF NOT EXISTS repo_watchers_user_idx ON repo_watchers(user_id)",
+
+        // ============ iter/18 文档资料库：文件节点（kind='file' + attachment_id 1:1 关联物理文件） ============
+        "ALTER TABLE documents ADD COLUMN IF NOT EXISTS attachment_id BIGINT",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {

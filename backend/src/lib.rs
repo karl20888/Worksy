@@ -338,6 +338,10 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::documents::list_documents).post(handlers::documents::create_document),
         )
         .route(
+            "/projects/:id/documents/upload",
+            post(handlers::documents::upload_document_file),
+        )
+        .route(
             "/documents/:id",
             get(handlers::documents::get_document)
                 .patch(handlers::documents::update_document)

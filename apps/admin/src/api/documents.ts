@@ -1,6 +1,6 @@
 import client from './client'
 
-export type DocumentKind = 'doc' | 'folder'
+export type DocumentKind = 'doc' | 'folder' | 'file'
 
 export interface DocumentBrief {
   id: number
@@ -13,6 +13,10 @@ export interface DocumentBrief {
   sort_order: number
   created_at: string
   updated_at: string
+  // 资料库文件节点元信息（kind="file" 才有）
+  attachment_id?: number
+  mime?: string
+  size_bytes?: number
 }
 
 export interface DocumentDetail extends DocumentBrief {
@@ -55,6 +59,25 @@ export async function listDocuments(projectId: number) {
 
 export async function createDocument(projectId: number, payload: CreateDocumentPayload) {
   const { data } = await client.post<DocumentDetail>(`/projects/${projectId}/documents`, payload)
+  return data
+}
+
+/** 上传一个文件作为资料库节点（kind="file"）。parentId 不传则落根目录。 */
+export async function uploadDocumentFile(
+  projectId: number,
+  file: File,
+  parentId?: number | null,
+) {
+  const fd = new FormData()
+  fd.append('file', file)
+  const { data } = await client.post<DocumentBrief>(
+    `/projects/${projectId}/documents/upload`,
+    fd,
+    {
+      params: parentId != null ? { parent_id: parentId } : undefined,
+      headers: { 'Content-Type': 'multipart/form-data' },
+    },
+  )
   return data
 }
 
@@ -102,9 +125,12 @@ export function buildTree(docs: DocumentBrief[]): DocumentTreeNode[] {
       else roots.push(node) // 孤儿挂到根
     }
   }
-  // 排序：先 folder 再 doc；同类按 sort_order，再按 id
+  // 排序：folder 排最前，doc / file 同级按 sort_order 再 id
+  const rank = (k: DocumentKind) => (k === 'folder' ? 0 : 1)
   const sortFn = (a: DocumentTreeNode, b: DocumentTreeNode) => {
-    if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
+    const ra = rank(a.kind)
+    const rb = rank(b.kind)
+    if (ra !== rb) return ra - rb
     if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
     return a.id - b.id
   }

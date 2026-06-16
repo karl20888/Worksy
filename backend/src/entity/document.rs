@@ -15,11 +15,14 @@ pub struct Model {
 
     pub title: String,
 
-    /// "doc" | "folder"
+    /// "doc" | "folder" | "file"
     pub kind: String,
 
     #[sea_orm(column_type = "Text", nullable)]
     pub content: Option<String>,
+
+    /// 仅 kind="file" 节点有值：指向其物理文件所在的 attachments 行（1:1）
+    pub attachment_id: Option<i64>,
 
     pub version: i32,
 
@@ -55,7 +58,10 @@ impl ActiveModelBehavior for ActiveModel {}
 
 pub const KIND_DOC: &str = "doc";
 pub const KIND_FOLDER: &str = "folder";
+/// 资料库文件节点：物理文件挂在 attachments 上，通过 attachment_id 关联
+pub const KIND_FILE: &str = "file";
 
+/// create_document(JSON) 仅放行 doc/folder；file 必须走上传端点，避免建出空 file 节点
 pub fn is_valid_kind(k: &str) -> bool {
     k == KIND_DOC || k == KIND_FOLDER
 }

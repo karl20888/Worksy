@@ -55,6 +55,156 @@ fn is_blocked(mime: &str, filename: &str) -> bool {
     BLOCKED_EXT.iter().any(|ext| n.ends_with(ext))
 }
 
+/// 按扩展名猜常见资料类型 MIME：浏览器没给或给了泛型 octet-stream 时兜底，
+/// 让前端能按 mime 分流预览（Office / PDF / 图片 / Markdown 等）。
+pub(crate) fn guess_mime_by_ext(filename: &str) -> String {
+    let lower = filename.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    match ext {
+        "pdf" => "application/pdf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "md" | "markdown" => "text/markdown",
+        "txt" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "zip" => "application/zip",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+/// 上传落盘后的文件元信息（供工作项 / 文档资料库等各类上传复用）。
+pub(crate) struct StoredFile {
+    pub filename: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    pub storage_path: String,
+}
+
+/// 读取 multipart 的 `file` 字段：黑名单前置 + 大小校验 + sanitize，
+/// 落盘到 `storage/uploads/{yyyy}/{mm}/{uid12}-{name}`，返回元信息。
+/// 注意：仅落盘 + 返回，不写库；DB 行由各调用方按自身语义插入。
+pub(crate) async fn store_multipart_file(
+    state: &AppState,
+    mut multipart: Multipart,
+) -> ApiResult<StoredFile> {
+    let max_bytes = state.config.max_upload_bytes;
+
+    let mut filename: Option<String> = None;
+    let mut mime: String = "application/octet-stream".to_string();
+    let mut payload: Vec<u8> = Vec::new();
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("multipart 解析失败: {e}")))?
+    {
+        if field.name() == Some("file") {
+            let fname = field.file_name().map(|s| s.to_string()).unwrap_or_default();
+            let ctype = field
+                .content_type()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+
+            // 黑名单前置:在读取 bytes 之前先拒绝,避免攻击者用超大恶意文件耗尽内存
+            if is_blocked(&ctype, &fname) {
+                return Err(ApiError::BadRequest(format!(
+                    "不允许上传此类型文件: {} ({})",
+                    fname, ctype
+                )));
+            }
+
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| ApiError::BadRequest(format!("读取文件失败: {e}")))?;
+            if bytes.len() > max_bytes {
+                return Err(ApiError::BadRequest(format!(
+                    "文件 {} 字节,超过限额 {} 字节",
+                    bytes.len(),
+                    max_bytes
+                )));
+            }
+            filename = Some(fname);
+            mime = ctype;
+            payload = bytes.to_vec();
+        }
+    }
+
+    let original_name = filename.ok_or(ApiError::BadRequest("缺少 file 字段".into()))?;
+    if original_name.trim().is_empty() {
+        return Err(ApiError::BadRequest("文件名不能为空".into()));
+    }
+    if payload.is_empty() {
+        return Err(ApiError::BadRequest("不允许空文件".into()));
+    }
+
+    // mime 兜底：浏览器没给或给了泛型 octet-stream 时按扩展名猜
+    if mime.trim().is_empty() || mime.eq_ignore_ascii_case("application/octet-stream") {
+        mime = guess_mime_by_ext(&original_name);
+    }
+
+    let now = time::now();
+    let safe_name = sanitize_filename(&original_name);
+    let rel_dir = format!("{:04}/{:02}", now.year(), now.month());
+    let uid = uuid::Uuid::new_v4().simple().to_string();
+    let stored_name = format!("{}-{}", &uid[..12], safe_name);
+    let rel_path = format!("{rel_dir}/{stored_name}");
+
+    let abs_dir: PathBuf = PathBuf::from(&state.config.upload_dir).join(&rel_dir);
+    tokio::fs::create_dir_all(&abs_dir)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("无法创建上传目录: {e}")))?;
+    let abs_path = abs_dir.join(&stored_name);
+    let mut f = tokio::fs::File::create(&abs_path)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("写文件失败: {e}")))?;
+    f.write_all(&payload)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("写文件失败: {e}")))?;
+    f.flush().await.ok();
+
+    Ok(StoredFile {
+        filename: original_name,
+        mime,
+        size_bytes: payload.len() as i64,
+        storage_path: rel_path,
+    })
+}
+
+/// 硬删 attachment 行 + 物理文件（best-effort，调用方自行完成权限校验）。
+/// 用于文档资料库 file 节点删除时连带清理其唯一附件。
+pub(crate) async fn purge_attachment(state: &AppState, attachment_id: i64) {
+    if let Ok(Some(row)) = attachment::Entity::find_by_id(attachment_id)
+        .one(&state.db)
+        .await
+    {
+        let abs_path = PathBuf::from(&state.config.upload_dir).join(&row.storage_path);
+        let _ = attachment::Entity::delete_by_id(attachment_id)
+            .exec(&state.db)
+            .await;
+        if let Err(e) = tokio::fs::remove_file(&abs_path).await {
+            tracing::warn!("删除附件物理文件失败 {:?}: {}", abs_path, e);
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct AttachmentTargetQuery {
     pub target_type: String,
@@ -172,7 +322,7 @@ pub async fn upload_attachment(
     State(state): State<AppState>,
     user: CurrentUser,
     Query(q): Query<AttachmentTargetQuery>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> ApiResult<Json<AttachmentView>> {
     if !is_valid_target_type(&q.target_type) {
         return Err(ApiError::BadRequest("非法的 target_type".into()));
@@ -201,87 +351,19 @@ pub async fn upload_attachment(
         .await?;
     }
 
-    let max_bytes = state.config.max_upload_bytes;
-
-    let mut filename: Option<String> = None;
-    let mut mime: String = "application/octet-stream".to_string();
-    let mut payload: Vec<u8> = Vec::new();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| ApiError::BadRequest(format!("multipart 解析失败: {e}")))?
-    {
-        if field.name() == Some("file") {
-            let fname = field.file_name().map(|s| s.to_string()).unwrap_or_default();
-            let ctype = field
-                .content_type()
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "application/octet-stream".to_string());
-
-            // 黑名单前置:在读取 bytes 之前先拒绝,避免攻击者用超大恶意文件耗尽内存
-            if is_blocked(&ctype, &fname) {
-                return Err(ApiError::BadRequest(format!(
-                    "不允许上传此类型文件: {} ({})",
-                    fname, ctype
-                )));
-            }
-
-            let bytes = field
-                .bytes()
-                .await
-                .map_err(|e| ApiError::BadRequest(format!("读取文件失败: {e}")))?;
-            if bytes.len() > max_bytes {
-                return Err(ApiError::BadRequest(format!(
-                    "文件 {} 字节,超过限额 {} 字节",
-                    bytes.len(),
-                    max_bytes
-                )));
-            }
-            filename = Some(fname);
-            mime = ctype;
-            payload = bytes.to_vec();
-        }
-    }
-
-    let original_name = filename.ok_or(ApiError::BadRequest("缺少 file 字段".into()))?;
-    if original_name.trim().is_empty() {
-        return Err(ApiError::BadRequest("文件名不能为空".into()));
-    }
-    if payload.is_empty() {
-        return Err(ApiError::BadRequest("不允许空文件".into()));
-    }
+    let stored = store_multipart_file(&state, multipart).await?;
 
     let now = time::now();
-    let safe_name = sanitize_filename(&original_name);
-    let rel_dir = format!("{:04}/{:02}", now.year(), now.month());
-    let uid = uuid::Uuid::new_v4().simple().to_string();
-    let stored_name = format!("{}-{}", &uid[..12], safe_name);
-    let rel_path = format!("{rel_dir}/{stored_name}");
-
-    let abs_dir: PathBuf = PathBuf::from(&state.config.upload_dir).join(&rel_dir);
-    tokio::fs::create_dir_all(&abs_dir)
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("无法创建上传目录: {e}")))?;
-    let abs_path = abs_dir.join(&stored_name);
-    let mut f = tokio::fs::File::create(&abs_path)
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("写文件失败: {e}")))?;
-    f.write_all(&payload)
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("写文件失败: {e}")))?;
-    f.flush().await.ok();
-
     let target_type_for_audit = q.target_type.clone();
     let target_id_for_audit = q.target_id;
     let am = attachment::ActiveModel {
         project_id: Set(project_id),
         target_type: Set(q.target_type),
         target_id: Set(q.target_id),
-        filename: Set(original_name),
-        mime: Set(mime),
-        size_bytes: Set(payload.len() as i64),
-        storage_path: Set(rel_path),
+        filename: Set(stored.filename),
+        mime: Set(stored.mime),
+        size_bytes: Set(stored.size_bytes),
+        storage_path: Set(stored.storage_path),
         uploader_id: Set(user.id),
         created_at: Set(now),
         ..Default::default()

@@ -54,7 +54,7 @@ impl Config {
             .parse()?;
         let upload_dir = env::var("UPLOAD_DIR").unwrap_or_else(|_| "./storage/uploads".into());
         let max_upload_bytes: usize = env::var("MAX_UPLOAD_BYTES")
-            .unwrap_or_else(|_| "20971520".into())
+            .unwrap_or_else(|_| "52428800".into()) // 50MB：容纳 PPT / 高清 PDF 等资料
             .parse()?;
         let static_dir = env::var("STATIC_DIR").ok().filter(|s| !s.is_empty());
         let excalidraw_static_dir = env::var("EXCALIDRAW_STATIC_DIR")

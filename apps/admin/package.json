@@ -28,6 +28,9 @@
     "@tiptap/pm": "^3.23.6",
     "@tiptap/starter-kit": "^3.23.6",
     "@tiptap/vue-3": "^3.23.6",
+    "@vue-office/docx": "^1.6.3",
+    "@vue-office/excel": "^1.7.14",
+    "@vue-office/pptx": "^1.0.1",
     "@vueuse/core": "^11.1.0",
     "axios": "^1.7.7",
     "chart.js": "^4.5.1",
@@ -42,6 +45,7 @@
     "tiptap-markdown": "^0.9.0",
     "vue": "^3.5.12",
     "vue-chartjs": "^5.3.3",
+    "vue-demi": "^0.14.10",
     "vue-router": "^4.4.5",
     "vuedraggable": "^4.1.0"
   },
@@ -58,5 +62,12 @@
     "typescript-eslint": "^8.61.0",
     "vite": "^5.4.9",
     "vue-tsc": "^2.1.6"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@vue-office/docx",
+      "@vue-office/excel",
+      "@vue-office/pptx"
+    ]
   }
 }
