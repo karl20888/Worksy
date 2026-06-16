@@ -134,6 +134,13 @@ pub fn build_app(state: AppState) -> Router {
         )
         // global search
         .route("/search", get(handlers::search::search))
+        // 统一 @ 引用系统
+        .route(
+            "/projects/:id/mention-search",
+            get(handlers::references::mention_search),
+        )
+        .route("/references/resolve", get(handlers::references::resolve_refs))
+        .route("/references/backlinks", get(handlers::references::backlinks))
         // audit logs
         .route("/audit-logs", get(handlers::audit::list_audit_logs))
         // LLM 配置（super_admin）

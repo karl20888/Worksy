@@ -522,6 +522,27 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
 
         // ============ iter/18 文档资料库：文件节点（kind='file' + attachment_id 1:1 关联物理文件） ============
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS attachment_id BIGINT",
+
+        // ============ iter/19 统一 @ 引用系统：引用边索引 ============
+        r#"CREATE TABLE IF NOT EXISTS entity_references (
+            id           BIGSERIAL    PRIMARY KEY,
+            org_id       BIGINT       NOT NULL DEFAULT 1,
+            project_id   BIGINT       NOT NULL REFERENCES projects(id),
+            source_type  VARCHAR(32)  NOT NULL,
+            source_id    BIGINT       NOT NULL,
+            target_type  VARCHAR(32)  NOT NULL,
+            target_id    BIGINT       NOT NULL,
+            target_ref   TEXT,
+            target_path  TEXT,
+            created_at   TIMESTAMPTZ  NOT NULL,
+            updated_at   TIMESTAMPTZ  NOT NULL,
+            deleted_at   TIMESTAMPTZ
+        )"#,
+        // 反链查询：谁引用了我
+        "CREATE INDEX IF NOT EXISTS entity_refs_target_idx ON entity_references(target_type, target_id) WHERE deleted_at IS NULL",
+        // 重建某 source 的引用集合（先删后插用）
+        "CREATE INDEX IF NOT EXISTS entity_refs_source_idx ON entity_references(source_type, source_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS entity_refs_project_idx ON entity_references(project_id) WHERE deleted_at IS NULL",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {

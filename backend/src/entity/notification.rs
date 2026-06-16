@@ -46,3 +46,5 @@ pub const KIND_BUG_VERIFIED: &str = "bug.verified";
 pub const KIND_BUG_CLOSED: &str = "bug.closed";
 pub const KIND_DRAWING_SNAPSHOT_CREATED: &str = "drawing.snapshot.created";
 pub const KIND_COMMIT_LINKED: &str = "commit.linked";
+/// 统一 @ 引用：内容里引用了某条目，通知该条目负责人（iter/19）
+pub const KIND_ITEM_REFERENCED: &str = "item.referenced";

@@ -414,6 +414,22 @@ pub async fn create_work_item(
     )
     .await;
 
+    // 统一 @ 引用：描述 + 验收标准里的 worksy: token 同步入库并通知
+    crate::services::reference::sync_and_notify(
+        &state,
+        &user,
+        inserted.project_id,
+        crate::entity::entity_reference::SOURCE_WORK_ITEM,
+        inserted.id,
+        &inserted.key,
+        &format!(
+            "{}\n{}",
+            inserted.description.as_deref().unwrap_or(""),
+            inserted.acceptance_criteria.as_deref().unwrap_or("")
+        ),
+    )
+    .await;
+
     Ok(Json(WorkItemView::from(inserted)))
 }
 
@@ -762,6 +778,22 @@ pub async fn update_work_item(
         )
         .await;
     }
+
+    // 统一 @ 引用：描述 + 验收标准里的 worksy: token 同步入库并通知
+    crate::services::reference::sync_and_notify(
+        &state,
+        &user,
+        project_id_snap,
+        crate::entity::entity_reference::SOURCE_WORK_ITEM,
+        updated.id,
+        &updated.key,
+        &format!(
+            "{}\n{}",
+            updated.description.as_deref().unwrap_or(""),
+            updated.acceptance_criteria.as_deref().unwrap_or("")
+        ),
+    )
+    .await;
 
     let _ = (key_snap, title_snap);
     Ok(Json(WorkItemView::from(updated)))

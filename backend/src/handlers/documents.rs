@@ -255,6 +255,18 @@ pub async fn create_document(
     )
     .await;
 
+    // 统一 @ 引用：新建文档若带正文，同步其中的 worksy: token
+    crate::services::reference::sync_and_notify(
+        &state,
+        &user,
+        inserted.project_id,
+        crate::entity::entity_reference::SOURCE_DOCUMENT,
+        inserted.id,
+        &format!("文档「{}」", inserted.title),
+        inserted.content.as_deref().unwrap_or(""),
+    )
+    .await;
+
     Ok(Json(DocumentDetail {
         content: inserted.content,
         brief,
@@ -505,6 +517,18 @@ pub async fn update_document(
                 "title": updated.title,
             })),
         },
+    )
+    .await;
+
+    // 统一 @ 引用：文档正文里的 worksy: token 同步入库并通知
+    crate::services::reference::sync_and_notify(
+        &state,
+        &user,
+        project_id,
+        crate::entity::entity_reference::SOURCE_DOCUMENT,
+        updated.id,
+        &format!("文档「{}」", updated.title),
+        updated.content.as_deref().unwrap_or(""),
     )
     .await;
 

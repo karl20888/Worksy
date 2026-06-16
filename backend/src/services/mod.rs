@@ -12,6 +12,7 @@ pub mod llm_client;
 pub mod llm_selector;
 pub mod notify;
 pub mod rate_limit;
+pub mod reference;
 pub mod repo_browse;
 pub mod repo_grep;
 pub mod repo_watch;

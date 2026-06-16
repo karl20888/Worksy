@@ -9,6 +9,7 @@ pub mod document_revision;
 pub mod drawing;
 pub mod drawing_link;
 pub mod drawing_revision;
+pub mod entity_reference;
 pub mod git_access_token;
 pub mod iteration;
 pub mod llm_provider;

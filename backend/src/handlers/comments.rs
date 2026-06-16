@@ -336,6 +336,18 @@ pub async fn create_comment(
     )
     .await;
 
+    // 统一 @ 引用：评论正文里的 worksy: token 同步入库并通知
+    crate::services::reference::sync_and_notify(
+        &state,
+        &user,
+        project_id,
+        crate::entity::entity_reference::SOURCE_COMMENT,
+        inserted.id,
+        &target_key,
+        &content,
+    )
+    .await;
+
     let view = build_view(&state, inserted).await?;
     Ok(Json(view))
 }
@@ -407,6 +419,18 @@ pub async fn update_comment(
             )
             .await;
     }
+
+    // 统一 @ 引用：评论正文里的 worksy: token 同步入库并通知
+    crate::services::reference::sync_and_notify(
+        &state,
+        &user,
+        project_id,
+        crate::entity::entity_reference::SOURCE_COMMENT,
+        updated.id,
+        &target_key,
+        &content,
+    )
+    .await;
 
     let view = build_view(&state, updated).await?;
     Ok(Json(view))
