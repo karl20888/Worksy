@@ -65,9 +65,18 @@ async fn main() -> anyhow::Result<()> {
     // 否则浏览器把 HTML 当 wasm 解析、报 "magic word" 错误，掩盖真实的资源缺失。
     // ServeDir 默认 append_index_html_on_directories=true，故 /openpencil/ 仍返回 index.html。
     if let Some(op_dir) = config.openpencil_static_dir.as_deref() {
-        app = app.nest_service("/openpencil", ServeDir::new(op_dir));
+        // Cache-Control: no-cache —— index.html 走 vite hash 文件名，重建/升级后 hash 变、旧文件被删；
+        // 若浏览器缓存旧 index.html（默认仅 Last-Modified → 启发式缓存）会请求已删除的旧 hash 资源 404、
+        // 编辑器白屏。no-cache 强制每次带 If-Modified-Since 回源校验（未变返 304，开销极小），根治陈旧 bundle。
+        let op_svc = tower::ServiceBuilder::new()
+            .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-cache"),
+            ))
+            .service(ServeDir::new(op_dir));
+        app = app.nest_service("/openpencil", op_svc);
         tracing::info!(
-            "serving openpencil sub-app from {} (no SPA fallback)",
+            "serving openpencil sub-app from {} (no SPA fallback, no-cache)",
             op_dir
         );
     }
