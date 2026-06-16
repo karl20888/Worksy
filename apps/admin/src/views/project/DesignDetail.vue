@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Loader2 } from 'lucide-vue-next'
+import { ArrowLeft, Check, Loader2, Save } from 'lucide-vue-next'
 import { toast, UiButton } from '@/ui'
 import { getDesign, getDesignAiConfig, updateDesign, uploadThumbnail, type DesignDetail } from '@/api/designs'
 import { clearDesignAiSeed, OP_AI_PREFIX } from '@/api/designAiSeed'
@@ -15,6 +15,8 @@ const dsnId = computed(() => Number(route.params.dsnId))
 const design = ref<DesignDetail | null>(null)
 const loading = ref(true)
 const aiReady = ref(false)
+// 保存状态由 iframe 内 worksy-bridge 经 postMessage(op-status) 同步而来
+const saveStatus = ref<'idle' | 'saved' | 'saving' | 'dirty'>('idle')
 
 // OpenPencil 设计子应用：base=/openpencil/ 的独立 SPA（dev 由 vite proxy 转发到 backend 18090）。
 // 通过 query 透传文档 id + 鉴权 token，编辑器自行拉取/保存内容。
@@ -82,6 +84,14 @@ function base64PngToBlob(b64: string): Blob {
   return new Blob([bytes], { type: 'image/png' })
 }
 
+const saveLabel = computed(
+  () => ({ idle: '', saved: '已保存', saving: '保存中…', dirty: '保存' })[saveStatus.value],
+)
+// 点击页头「保存」按钮：请求 iframe 内编辑器执行手动保存
+function requestSave() {
+  postToIframe({ type: 'op-save-request' })
+}
+
 // 持久化桥：与 iframe 内 OpenPencil 的 worksy-bridge 配对。
 async function onMessage(ev: MessageEvent) {
   if (ev.origin !== window.location.origin) return
@@ -117,6 +127,10 @@ async function onMessage(ev: MessageEvent) {
       }
       break
     }
+    case 'op-status': {
+      if (typeof msg.status === 'string') saveStatus.value = msg.status
+      break
+    }
     default:
       break
   }
@@ -149,7 +163,7 @@ function rename() {
       </UiButton>
       <span class="font-mono text-sm text-[var(--color-text-muted)]">{{ design.key }}</span>
       <h1
-        class="text-lg font-semibold flex-1 cursor-pointer hover:text-[var(--color-primary)]"
+        class="text-lg font-semibold cursor-pointer rounded px-1 hover:text-[var(--color-primary)]"
         role="button"
         tabindex="0"
         title="点击重命名"
@@ -159,6 +173,24 @@ function rename() {
       >
         {{ design.title }}
       </h1>
+      <div class="flex-1"></div>
+      <!-- 保存按钮：状态由 iframe 内编辑器经 postMessage 同步（已保存/保存中/未保存）-->
+      <button
+        v-if="saveStatus !== 'idle'"
+        class="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-60"
+        :class="
+          saveStatus === 'dirty'
+            ? 'bg-[var(--color-primary)] text-white'
+            : 'border border-[var(--color-border)] text-[var(--color-text-muted)]'
+        "
+        :disabled="saveStatus === 'saving'"
+        @click="requestSave"
+      >
+        <Loader2 v-if="saveStatus === 'saving'" :size="14" class="animate-spin" />
+        <Check v-else-if="saveStatus === 'saved'" :size="14" />
+        <Save v-else :size="14" />
+        {{ saveLabel }}
+      </button>
     </div>
 
     <!-- Body: OpenPencil 编辑器 iframe 占满（等 localStorage AI 配置写完再挂载） -->
