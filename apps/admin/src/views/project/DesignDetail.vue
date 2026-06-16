@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ArrowLeft, Check, Loader2, Save } from 'lucide-vue-next'
-import { toast, UiButton } from '@/ui'
+import { toast, confirmDialog, UiButton } from '@/ui'
 import { getDesign, getDesignAiConfig, updateDesign, uploadThumbnail, type DesignDetail } from '@/api/designs'
 import { clearDesignAiSeed, OP_AI_PREFIX } from '@/api/designAiSeed'
 import { useAuthStore } from '@/stores/auth'
@@ -138,14 +138,15 @@ async function onMessage(ev: MessageEvent) {
       break
     }
     case 'op-navigate': {
-      // OpenPencil 聊天「在 Worksy 中打开」→ 跳到被引需求/文档
+      // OpenPencil 聊天「在 Worksy 中打开」→ 新标签页打开被引需求/文档，
+      // 绝不在当前页 router 跳转——否则设计 iframe 卸载、未保存的设计丢失。
       const t = msg.target as { type: string; id: number } | undefined
       if (t) {
         const path = refToPath(
           { type: t.type as 'work_item' | 'document', id: t.id },
           Number(route.params.id),
         )
-        if (path) router.push(path)
+        if (path) window.open(path, '_blank', 'noopener')
       }
       break
     }
@@ -154,8 +155,38 @@ async function onMessage(ev: MessageEvent) {
   }
 }
 
-onMounted(() => window.addEventListener('message', onMessage))
-onUnmounted(() => window.removeEventListener('message', onMessage))
+// ===== 未保存离开守卫：防误触 Tabs / 返回 / 菜单 / 浏览器后退 / 聊天跳转丢设计 =====
+function hasUnsaved() {
+  return saveStatus.value === 'dirty' || saveStatus.value === 'saving'
+}
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (!hasUnsaved()) return
+  requestSave() // best-effort 触发一次保存
+  e.preventDefault()
+  e.returnValue = '' // 触发浏览器原生「离开此网站？」提示（刷新/关标签/跳外部）
+}
+
+onMounted(() => {
+  window.addEventListener('message', onMessage)
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
+onUnmounted(() => {
+  window.removeEventListener('message', onMessage)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
+
+// 站内导航（Tabs / 返回 / 菜单 / SPA 内浏览器后退，均走 Vue Router）→ 脏时先 flush 保存 + 二次确认
+onBeforeRouteLeave(async () => {
+  if (!hasUnsaved()) return true
+  requestSave() // 触发保存；确认对话框弹出期间 iframe 仍挂载，保存可在后台完成
+  return await confirmDialog({
+    title: '设计未保存',
+    message: '当前设计还有未保存的改动（已尝试保存）。确定要离开吗？',
+    type: 'warning',
+    confirmText: '离开',
+    cancelText: '留下继续',
+  })
+})
 
 function rename() {
   const t = window.prompt('新标题', design.value?.title ?? '')
