@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { toast, confirmDialog, promptDialog } from '@/ui'
 import {
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import RichEditor from '@/components/rich/RichEditor.vue'
 import RichViewer from '@/components/rich/RichViewer.vue'
+import ReferenceBacklinks from '@/components/ReferenceBacklinks.vue'
 import FilePreview from '@/components/preview/FilePreview.vue'
 
 import { useProjectStore } from '@/stores/project'
@@ -259,7 +261,21 @@ watch(
     }
   },
 )
-onMounted(refreshTree)
+const route = useRoute()
+onMounted(async () => {
+  await refreshTree()
+  // 深链：?doc=:id 自动打开对应文档（文档引用 chip 跳转用）
+  const docId = Number(route.query.doc)
+  if (docId) openDoc(docId).catch(() => {})
+})
+// SPA 内 query.doc 变化也跟随打开
+watch(
+  () => route.query.doc,
+  (v) => {
+    const docId = Number(v)
+    if (docId && docId !== selected.value?.id) openDoc(docId).catch(() => {})
+  },
+)
 
 const authorLabel = (uid: number) => store.memberOf(uid)?.display_name ?? `#${uid}`
 
@@ -433,6 +449,13 @@ function toggleExpand(id: number) {
           placeholder="在这里编写文档…"
           min-height="320px"
           class="flex-1 min-h-0"
+        />
+
+        <ReferenceBacklinks
+          v-if="selected.kind === 'doc'"
+          target-type="document"
+          :target-id="selected.id"
+          class="mt-3"
         />
 
         <CommentSection

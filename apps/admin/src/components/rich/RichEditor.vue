@@ -2,6 +2,7 @@
 import { onBeforeUnmount, watch } from 'vue'
 import { useEditor, EditorContent, type Editor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
+import WorksyMention from './extensions/WorksyMention'
 import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import Typography from '@tiptap/extension-typography'
@@ -58,7 +59,10 @@ async function uploadAndInsert(file: File) {
 const editor = useEditor({
   content: props.modelValue,
   extensions: [
-    StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+    StarterKit.configure({
+      heading: { levels: [1, 2, 3] },
+      link: { protocols: ['worksy'], openOnClick: false },
+    }),
     Image.configure({ inline: false, allowBase64: true }),
     Placeholder.configure({ placeholder: props.placeholder }),
     Typography,
@@ -74,6 +78,7 @@ const editor = useEditor({
       transformPastedText: true,
       transformCopiedText: true,
     }),
+    WorksyMention,
   ],
   editorProps: {
     attributes: {

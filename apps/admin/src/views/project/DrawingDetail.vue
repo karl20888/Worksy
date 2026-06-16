@@ -14,6 +14,7 @@ import {
   type DrawingRevisionListItem,
 } from '@/api/drawings'
 import { useAuthStore } from '@/stores/auth'
+import ReferenceBacklinks from '@/components/ReferenceBacklinks.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -170,6 +171,8 @@ function rename() {
         >
           恢复编辑当前版本
         </UiButton>
+
+        <ReferenceBacklinks target-type="drawing" :target-id="drwId" class="mt-4" />
       </aside>
     </div>
 

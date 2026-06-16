@@ -6,7 +6,7 @@ import { getTreeRich, listFiles, type TreeEntryRich } from '@/api/repos'
 import { relTime } from '@/utils/relTime'
 import BlobViewer from './BlobViewer.vue'
 
-const props = defineProps<{ repoId: number; currentRef: string }>()
+const props = defineProps<{ repoId: number; currentRef: string; initialPath?: string }>()
 
 const path = ref('')
 const entries = ref<TreeEntryRich[]>([])
@@ -53,8 +53,15 @@ watch(() => [props.repoId, props.currentRef], () => {
   path.value = ''
   allPaths.value = null
   finderQuery.value = ''
+  // 深链：?path= 直接打开对应文件
+  selectedFile.value = props.initialPath || null
   loadTree()
 }, { immediate: true })
+
+// 同仓库内 query.path 变化（SPA 内点击代码文件 chip）也跟随打开
+watch(() => props.initialPath, (p) => {
+  if (p) selectedFile.value = p
+})
 
 function open(e: TreeEntryRich) {
   if (e.type === 'dir') {

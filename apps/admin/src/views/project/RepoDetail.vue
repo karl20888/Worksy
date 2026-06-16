@@ -115,7 +115,9 @@ async function init() {
     void loadOverview()
     void loadWatch()
     // 置 currentRef 触发下方 watch 加载 README（避免与手动调用重复请求）
-    currentRef.value = b.default_branch
+    // 深链：?ref= 优先（代码文件引用 chip 跳转用），否则默认分支
+    currentRef.value =
+      (typeof route.query.ref === 'string' && route.query.ref) || b.default_branch
   } finally {
     loading.value = false
   }
@@ -332,7 +334,12 @@ async function onDelete() {
           </UiButton>
         </div>
 
-        <RepoFileBrowser v-if="subTab === 'files'" :repo-id="repoId" :current-ref="currentRef" />
+        <RepoFileBrowser
+          v-if="subTab === 'files'"
+          :repo-id="repoId"
+          :current-ref="currentRef"
+          :initial-path="(route.query.path as string) || undefined"
+        />
         <CommitList v-else :repo-id="repoId" :current-ref="currentRef" />
 
         <!-- README：仅代码 tab 且存在时渲染 -->

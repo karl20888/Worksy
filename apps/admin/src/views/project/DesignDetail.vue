@@ -6,6 +6,7 @@ import { toast, UiButton } from '@/ui'
 import { getDesign, getDesignAiConfig, updateDesign, uploadThumbnail, type DesignDetail } from '@/api/designs'
 import { clearDesignAiSeed, OP_AI_PREFIX } from '@/api/designAiSeed'
 import { useAuthStore } from '@/stores/auth'
+import ReferenceBacklinks from '@/components/ReferenceBacklinks.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -194,6 +195,8 @@ function rename() {
         {{ saveLabel }}
       </button>
     </div>
+
+    <ReferenceBacklinks target-type="design" :target-id="dsnId" class="mx-4 mt-2" />
 
     <!-- Body: OpenPencil 编辑器 iframe 占满（等 localStorage AI 配置写完再挂载） -->
     <div class="flex-1 overflow-hidden">

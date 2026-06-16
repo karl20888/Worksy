@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Download, FileWarning, Code2, Users, History } from 'lucide-vue-next'
+import { Download, FileWarning, Code2, Users, History, Link2 } from 'lucide-vue-next'
 import hljs from 'highlight.js/lib/core'
 import 'highlight.js/styles/github.css'
-import { UiButton, UiAvatar } from '@/ui'
+import { UiButton, UiAvatar, toast } from '@/ui'
 import {
   getBlob, getBlame, getFileHistory, fetchRawBlobObjectUrl,
   type BlobContent, type BlameResult, type CommitItem,
 } from '@/api/repos'
+import { buildRepoFileToken } from '@/api/references'
 
 const props = defineProps<{ repoId: number; currentRef: string; path: string }>()
 
@@ -186,12 +187,27 @@ async function download() {
 const renderable = computed(
   () => blob.value && !blob.value.is_binary && !blob.value.too_large,
 )
+
+// 复制本文件的引用 token（markdown 形式），粘到评论/描述即渲染成代码文件 chip
+async function copyRef() {
+  const token = buildRepoFileToken(props.repoId, props.currentRef, props.path)
+  const md = `[${props.path}](${token})`
+  try {
+    await navigator.clipboard.writeText(md)
+    toast.success('已复制引用，粘贴到评论/描述即生成代码文件 chip')
+  } catch {
+    toast.error('复制失败，请手动复制')
+  }
+}
 </script>
 <template>
   <div class="border border-[var(--color-border)] rounded-lg overflow-hidden bg-[var(--color-surface)]">
     <div class="flex items-center justify-between px-3 py-2 border-b border-[var(--color-border)] bg-[var(--color-surface-soft)]">
       <span class="font-mono text-xs text-[var(--color-text-muted)] truncate">{{ path }}</span>
       <div class="flex items-center gap-1 shrink-0">
+        <UiButton variant="ghost" size="sm" title="复制引用到剪贴板（粘贴到评论/描述生成 chip）" @click="copyRef">
+          <Link2 :size="14" /> 引用
+        </UiButton>
         <template v-if="renderable">
           <UiButton :variant="mode === 'code' ? 'secondary' : 'ghost'" size="sm" @click="mode = 'code'">
             <Code2 :size="14" /> 源码

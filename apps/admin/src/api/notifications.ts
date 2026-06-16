@@ -42,6 +42,9 @@ export const KIND_LABELS: Record<string, string> = {
   'work_item.status_changed': '状态变更',
   'member.invited': '项目邀请',
   'document.updated': '文档更新',
+  'comment.mentioned': '评论提及',
+  'comment.replied': '新评论',
+  'item.referenced': '被引用',
 }
 
 export function kindLabel(kind: string): string {
@@ -78,6 +81,44 @@ export function routeForNotification(n: NotificationView): null | {
       const projectId = n.payload.project_id as number | undefined
       if (projectId == null) return null
       return { name: 'project-docs', params: { id: String(projectId) } }
+    }
+    case 'comment.mentioned':
+    case 'comment.replied': {
+      const projectId = n.payload.project_id as number | undefined
+      const tt = n.payload.target_type as string | undefined
+      const tid = n.payload.target_id as number | undefined
+      if (tt === 'work_item' && tid != null) {
+        return { name: 'work-item-page', params: { id: String(tid) } }
+      }
+      if (tt === 'document' && tid != null && projectId != null) {
+        return { name: 'project-docs', params: { id: String(projectId) }, query: { doc: String(tid) } }
+      }
+      return null
+    }
+    case 'item.referenced': {
+      // 跳到「被引用的目标」本身——点开即见自己条目下的反链面板，闭环
+      const projectId = n.payload.project_id as number | undefined
+      const tt = n.payload.target_type as string | undefined
+      const tid = n.payload.target_id as number | undefined
+      if (tid == null) return null
+      switch (tt) {
+        case 'work_item':
+          return { name: 'work-item-page', params: { id: String(tid) } }
+        case 'document':
+          return projectId != null
+            ? { name: 'project-docs', params: { id: String(projectId) }, query: { doc: String(tid) } }
+            : null
+        case 'drawing':
+          return projectId != null
+            ? { name: 'project-drawing-detail', params: { id: String(projectId), drwId: String(tid) } }
+            : null
+        case 'design':
+          return projectId != null
+            ? { name: 'project-design-detail', params: { id: String(projectId), dsnId: String(tid) } }
+            : null
+        default:
+          return null
+      }
     }
     default:
       return null
