@@ -2,7 +2,7 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Quer
 
 use crate::{
     auth::middleware::CurrentUser,
-    entity::project_member,
+    entity::{project_member, project_role_override, role_definition},
     error::{ApiError, ApiResult},
 };
 
@@ -72,5 +72,85 @@ pub async fn ensure_role_in(
     match role {
         Some(r) if allowed.contains(&r.as_str()) => Ok(()),
         _ => Err(ApiError::Forbidden),
+    }
+}
+
+/// 检查当前用户是否拥有指定权限点。
+///
+/// super_admin 直接放行。否则查 project_members → role_definition_id →
+/// 合并 project_role_overrides（覆盖完全替换模板权限，非合并）→ 检查
+/// permission 是否在最终权限集合中。
+///
+/// 向后兼容：若 member.role_definition_id 为 None（迁移前的旧数据），
+/// 以 member.role 字符串匹配 role_definitions 表中 is_default=true 的记录。
+pub async fn ensure_perm(
+    db: &DatabaseConnection,
+    project_id: i64,
+    user: &CurrentUser,
+    permission: &str,
+) -> ApiResult<()> {
+    // super_admin 穿透
+    if user.is_super_admin() {
+        return Ok(());
+    }
+
+    // 查成员记录
+    let member = project_member::Entity::find()
+        .filter(project_member::Column::ProjectId.eq(project_id))
+        .filter(project_member::Column::UserId.eq(user.id))
+        .one(db)
+        .await?;
+
+    let member = match member {
+        Some(m) => m,
+        None => return Err(ApiError::ForbiddenMsg("你不是项目成员".into())),
+    };
+
+    // 从 role_definition_id 获取模板权限；兼容旧 role 字符串
+    let role_def_id = match member.role_definition_id {
+        Some(id) => id,
+        None => {
+            // 兼容旧数据：从 role 字符串推断默认角色
+            let role_name = member.role.clone();
+            let rd = role_definition::Entity::find()
+                .filter(role_definition::Column::OrgId.eq(user.org_id))
+                .filter(role_definition::Column::Name.eq(&role_name))
+                .filter(role_definition::Column::IsDefault.eq(true))
+                .filter(role_definition::Column::DeletedAt.is_null())
+                .one(db)
+                .await?;
+            match rd {
+                Some(r) => r.id,
+                None => return Err(ApiError::ForbiddenMsg("角色定义不存在".into())),
+            }
+        }
+    };
+
+    // 查模板权限（排除已软删的角色定义）
+    let template = role_definition::Entity::find()
+        .filter(role_definition::Column::Id.eq(role_def_id))
+        .filter(role_definition::Column::DeletedAt.is_null())
+        .one(db)
+        .await?
+        .ok_or_else(|| ApiError::ForbiddenMsg("角色定义不存在".into()))?;
+
+    // 查项目级覆盖
+    let override_row = project_role_override::Entity::find()
+        .filter(project_role_override::Column::ProjectId.eq(project_id))
+        .filter(project_role_override::Column::RoleDefinitionId.eq(role_def_id))
+        .one(db)
+        .await?;
+
+    // 合并权限集：覆盖的 permissions 完全替换模板权限，非合并
+    let perms: Vec<String> = if let Some(ov) = override_row {
+        serde_json::from_value(ov.permissions).unwrap_or_default()
+    } else {
+        serde_json::from_value(template.permissions).unwrap_or_default()
+    };
+
+    if perms.iter().any(|p| p == permission) {
+        Ok(())
+    } else {
+        Err(ApiError::ForbiddenMsg(format!("缺少权限: {}", permission)))
     }
 }
