@@ -499,6 +499,17 @@ pub struct RefQuery {
     pub raw: Option<u8>,
 }
 
+impl RefQuery {
+    /// 解析 ref：缺失或空白（前端常发 `ref=`）一律回落到仓库默认分支。
+    /// 否则空串会被 git2 当作 revision specifier 解析，炸 `Invalid pattern ''`。
+    fn resolve_ref(&self, default_branch: &str) -> String {
+        match self.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(r) => r.to_string(),
+            None => default_branch.to_string(),
+        }
+    }
+}
+
 /// 取未软删仓库 + 成员鉴权，返回 (disk_path, default_branch)。读权限=任意项目成员。
 async fn load_repo_for_read(
     state: &AppState,
@@ -561,7 +572,7 @@ pub async fn list_commits(
     user: CurrentUser,
 ) -> ApiResult<Json<repo_browse::CommitPage>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let page = q.page.unwrap_or(1);
     let mut result =
         tokio::task::spawn_blocking(move || repo_browse::list_commits(&disk_path, &r#ref, page))
@@ -603,7 +614,7 @@ pub async fn list_files(
     user: CurrentUser,
 ) -> ApiResult<Json<repo_browse::FileList>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let files =
         tokio::task::spawn_blocking(move || repo_browse::list_all_files(&disk_path, &r#ref))
             .await
@@ -622,7 +633,7 @@ pub async fn file_history(
     user: CurrentUser,
 ) -> ApiResult<Json<repo_browse::CommitPage>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let path = q
         .path
         .ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
@@ -644,7 +655,7 @@ pub async fn get_blame(
     user: CurrentUser,
 ) -> ApiResult<Json<repo_browse::BlameResult>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let path = q
         .path
         .ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
@@ -676,7 +687,7 @@ pub async fn get_readme(
     user: CurrentUser,
 ) -> ApiResult<Json<serde_json::Value>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let found = tokio::task::spawn_blocking(move || repo_browse::get_readme(&disk_path, &r#ref))
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
@@ -694,7 +705,7 @@ pub async fn get_tree(
     user: CurrentUser,
 ) -> ApiResult<Json<serde_json::Value>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let path = q.path.unwrap_or_default();
     let ref_for_resp = r#ref.clone();
     let path_for_resp = path.clone();
@@ -741,7 +752,7 @@ pub async fn language_stats(
     user: CurrentUser,
 ) -> ApiResult<Json<Vec<repo_browse::LanguageStat>>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let langs =
         tokio::task::spawn_blocking(move || repo_browse::language_stats(&disk_path, &r#ref))
             .await
@@ -809,7 +820,7 @@ pub async fn get_tree_rich(
     user: CurrentUser,
 ) -> ApiResult<Json<serde_json::Value>> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let path = q.path.unwrap_or_default();
     let ref_for_resp = r#ref.clone();
     let path_for_resp = path.clone();
@@ -848,7 +859,7 @@ pub async fn get_blob(
     user: CurrentUser,
 ) -> ApiResult<Response> {
     let (disk_path, default_branch) = load_repo_for_read(&state, repo_id, &user).await?;
-    let r#ref = q.r#ref.unwrap_or(default_branch);
+    let r#ref = q.resolve_ref(&default_branch);
     let path = q
         .path
         .ok_or_else(|| ApiError::BadRequest("缺少 path".into()))?;
