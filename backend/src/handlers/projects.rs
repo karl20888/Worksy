@@ -168,6 +168,7 @@ pub async fn create_project(
         user_id: Set(user.id),
         role: Set(ROLE_OWNER.to_string()),
         joined_at: Set(now),
+        ..Default::default()
     };
     member_am.insert(&txn).await?;
 

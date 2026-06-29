@@ -134,6 +134,7 @@ pub async fn add_member(
         user_id: Set(payload.user_id),
         role: Set(payload.role.clone()),
         joined_at: Set(now),
+        ..Default::default()
     };
     am.insert(&state.db).await?;
 

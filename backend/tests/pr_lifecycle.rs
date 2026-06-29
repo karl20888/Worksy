@@ -123,6 +123,7 @@ async fn pr_create_diff_review_comment() {
         user_id: Set(u.id),
         role: Set(project_member::ROLE_DEV.into()),
         joined_at: Set(now),
+        ..Default::default()
     }
     .insert(&db)
     .await

@@ -8,7 +8,7 @@ use crate::{
     entity::{
         attachment, audit_log, comment, document, document_revision, iteration, llm_provider,
         model_config, notification, organization, outbound_email, project, project_member,
-        system_setting, user, work_item, work_item_link,
+        role_definition, system_setting, user, work_item, work_item_link,
     },
     utils::time,
 };
@@ -126,6 +126,27 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
     "ALTER TABLE pr_comments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT FALSE",
     // iter/20：用户偏好（JSONB，键值对自由扩展）
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'",
+    // ── iter/20 自定义角色权限 ──
+    r#"CREATE TABLE IF NOT EXISTS role_definitions (
+        id              BIGSERIAL    PRIMARY KEY,
+        org_id          BIGINT       NOT NULL,
+        name            VARCHAR(255) NOT NULL,
+        description     TEXT         NOT NULL DEFAULT '',
+        is_default      BOOLEAN      NOT NULL DEFAULT false,
+        permissions     JSONB        NOT NULL DEFAULT '[]',
+        created_at      TIMESTAMPTZ  NOT NULL,
+        updated_at      TIMESTAMPTZ  NOT NULL,
+        deleted_at      TIMESTAMPTZ
+    )"#,
+    r#"CREATE TABLE IF NOT EXISTS project_role_overrides (
+        id                  BIGSERIAL    PRIMARY KEY,
+        project_id          BIGINT       NOT NULL,
+        role_definition_id  BIGINT       NOT NULL,
+        permissions         JSONB        NOT NULL DEFAULT '[]',
+        created_at          TIMESTAMPTZ  NOT NULL,
+        updated_at          TIMESTAMPTZ  NOT NULL
+    )"#,
+    "ALTER TABLE project_members ADD COLUMN IF NOT EXISTS role_definition_id BIGINT",
 ];
 
 /// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，
@@ -573,6 +594,39 @@ pub async fn seed_initial(db: &DatabaseConnection) -> anyhow::Result<()> {
         };
         org.insert(db).await?;
         tracing::info!("已初始化默认组织 (id=1)");
+    }
+    Ok(())
+}
+
+/// 种子默认角色模板（仅当 role_definitions 为空时才插入，幂等）。
+pub async fn seed_default_roles(db: &DatabaseConnection) -> anyhow::Result<()> {
+    use sea_orm::{ColumnTrait, QueryFilter};
+
+    let org_id: i64 = 1;
+
+    let count = role_definition::Entity::find()
+        .filter(role_definition::Column::OrgId.eq(org_id))
+        .count(db)
+        .await?;
+
+    if count == 0 {
+        use role_definition::{default_permissions, DEFAULT_ROLES};
+
+        for (name, _display) in DEFAULT_ROLES {
+            let perms = default_permissions(name);
+            let model = role_definition::ActiveModel {
+                org_id: Set(org_id),
+                name: Set(name.to_string()),
+                description: Set(String::new()),
+                is_default: Set(true),
+                permissions: Set(serde_json::json!(perms)),
+                created_at: Set(time::now()),
+                updated_at: Set(time::now()),
+                ..Default::default()
+            };
+            model.insert(db).await?;
+        }
+        tracing::info!("已种子 6 个默认角色定义 (org_id={})", org_id);
     }
     Ok(())
 }
