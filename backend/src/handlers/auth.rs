@@ -1,4 +1,4 @@
-use axum::{extract::State, Json};
+use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
 };
@@ -274,6 +274,38 @@ pub async fn change_password(
     am.updated_at = Set(time::now());
     am.update(&state.db).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdatePreferencesInput {
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
+pub async fn update_preferences(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(input): Json<UpdatePreferencesInput>,
+) -> ApiResult<impl IntoResponse> {
+    let user_row = user::Entity::find_by_id(current.id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+
+    let prefs = user_row.preferences.clone();
+    let mut map = prefs
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    map.insert(input.key, input.value);
+    let new_prefs = serde_json::Value::Object(map);
+
+    let mut am: user::ActiveModel = user_row.into();
+    am.preferences = Set(new_prefs);
+    am.updated_at = Set(time::now());
+    am.update(&state.db).await?;
+
+    Ok(StatusCode::OK)
 }
 
 pub(crate) fn validate<T: Validate>(payload: &T) -> ApiResult<()> {

@@ -68,6 +68,7 @@ pub struct PublicUser {
     pub avatar_url: Option<String>,
     pub system_role: String,
     pub is_active: bool,
+    pub preferences: JsonValue,
 }
 
 impl From<Model> for PublicUser {
@@ -80,6 +81,7 @@ impl From<Model> for PublicUser {
             avatar_url: m.avatar_url,
             system_role: m.system_role,
             is_active: m.is_active,
+            preferences: m.preferences,
         }
     }
 }
