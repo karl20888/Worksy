@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from '@/ui'
 import { Loader2 } from 'lucide-vue-next'
 import { useProjectStore } from '@/stores/project'
+import { useAuthStore } from '@/stores/auth'
 import { ROLE_LABELS } from '@/api/members'
-import { UiBadge, UiTabs } from '@/ui'
+import { UiBadge } from '@/ui'
 
 const route = useRoute()
 const router = useRouter()
 const store = useProjectStore()
+const auth = useAuthStore()
 
 const projectId = computed(() => Number(route.params.id))
 
@@ -34,29 +36,97 @@ const activeTab = computed(() => {
   return TAB_ALIAS[name] ?? name
 })
 
+// --- Tab 拖拽排序 ---
+
+const DEFAULT_TAB_ORDER = [
+  'project-overview',
+  'project-board',
+  'project-list',
+  'project-test-cases',
+  'project-gantt',
+  'project-docs',
+  'project-drawings',
+  'project-designs',
+  'project-code',
+  'project-members',
+  'project-activity',
+]
+
+const TAB_MAP: Record<string, { value: string; label: string }> = {
+  'project-overview':  { value: 'project-overview',  label: '概览' },
+  'project-board':     { value: 'project-board',     label: '看板' },
+  'project-list':      { value: 'project-list',      label: '列表' },
+  'project-test-cases':{ value: 'project-test-cases',label: '测试用例' },
+  'project-gantt':     { value: 'project-gantt',     label: '甘特' },
+  'project-docs':      { value: 'project-docs',      label: '文档' },
+  'project-drawings':  { value: 'project-drawings',  label: '画板' },
+  'project-designs':   { value: 'project-designs',   label: '设计' },
+  'project-code':      { value: 'project-code',      label: '代码' },
+  'project-members':   { value: 'project-members',   label: '成员' },
+  'project-activity':  { value: 'project-activity',  label: '动态' },
+}
+
 const TAB_ITEMS = computed(() => {
-  const base = [
-    { value: 'project-overview',     label: '概览' },
-    { value: 'project-board',        label: '看板' },
-    { value: 'project-list',         label: '列表' },
-    { value: 'project-test-cases',   label: '测试用例' },
-    { value: 'project-gantt',        label: '甘特' },
-    { value: 'project-docs',         label: '文档' },
-    { value: 'project-drawings',     label: '画板' },
-    { value: 'project-designs',      label: '设计' },
-    { value: 'project-code',         label: '代码' },
-    { value: 'project-members',      label: '成员' },
-    { value: 'project-activity',     label: '动态' },
-  ]
+  const prefs = auth.user?.preferences?.project_tab_order as string[] | undefined
+  const order = (prefs && prefs.length > 0) ? prefs : DEFAULT_TAB_ORDER
+
+  const items = order
+    .map(key => TAB_MAP[key])
+    .filter(Boolean)
+
+  // 追加"设置"（如果 canManage），始终在末尾
   if (store.canManage) {
-    base.push({ value: 'project-settings', label: '设置' })
+    items.push({ value: 'project-settings', label: '设置' })
   }
-  return base
+
+  return items
 })
 
-function onTabChange(name: string) {
-  router.push({ name, params: { id: projectId.value } })
+// 拖拽状态
+const dragIndex = ref<number | null>(null)
+const dragOverIndex = ref<number | null>(null)
+
+function onDragStart(e: DragEvent, index: number) {
+  dragIndex.value = index
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+  }
 }
+
+function onDragOver(_e: DragEvent, index: number) {
+  dragOverIndex.value = index
+}
+
+function onDragLeave(_e: DragEvent, _index: number) {
+  dragOverIndex.value = null
+}
+
+function onDragEnd() {
+  dragIndex.value = null
+  dragOverIndex.value = null
+}
+
+async function onDrop(_e: DragEvent, targetIndex: number) {
+  if (dragIndex.value === null || dragIndex.value === targetIndex) {
+    dragIndex.value = null
+    dragOverIndex.value = null
+    return
+  }
+
+  const currentOrder = TAB_ITEMS.value.map(t => t.value)
+  const moved = currentOrder.splice(dragIndex.value, 1)[0]
+  currentOrder.splice(targetIndex, 0, moved)
+
+  // 去掉"设置"再存（它不在用户排序范围内）
+  const newOrder = currentOrder.filter(k => k !== 'project-settings')
+
+  await auth.updatePreference('project_tab_order', newOrder)
+
+  dragIndex.value = null
+  dragOverIndex.value = null
+}
+
+// --- 键盘快捷键 ---
 
 const TAB_BINDINGS: Record<string, { name: string; label: string }> = {
   o: { name: 'project-overview',     label: '概览' },
@@ -135,7 +205,38 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <UiTabs :model-value="activeTab" :items="TAB_ITEMS" @update:model-value="onTabChange" />
+      <!-- 可拖拽排序的 Tab 栏（替代 UiTabs，因为 reka-ui 的 Tabs 不支持拖拽） -->
+      <div class="border-b border-[var(--color-border)]">
+        <div class="flex gap-1 -mb-px">
+          <button
+            v-for="(tab, index) in TAB_ITEMS"
+            :key="tab.value"
+            type="button"
+            :class="[
+              'relative px-4 py-2 text-sm font-medium cursor-pointer outline-none transition-colors select-none',
+              'text-[var(--color-text-muted)] hover:text-[var(--color-text)]',
+              activeTab === tab.value && '!text-[var(--color-primary)]',
+              'focus-visible:bg-[var(--color-surface-soft)] focus-visible:rounded-t-md',
+              tab.value !== 'project-settings' && 'cursor-grab',
+              dragIndex === index && 'opacity-50',
+              dragOverIndex === index && dragIndex !== index && 'rounded-l-md shadow-[inset_2px_0_0_0_var(--color-primary)]',
+            ]"
+            :draggable="tab.value !== 'project-settings'"
+            @dragstart="onDragStart($event, index)"
+            @dragover.prevent="onDragOver($event, index)"
+            @dragleave="onDragLeave($event, index)"
+            @dragend="onDragEnd"
+            @drop="onDrop($event, index)"
+            @click="router.push({ name: tab.value, params: { id: projectId } })"
+          >
+            {{ tab.label }}
+            <span
+              class="absolute left-2 right-2 -bottom-px h-0.5 rounded-t transition-colors pointer-events-none"
+              :class="activeTab === tab.value ? 'bg-[var(--color-primary)]' : 'bg-transparent'"
+            />
+          </button>
+        </div>
+      </div>
 
       <!-- 内容区：填满剩余高度并自身滚动，使项目头+tabs 固定、详情页(设计/画板)可用 h-full 精确占满视口 -->
       <div class="flex-1 min-h-0 overflow-y-auto">
