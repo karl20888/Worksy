@@ -21,6 +21,14 @@ export interface RegisterPayload {
   email: string
   password: string
   display_name: string
+  /** "create" 创建组织 | "join" 凭邀请码加入 */
+  org_mode?: 'create' | 'join'
+  /** org_mode="create" 时必填：新组织名称 */
+  org_name?: string
+  /** org_mode="create" 时可选：组织 slug（不填后端自动从 name 推导） */
+  org_slug?: string
+  /** org_mode="join" 时必填：邀请码 */
+  invite_code?: string
 }
 
 export interface LoginPayload {
