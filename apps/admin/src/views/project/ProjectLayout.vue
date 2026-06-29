@@ -120,10 +120,12 @@ async function onDrop(_e: DragEvent, targetIndex: number) {
   // 去掉"设置"再存（它不在用户排序范围内）
   const newOrder = currentOrder.filter(k => k !== 'project-settings')
 
-  await auth.updatePreference('project_tab_order', newOrder)
-
-  dragIndex.value = null
-  dragOverIndex.value = null
+  try {
+    await auth.updatePreference('project_tab_order', newOrder)
+  } finally {
+    dragIndex.value = null
+    dragOverIndex.value = null
+  }
 }
 
 // --- 键盘快捷键 ---
