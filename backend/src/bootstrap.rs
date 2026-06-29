@@ -124,6 +124,8 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
     ON branch_protection_rules(repo_id, branch) WHERE deleted_at IS NULL"#,
     // iter/15：PR 行内评论 resolve 标记（必须在 CREATE TABLE pr_comments 之后执行）
     "ALTER TABLE pr_comments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT FALSE",
+    // iter/20：用户偏好（JSONB，键值对自由扩展）
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'",
 ];
 
 /// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，
