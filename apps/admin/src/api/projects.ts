@@ -60,3 +60,44 @@ export async function updateProject(id: number, payload: UpdateProjectPayload) {
 export async function deleteProject(id: number) {
   await client.delete(`/projects/${id}`)
 }
+
+// ── 项目角色覆盖 ──
+
+export interface ProjectRoleOverride {
+  id: number
+  project_id: number
+  role_definition_id: number
+  role_name: string
+  role_description: string
+  is_default: boolean
+  template_permissions: string[]
+  overridden_permissions: string[] | null
+  created_at: string
+  updated_at: string
+}
+
+export async function getProjectRoleOverrides(projectId: number) {
+  const { data } = await client.get<ProjectRoleOverride[]>(
+    `/projects/${projectId}/role-overrides`,
+  )
+  return data
+}
+
+export async function upsertProjectRoleOverride(
+  projectId: number,
+  roleDefId: number,
+  permissions: string[],
+) {
+  const { data } = await client.put<ProjectRoleOverride>(
+    `/projects/${projectId}/role-overrides/${roleDefId}`,
+    { permissions },
+  )
+  return data
+}
+
+export async function deleteProjectRoleOverride(
+  projectId: number,
+  roleDefId: number,
+) {
+  await client.delete(`/projects/${projectId}/role-overrides/${roleDefId}`)
+}
