@@ -122,6 +122,8 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
 )"#,
     r#"CREATE UNIQUE INDEX IF NOT EXISTS branch_protection_repo_branch_uq
     ON branch_protection_rules(repo_id, branch) WHERE deleted_at IS NULL"#,
+    // iter/15：PR 行内评论 resolve 标记（必须在 CREATE TABLE pr_comments 之后执行）
+    "ALTER TABLE pr_comments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT FALSE",
 ];
 
 /// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，
@@ -164,8 +166,7 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         // ============ iter/1 产品文档 ============
         // projects 增加 next_requirement_seq（对齐 next_work_item_seq 模式）
         "ALTER TABLE projects ADD COLUMN IF NOT EXISTS next_requirement_seq BIGINT NOT NULL DEFAULT 1",
-        // iter/15：PR 行内评论 resolve 标记
-        "ALTER TABLE pr_comments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT FALSE",
+        // iter/15：PR 行内评论 resolve 标记 —— 移到 PR_MIGRATIONS 末尾（ALTER 在 CREATE TABLE 之后执行）
 
         // requirements 主表
         r#"CREATE TABLE IF NOT EXISTS requirements (
