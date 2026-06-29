@@ -204,6 +204,17 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/outbound-emails/summary",
             get(handlers::admin::outbound_email_summary),
         )
+        // admin: role definitions
+        .route(
+            "/admin/role-definitions",
+            get(handlers::role_definitions::list_role_definitions)
+                .post(handlers::role_definitions::create_role_definition),
+        )
+        .route(
+            "/admin/role-definitions/:id",
+            patch(handlers::role_definitions::update_role_definition)
+                .delete(handlers::role_definitions::delete_role_definition),
+        )
         // projects
         .route(
             "/projects",

@@ -24,6 +24,7 @@ pub mod pulls;
 pub mod references;
 pub mod releases;
 pub mod repos;
+pub mod role_definitions;
 pub mod search;
 pub mod system_settings;
 pub mod test_cases;
