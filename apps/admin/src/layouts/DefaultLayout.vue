@@ -67,13 +67,14 @@ const NAV: NavItem[] = [
     label: '系统配置',
     icon: Settings,
     desc: 'LLM·全局设置',
-    activePrefixes: ['/settings/llm', '/settings/system', '/settings/users'],
+    activePrefixes: ['/settings/llm', '/settings/system', '/settings/users', '/settings/roles'],
     superAdminOnly: true,
     children: [
       { path: '/settings/llm-providers', label: '供应商管理' },
       { path: '/settings/llm-models', label: '模型配置' },
       { path: '/settings/system', label: '参数设置' },
       { path: '/settings/users', label: '用户管理' },
+      { path: '/settings/roles', label: '角色权限' },
     ],
   },
 ]

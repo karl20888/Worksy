@@ -50,6 +50,7 @@ import ModelConfigs from '@/views/settings/ModelConfigs.vue'
 import SystemSettings from '@/views/settings/SystemSettings.vue'
 import ProfileSettings from '@/views/settings/ProfileSettings.vue'
 import UserManagement from '@/views/admin/UserManagement.vue'
+import RoleManagement from '@/views/admin/RoleManagement.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -75,6 +76,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'settings/llm-models', name: 'llm-models', component: ModelConfigs, meta: { requiresSuperAdmin: true } },
       { path: 'settings/system', name: 'system-settings', component: SystemSettings, meta: { requiresSuperAdmin: true } },
       { path: 'settings/users', name: 'user-management', component: UserManagement, meta: { requiresSuperAdmin: true } },
+      { path: 'settings/roles', name: 'settings-roles', component: RoleManagement, meta: { requiresSuperAdmin: true } },
       {
         path: 'dashboard',
         component: DashboardLayout,
