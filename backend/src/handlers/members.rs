@@ -16,6 +16,7 @@ use crate::{
     entity::{
         notification, project,
         project_member::{self, is_valid_role, ROLE_OWNER, ROLE_PM},
+        role_definition,
         user,
     },
     error::{ApiError, ApiResult},
@@ -35,6 +36,7 @@ pub struct MemberView {
     pub email: String,
     pub avatar_url: Option<String>,
     pub role: String,
+    pub role_definition_id: Option<i64>,
     pub joined_at: String,
 }
 
@@ -42,11 +44,19 @@ pub struct MemberView {
 pub struct AddMemberPayload {
     pub user_id: i64,
     pub role: String,
+    /// 自定义角色定义 ID（设置后权限走该角色定义的模板+项目覆盖；向后兼容：不传则沿用 role 字符串的默认权限）
+    #[serde(default)]
+    pub role_definition_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateMemberPayload {
-    pub role: String,
+    /// 角色字符串（向后兼容；与 role_definition_id 至少传一个）
+    #[serde(default)]
+    pub role: Option<String>,
+    /// 自定义角色定义 ID
+    #[serde(default)]
+    pub role_definition_id: Option<i64>,
 }
 
 pub async fn list_members(
@@ -84,6 +94,7 @@ pub async fn list_members(
                 email: u.email.clone(),
                 avatar_url: u.avatar_url.clone(),
                 role: m.role,
+                role_definition_id: m.role_definition_id,
                 joined_at: m.joined_at.to_rfc3339(),
             })
         })
@@ -103,10 +114,22 @@ pub async fn add_member(
         .ok_or(ApiError::NotFound("项目"))?;
     ensure_role_in(&state.db, project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
 
-    if !is_valid_role(&payload.role) {
-        return Err(ApiError::BadRequest("非法的项目角色".into()));
-    }
-    if payload.role == ROLE_OWNER && !user.is_super_admin() {
+    // 确定角色：若指定了 role_definition_id，以它为准并自动推导 role 字符串
+    let (role_str, role_def_id) = if let Some(rd_id) = payload.role_definition_id {
+        let rd = role_definition::Entity::find_by_id(rd_id)
+            .one(&state.db)
+            .await?
+            .filter(|r| r.deleted_at.is_none())
+            .ok_or_else(|| ApiError::NotFound("角色定义不存在"))?;
+        (rd.name.clone(), Some(rd_id))
+    } else {
+        if !is_valid_role(&payload.role) {
+            return Err(ApiError::BadRequest("非法的项目角色".into()));
+        }
+        (payload.role.clone(), None)
+    };
+
+    if role_str == ROLE_OWNER && !user.is_super_admin() {
         // 防止 PM 把自己抬成 owner；owner 转让走另一个接口（M1 不做，留 super_admin 兜底）
         return Err(ApiError::Forbidden);
     }
@@ -132,7 +155,8 @@ pub async fn add_member(
     let am = project_member::ActiveModel {
         project_id: Set(project_id),
         user_id: Set(payload.user_id),
-        role: Set(payload.role.clone()),
+        role: Set(role_str.clone()),
+        role_definition_id: Set(role_def_id),
         joined_at: Set(now),
         ..Default::default()
     };
@@ -145,7 +169,8 @@ pub async fn add_member(
             "project_id": project_id,
             "project_key": proj.key,
             "project_name": proj.name,
-            "role": payload.role,
+            "role": role_str,
+            "role_definition_id": role_def_id,
             "actor_id": user.id,
             "actor_name": user.username,
         });
@@ -156,7 +181,7 @@ pub async fn add_member(
                 target.id,
                 notification::KIND_MEMBER_INVITED,
                 &format!("{} 邀请你加入项目「{}」", user.username, proj.name),
-                Some(&format!("你的角色：{}", payload.role)),
+                Some(&format!("你的角色：{}", role_str)),
                 payload_json,
                 email.as_deref(),
             )
@@ -174,10 +199,10 @@ pub async fn add_member(
             project_id: Some(project_id),
             summary: format!(
                 "把 {} 加入项目作为「{}」",
-                target.display_name, payload.role
+                target.display_name, role_str
             ),
             before: None,
-            after: Some(serde_json::json!({ "role": payload.role })),
+            after: Some(serde_json::json!({ "role": role_str, "role_definition_id": role_def_id })),
         },
     )
     .await;
@@ -188,7 +213,8 @@ pub async fn add_member(
         display_name: target.display_name,
         email: target.email,
         avatar_url: target.avatar_url,
-        role: payload.role,
+        role: role_str,
+        role_definition_id: role_def_id,
         joined_at: now.to_rfc3339(),
     }))
 }
@@ -201,9 +227,27 @@ pub async fn update_member(
 ) -> ApiResult<Json<serde_json::Value>> {
     ensure_role_in(&state.db, project_id, &user, &[ROLE_OWNER]).await?;
 
-    if !is_valid_role(&payload.role) {
-        return Err(ApiError::BadRequest("非法的项目角色".into()));
+    // 至少传一个字段
+    if payload.role.is_none() && payload.role_definition_id.is_none() {
+        return Err(ApiError::BadRequest("role 或 role_definition_id 至少需要传一个".into()));
     }
+
+    // 确定新角色：若指定了 role_definition_id，以它为准并自动推导 role 字符串
+    let (new_role_str, new_role_def_id) = if let Some(rd_id) = payload.role_definition_id {
+        let rd = role_definition::Entity::find_by_id(rd_id)
+            .one(&state.db)
+            .await?
+            .filter(|r| r.deleted_at.is_none())
+            .ok_or_else(|| ApiError::NotFound("角色定义不存在"))?;
+        (rd.name.clone(), Some(rd_id))
+    } else if let Some(ref r) = payload.role {
+        if !is_valid_role(r) {
+            return Err(ApiError::BadRequest("非法的项目角色".into()));
+        }
+        (r.clone(), None)
+    } else {
+        unreachable!()
+    };
 
     let row = project_member::Entity::find()
         .filter(project_member::Column::ProjectId.eq(project_id))
@@ -213,7 +257,8 @@ pub async fn update_member(
         .ok_or(ApiError::NotFound("成员"))?;
 
     // 不允许把唯一的 owner 改掉
-    if row.role == ROLE_OWNER && payload.role != ROLE_OWNER {
+    let effective_old_role = row.role.clone();
+    if effective_old_role == ROLE_OWNER && new_role_str != ROLE_OWNER {
         let owner_count = project_member::Entity::find()
             .filter(project_member::Column::ProjectId.eq(project_id))
             .filter(project_member::Column::Role.eq(ROLE_OWNER))
@@ -225,9 +270,10 @@ pub async fn update_member(
     }
 
     let old_role = row.role.clone();
-    let new_role = payload.role.clone();
+    let old_role_def_id = row.role_definition_id;
     let mut am: project_member::ActiveModel = row.into();
-    am.role = Set(payload.role);
+    am.role = Set(new_role_str.clone());
+    am.role_definition_id = Set(new_role_def_id);
     am.update(&state.db).await?;
 
     let target_label = user::Entity::find_by_id(target_user_id)
@@ -246,10 +292,10 @@ pub async fn update_member(
             project_id: Some(project_id),
             summary: format!(
                 "把 {} 的角色从「{}」改为「{}」",
-                target_label, old_role, new_role
+                target_label, old_role, new_role_str
             ),
-            before: Some(serde_json::json!({ "role": old_role })),
-            after: Some(serde_json::json!({ "role": new_role })),
+            before: Some(serde_json::json!({ "role": old_role, "role_definition_id": old_role_def_id })),
+            after: Some(serde_json::json!({ "role": new_role_str, "role_definition_id": new_role_def_id })),
         },
     )
     .await;

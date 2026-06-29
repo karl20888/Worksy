@@ -13,7 +13,7 @@ pub mod workers;
 
 use axum::{
     extract::DefaultBodyLimit,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
     Router,
 };
 use tower_http::{
@@ -233,6 +233,16 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/projects/:id/members/:user_id",
             patch(handlers::members::update_member).delete(handlers::members::remove_member),
+        )
+        // project role overrides
+        .route(
+            "/projects/:id/role-overrides",
+            get(handlers::project_roles::list_overrides),
+        )
+        .route(
+            "/projects/:id/role-overrides/:role_def_id",
+            put(handlers::project_roles::upsert_override)
+                .delete(handlers::project_roles::delete_override),
         )
         // iterations
         .route(

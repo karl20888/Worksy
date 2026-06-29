@@ -13,11 +13,11 @@ use validator::Validate;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm, ensure_role_in},
     },
     entity::{
         project::{self, STATUS_ACTIVE, STATUS_ARCHIVED},
-        project_member::{self, ROLE_OWNER, ROLE_PM},
+        project_member::{self, ROLE_OWNER},
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -222,11 +222,11 @@ pub async fn update_project(
 ) -> ApiResult<Json<ProjectView>> {
     validate_payload(&payload)?;
 
-    // 改 status（归档/激活）仅限 owner；其他配置（含 WIP/DoD 模板）允许 owner/pm。
+    // 改 status（归档/激活）：需 project.archive 权限；其它编辑：需 project.edit 权限
     if payload.status.is_some() {
-        ensure_role_in(&state.db, id, &user, &[ROLE_OWNER]).await?;
+        ensure_perm(&state.db, id, &user, "project.archive").await?;
     } else {
-        ensure_role_in(&state.db, id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+        ensure_perm(&state.db, id, &user, "project.edit").await?;
     }
 
     let row = project::Entity::find_by_id(id)
