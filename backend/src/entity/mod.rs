@@ -16,6 +16,8 @@ pub mod llm_provider;
 pub mod model_config;
 pub mod notification;
 pub mod organization;
+pub mod organization_invite;
+pub mod organization_member;
 pub mod outbound_email;
 pub mod pr_comment;
 pub mod pr_review;
