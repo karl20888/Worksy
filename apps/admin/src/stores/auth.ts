@@ -4,6 +4,7 @@ import {
   fetchMe as apiFetchMe,
   login as apiLogin,
   register as apiRegister,
+  updatePreference as apiUpdatePreference,
   type LoginPayload,
   type PublicUser,
   type RegisterPayload,
@@ -47,6 +48,14 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value
   }
 
+  async function updatePreference(key: string, value: unknown) {
+    await apiUpdatePreference(key, value)
+    if (user.value) {
+      user.value.preferences ??= {}
+      user.value.preferences[key] = value
+    }
+  }
+
   function logout() {
     setToken(null)
     user.value = null
@@ -62,5 +71,6 @@ export const useAuthStore = defineStore('auth', () => {
     register,
     fetchMe,
     logout,
+    updatePreference,
   }
 })

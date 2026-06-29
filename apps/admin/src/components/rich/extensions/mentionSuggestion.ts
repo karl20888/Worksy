@@ -1,5 +1,6 @@
 import { VueRenderer } from '@tiptap/vue-3'
 import type { SuggestionOptions, SuggestionProps, SuggestionKeyDownProps } from '@tiptap/suggestion'
+import type { Editor, Range } from '@tiptap/core'
 import { mentionSearch, type MentionItem } from '@/api/references'
 import { parseTypePrefix } from '@/composables/useMentionSuggest'
 import { useProjectStore } from '@/stores/project'
@@ -29,7 +30,7 @@ export function buildMentionSuggestion(): Omit<SuggestionOptions, 'editor'> {
       }
     },
     // 选中候选 → 插入原子节点（user / reference 分叉）+ 尾随空格
-    command: ({ editor, range, props }: { editor: any; range: any; props: MentionItem }) => {
+    command: ({ editor, range, props }: { editor: Editor; range: Range; props: MentionItem }) => {
       const item = props
       const attrs =
         item.kind === 'user'

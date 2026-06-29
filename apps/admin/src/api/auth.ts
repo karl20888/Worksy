@@ -8,6 +8,7 @@ export interface PublicUser {
   avatar_url: string | null
   system_role: 'super_admin' | 'member'
   is_active: boolean
+  preferences: Record<string, unknown>
 }
 
 export interface AuthResponse {
@@ -52,6 +53,10 @@ export interface UpdateMePayload {
 export async function updateMe(payload: UpdateMePayload) {
   const { data } = await client.patch<PublicUser>('/auth/me', payload)
   return data
+}
+
+export async function updatePreference(key: string, value: unknown): Promise<void> {
+  await client.patch('/auth/me/preferences', { key, value })
 }
 
 export async function changePassword(oldPassword: string, newPassword: string) {
