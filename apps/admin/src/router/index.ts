@@ -84,8 +84,8 @@ const routes: RouteRecordRaw[] = [
           { path: 'gantt', name: 'dashboard-gantt', component: BossGantt },
           { path: 'burndown', name: 'dashboard-burndown', component: BurndownView },
           { path: 'velocity', name: 'dashboard-velocity', component: VelocityView },
-          { path: 'audit', name: 'dashboard-audit', component: AuditOverview },
-          { path: 'mail', name: 'dashboard-mail', component: MailQueue },
+          { path: 'audit', name: 'dashboard-audit', component: AuditOverview, meta: { requiresSuperAdmin: true } },
+          { path: 'mail', name: 'dashboard-mail', component: MailQueue, meta: { requiresSuperAdmin: true } },
         ],
       },
       {
