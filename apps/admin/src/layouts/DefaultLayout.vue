@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, type FunctionalComponent } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type FunctionalComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  Building2,
+  Check,
+  ChevronDown,
   ChevronRight,
   Home,
   FolderKanban,
@@ -101,6 +104,22 @@ async function onLogout() {
 
 const searchOpen = ref(false)
 const cheatsheetOpen = ref(false)
+const orgMenuOpen = ref(false)
+const orgMenuRef = ref<HTMLDivElement>()
+
+/** 点击外部关闭组织下拉 */
+function onOrgMenuClickOutside(e: MouseEvent) {
+  if (orgMenuRef.value && !orgMenuRef.value.contains(e.target as Node)) {
+    orgMenuOpen.value = false
+  }
+}
+watch(orgMenuOpen, (open) => {
+  if (open) {
+    document.addEventListener('click', onOrgMenuClickOutside)
+  } else {
+    document.removeEventListener('click', onOrgMenuClickOutside)
+  }
+})
 
 function isFormElement(el: EventTarget | null): boolean {
   const tag = (el as HTMLElement | null)?.tagName?.toLowerCase()
@@ -165,6 +184,65 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
         </button>
 
         <ThemeToggle />
+
+        <!-- 组织切换器 -->
+        <div ref="orgMenuRef" class="relative">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[13px] cursor-pointer transition-colors
+                   hover:bg-[var(--color-surface-soft)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+            @click="orgMenuOpen = !orgMenuOpen"
+          >
+            <Building2 :size="16" class="text-[var(--color-text-muted)]" />
+            <span class="font-medium text-[var(--color-text)] max-w-[120px] truncate">
+              {{ auth.currentOrg?.name ?? '选择组织' }}
+            </span>
+            <ChevronDown :size="14" class="text-[var(--color-text-muted)] transition-transform" :class="{ 'rotate-180': orgMenuOpen }" />
+          </button>
+          <Transition name="org-drop">
+            <div
+              v-if="orgMenuOpen"
+              class="absolute right-0 top-full mt-1.5 z-50 min-w-[200px] rounded-lg p-1
+                     bg-[var(--color-surface)] border border-[var(--color-border)]
+                     shadow-[var(--shadow-lg)]"
+            >
+              <button
+                v-for="org in auth.organizations"
+                :key="org.id"
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm cursor-pointer transition-colors
+                       hover:bg-[var(--color-surface-soft)]"
+                :class="org.id === auth.currentOrgId ? 'text-[var(--color-primary)] font-semibold' : 'text-[var(--color-text)]'"
+                @click="auth.switchOrg(org.id); orgMenuOpen = false"
+              >
+                <Building2 :size="14" />
+                <span class="flex-1 text-left truncate">{{ org.name }}</span>
+                <Check v-if="org.id === auth.currentOrgId" :size="14" />
+              </button>
+              <hr class="my-1 border-[var(--color-border)]" />
+              <button
+                v-if="auth.currentOrg?.org_role === 'org_admin'"
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm cursor-pointer transition-colors
+                       text-[var(--color-text)] hover:bg-[var(--color-surface-soft)]"
+                @click="router.push('/settings/organization'); orgMenuOpen = false"
+              >
+                <Settings :size="14" />
+                管理组织
+              </button>
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm cursor-pointer transition-colors
+                       text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]"
+                @click="router.push('/settings/organization?action=create'); orgMenuOpen = false"
+              >
+                <span class="text-base leading-none">+</span>
+                创建新组织
+              </button>
+            </div>
+          </Transition>
+        </div>
+
         <NotificationBell />
 
         <DropdownMenuRoot>
@@ -358,6 +436,17 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
 </template>
 
 <style scoped>
+/* 组织下拉过渡 */
+.org-drop-enter-active,
+.org-drop-leave-active {
+  transition: all 0.15s ease;
+}
+.org-drop-enter-from,
+.org-drop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
 .fade-up-enter-active,
 .fade-up-leave-active {
   transition: all 0.22s ease;

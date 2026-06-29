@@ -22,6 +22,14 @@ export async function createOrganization(input: {
   return data
 }
 
+export async function updateOrganization(
+  orgId: number,
+  input: { name?: string; join_policy?: 'open' | 'invite' },
+): Promise<Organization> {
+  const { data } = await client.patch<Organization>(`/organizations/${orgId}`, input)
+  return data
+}
+
 export async function switchOrganization(orgId: number): Promise<{ token: string; org_id: number }> {
   const { data } = await client.post<{ token: string; org_id: number }>(
     '/auth/switch-org',
