@@ -189,7 +189,7 @@ pub async fn update_org(
     user: CurrentUser,
     Json(input): Json<UpdateOrgInput>,
 ) -> ApiResult<Json<OrgView>> {
-    ensure_org_admin(&state.db, org_id, user.id).await?;
+    ensure_org_admin(&state.db, org_id, &user).await?;
 
     let org = organization::Entity::find_by_id(org_id)
         .one(&state.db)
@@ -238,7 +238,7 @@ pub async fn list_members(
     Path(org_id): Path<i64>,
     user: CurrentUser,
 ) -> ApiResult<Json<Vec<OrgMemberView>>> {
-    ensure_org_admin(&state.db, org_id, user.id).await?;
+    ensure_org_admin(&state.db, org_id, &user).await?;
 
     let members = organization_member::Entity::find()
         .filter(organization_member::Column::OrgId.eq(org_id))
@@ -270,7 +270,7 @@ pub async fn remove_member(
     Path((org_id, user_id)): Path<(i64, i64)>,
     user: CurrentUser,
 ) -> ApiResult<impl IntoResponse> {
-    ensure_org_admin(&state.db, org_id, user.id).await?;
+    ensure_org_admin(&state.db, org_id, &user).await?;
 
     // 不能移除自己
     if user_id == user.id {
@@ -302,7 +302,7 @@ pub async fn create_invite(
     user: CurrentUser,
     Json(input): Json<CreateInviteInput>,
 ) -> ApiResult<Json<InviteView>> {
-    ensure_org_admin(&state.db, org_id, user.id).await?;
+    ensure_org_admin(&state.db, org_id, &user).await?;
 
     let code = format!("INV-{}", uuid::Uuid::new_v4().simple().to_string().to_uppercase());
     let now = time::now();
@@ -339,7 +339,7 @@ pub async fn list_invites(
     Path(org_id): Path<i64>,
     user: CurrentUser,
 ) -> ApiResult<Json<Vec<InviteView>>> {
-    ensure_org_admin(&state.db, org_id, user.id).await?;
+    ensure_org_admin(&state.db, org_id, &user).await?;
 
     let invites = organization_invite::Entity::find()
         .filter(organization_invite::Column::OrgId.eq(org_id))
@@ -368,7 +368,7 @@ pub async fn delete_invite(
     Path((org_id, invite_id)): Path<(i64, i64)>,
     user: CurrentUser,
 ) -> ApiResult<impl IntoResponse> {
-    ensure_org_admin(&state.db, org_id, user.id).await?;
+    ensure_org_admin(&state.db, org_id, &user).await?;
 
     let invite = organization_invite::Entity::find_by_id(invite_id)
         .one(&state.db)
@@ -449,15 +449,19 @@ pub async fn join_by_invite(
 // 内部辅助
 // ══════════════════════════════════════════════════════════════════════════════
 
-/// 确保当前用户在指定组织中是 org_admin。
+/// 确保当前用户在指定组织中是 org_admin；super_admin 直接放行。
 async fn ensure_org_admin(
     db: &sea_orm::DatabaseConnection,
     org_id: i64,
-    user_id: i64,
+    user: &CurrentUser,
 ) -> Result<(), ApiError> {
+    if user.is_super_admin() {
+        return Ok(());
+    }
+
     let m = organization_member::Entity::find()
         .filter(organization_member::Column::OrgId.eq(org_id))
-        .filter(organization_member::Column::UserId.eq(user_id))
+        .filter(organization_member::Column::UserId.eq(user.id))
         .one(db)
         .await?
         .ok_or(ApiError::ForbiddenMsg("不属于该组织".into()))?;
