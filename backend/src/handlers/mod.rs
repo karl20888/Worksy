@@ -19,6 +19,7 @@ pub mod iterations;
 pub mod llm_admin;
 pub mod members;
 pub mod notifications;
+pub mod organizations;
 pub mod project_roles;
 pub mod projects;
 pub mod pulls;

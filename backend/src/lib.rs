@@ -55,6 +55,7 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::auth::me).patch(handlers::auth::update_me),
         )
         .route("/auth/me/password", post(handlers::auth::change_password))
+        .route("/auth/switch-org", post(handlers::auth::switch_org))
         .route(
             "/auth/me/preferences",
             patch(handlers::auth::update_preferences),
@@ -233,6 +234,37 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/projects/:id/members/:user_id",
             patch(handlers::members::update_member).delete(handlers::members::remove_member),
+        )
+        // organizations
+        .route(
+            "/organizations",
+            get(handlers::organizations::list_my_orgs)
+                .post(handlers::organizations::create_org),
+        )
+        .route(
+            "/organizations/:id",
+            patch(handlers::organizations::update_org),
+        )
+        .route(
+            "/organizations/:id/members",
+            get(handlers::organizations::list_members),
+        )
+        .route(
+            "/organizations/:id/members/:user_id",
+            axum::routing::delete(handlers::organizations::remove_member),
+        )
+        .route(
+            "/organizations/:id/invites",
+            get(handlers::organizations::list_invites)
+                .post(handlers::organizations::create_invite),
+        )
+        .route(
+            "/organizations/:id/invites/:invite_id",
+            axum::routing::delete(handlers::organizations::delete_invite),
+        )
+        .route(
+            "/organizations/join",
+            post(handlers::organizations::join_by_invite),
         )
         // project role overrides
         .route(
