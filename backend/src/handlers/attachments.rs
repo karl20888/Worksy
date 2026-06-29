@@ -17,7 +17,7 @@ use tokio_util::io::ReaderStream;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in, load_role},
+        project_role::{ensure_member, ensure_perm, load_role},
     },
     entity::{
         attachment::{
@@ -25,7 +25,7 @@ use crate::{
             TARGET_WORK_ITEM,
         },
         document,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_QA},
+        role_definition::perms,
         release, repository, test_case, work_item,
     },
     error::{ApiError, ApiResult},
@@ -332,21 +332,21 @@ pub async fn upload_attachment(
 
     // 对测试类目(测试用例)额外做角色门槛
     if q.target_type.as_str() == TARGET_TEST_CASE {
-        ensure_role_in(
+        ensure_perm(
             &state.db,
             project_id,
             &user,
-            &[ROLE_OWNER, ROLE_PM, ROLE_QA, ROLE_DEV],
+            perms::ATTACHMENT_UPLOAD,
         )
         .await?;
     }
-    // Release 产物只允许有代码写权限的人上传（与建发布同门槛 owner/pm/dev）
+    // Release 产物只允许有上传权限的人上传
     if q.target_type.as_str() == TARGET_RELEASE {
-        ensure_role_in(
+        ensure_perm(
             &state.db,
             project_id,
             &user,
-            &[ROLE_OWNER, ROLE_PM, ROLE_DEV],
+            perms::ATTACHMENT_UPLOAD,
         )
         .await?;
     }
@@ -462,11 +462,11 @@ pub async fn delete_attachment(
         return Err(ApiError::Forbidden);
     }
     // 防止从未加入项目却恰好是 uploader（不应发生，但兜底）
-    let _ = ensure_role_in(
+    let _ = ensure_perm(
         &state.db,
         project_id,
         &user,
-        &["owner", "pm", "dev", "qa", "po"],
+        perms::ATTACHMENT_DELETE,
     )
     .await
     .or(if is_uploader {

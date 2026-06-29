@@ -13,11 +13,11 @@ use serde_json::Value as JsonValue;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         commit_link, iteration, notification, project,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
+        role_definition::perms,
         repository, test_case,
         work_item::{
             self, is_valid_parent_type, is_valid_priority, is_valid_status, is_valid_type,
@@ -234,13 +234,13 @@ pub async fn create_work_item(
     if !is_valid_type(&payload.r#type) {
         return Err(ApiError::BadRequest("非法的工作项类型".into()));
     }
-    let allowed_roles: &[&str] = match payload.r#type.as_str() {
-        TYPE_STORY => &[ROLE_OWNER, ROLE_PM, ROLE_PO],
-        TYPE_TASK => &[ROLE_OWNER, ROLE_PM, ROLE_DEV],
-        TYPE_BUG => &[ROLE_OWNER, ROLE_PM, ROLE_DEV, ROLE_QA],
+    let perm = match payload.r#type.as_str() {
+        TYPE_STORY => perms::WORK_ITEM_CREATE_STORY,
+        TYPE_TASK => perms::WORK_ITEM_CREATE_TASK,
+        TYPE_BUG => perms::WORK_ITEM_CREATE_BUG,
         _ => unreachable!(),
     };
-    ensure_role_in(&state.db, project_id, &user, allowed_roles).await?;
+    ensure_perm(&state.db, project_id, &user, perm).await?;
 
     // 父子层级校验：epic 不可有父；story 父可为 epic；task/bug 父可为 epic 或 story。
     if let Some(pid) = payload.parent_id {
@@ -460,11 +460,11 @@ pub async fn update_work_item(
         .ok_or(ApiError::NotFound("工作项"))?;
 
     // 所有非 guest 项目角色可编辑（含状态拖拽）
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_DEV, ROLE_QA, ROLE_PO],
+        perms::WORK_ITEM_EDIT,
     )
     .await?;
 
@@ -809,8 +809,7 @@ pub async fn delete_work_item(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("工作项"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
-
+    ensure_perm(&state.db, row.project_id, &user, perms::WORK_ITEM_DELETE).await?;
     let wi_key = row.key.clone();
     let wi_title = row.title.clone();
     let wi_project_id = row.project_id;
@@ -1123,11 +1122,11 @@ pub async fn batch_create_work_items(
     if parent.r#type != work_item::TYPE_STORY {
         return Err(ApiError::BadRequest("只能批量挂到 Story 下".into()));
     }
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         parent.project_id,
         &user,
-        batch_allowed_roles(&body.items),
+        batch_perm(&body.items),
     )
     .await?;
     let created = batch_create_children(&state.db, &parent, &body.items, user.id).await?;
@@ -1156,12 +1155,12 @@ pub async fn batch_create_work_items(
     Ok(Json(created))
 }
 
-/// 批量建子项的角色门槛对齐单条 create：批内全是 bug 时放行 QA，含 task 则需 DEV 及以上。
-fn batch_allowed_roles(items: &[BatchItem]) -> &'static [&'static str] {
+/// 批量建子项的权限对齐单条 create：批内全是 bug 时需 BUG 权限，含 task 则需 TASK 权限。
+fn batch_perm(items: &[BatchItem]) -> &'static str {
     if !items.is_empty() && items.iter().all(|it| it.r#type == work_item::TYPE_BUG) {
-        &[ROLE_OWNER, ROLE_PM, ROLE_DEV, ROLE_QA]
+        perms::WORK_ITEM_CREATE_BUG
     } else {
-        &[ROLE_OWNER, ROLE_PM, ROLE_DEV]
+        perms::WORK_ITEM_CREATE_TASK
     }
 }
 
@@ -1281,7 +1280,7 @@ mod batch_tests {
     }
 
     #[test]
-    fn allowed_roles_follow_item_types() {
+    fn batch_perm_follows_item_types() {
         let it = |t: &str| BatchItem {
             r#type: t.into(),
             title: "x".into(),
@@ -1290,11 +1289,17 @@ mod batch_tests {
             story_point: None,
             extras: None,
         };
-        // 纯 bug 批 → 放行 QA（对齐单条建 bug）
-        assert!(batch_allowed_roles(&[it("bug"), it("bug")]).contains(&ROLE_QA));
-        // 含 task → 不放 QA（对齐单条建 task）
-        assert!(!batch_allowed_roles(&[it("bug"), it("task")]).contains(&ROLE_QA));
-        // 空批（handler 已前置拦截，这里防御性收紧）
-        assert!(!batch_allowed_roles(&[]).contains(&ROLE_QA));
+        // 纯 bug 批 → WORK_ITEM_CREATE_BUG
+        assert_eq!(
+            batch_perm(&[it("bug"), it("bug")]),
+            perms::WORK_ITEM_CREATE_BUG
+        );
+        // 含 task → WORK_ITEM_CREATE_TASK
+        assert_eq!(
+            batch_perm(&[it("bug"), it("task")]),
+            perms::WORK_ITEM_CREATE_TASK
+        );
+        // 空批（handler 已前置拦截，这里防御性回 TASK）
+        assert_eq!(batch_perm(&[]), perms::WORK_ITEM_CREATE_TASK);
     }
 }

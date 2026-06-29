@@ -12,11 +12,11 @@ use serde_json::Value as JsonValue;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         design, project,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
+        role_definition::perms,
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -100,11 +100,11 @@ pub async fn create_design(
     user: CurrentUser,
     Json(payload): Json<CreateDesignPayload>,
 ) -> ApiResult<Json<DesignDetail>> {
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DESIGN_CREATE,
     )
     .await?;
 
@@ -242,11 +242,11 @@ pub async fn update_design(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("设计"))?;
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DESIGN_EDIT,
     )
     .await?;
 
@@ -301,7 +301,7 @@ pub async fn delete_design(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("设计"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::DESIGN_DELETE).await?;
 
     let row_org = row.org_id;
     let row_pid = row.project_id;
@@ -356,11 +356,11 @@ pub async fn upload_thumbnail(
     if row.deleted_at.is_some() {
         return Err(ApiError::NotFound("设计"));
     }
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DESIGN_EDIT,
     )
     .await?;
 

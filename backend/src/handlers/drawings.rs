@@ -13,11 +13,11 @@ use std::collections::HashMap;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         drawing, drawing_link, drawing_revision, notification, project,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
+        role_definition::perms,
         work_item,
     },
     error::{ApiError, ApiResult},
@@ -107,11 +107,11 @@ pub async fn create_drawing(
     user: CurrentUser,
     Json(payload): Json<CreateDrawingPayload>,
 ) -> ApiResult<Json<DrawingDetail>> {
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DRAWING_CREATE,
     )
     .await?;
 
@@ -249,11 +249,11 @@ pub async fn update_drawing(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("画板"))?;
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DRAWING_EDIT,
     )
     .await?;
 
@@ -308,7 +308,7 @@ pub async fn delete_drawing(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("画板"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::DRAWING_DELETE).await?;
 
     let row_org = row.org_id;
     let row_pid = row.project_id;
@@ -380,11 +380,11 @@ pub async fn snapshot_drawing(
     if row.deleted_at.is_some() {
         return Err(ApiError::NotFound("画板"));
     }
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DRAWING_EDIT,
     )
     .await?;
 
@@ -576,11 +576,11 @@ pub async fn add_drawing_link(
     if target_project_id != drw.project_id {
         return Err(ApiError::BadRequest("画板与目标不在同一项目".into()));
     }
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         drw.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DRAWING_EDIT,
     )
     .await?;
 
@@ -646,11 +646,11 @@ pub async fn remove_drawing_link(
     if drw.deleted_at.is_some() {
         return Err(ApiError::NotFound("画板"));
     }
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         drw.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DRAWING_EDIT,
     )
     .await?;
 
@@ -793,11 +793,11 @@ pub async fn upload_thumbnail(
     if row.deleted_at.is_some() {
         return Err(ApiError::NotFound("画板"));
     }
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_DEV, ROLE_QA],
+        perms::DRAWING_EDIT,
     )
     .await?;
 

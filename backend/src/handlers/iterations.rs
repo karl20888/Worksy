@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         iteration::{self, is_valid_status, STATUS_ACTIVE, STATUS_CLOSED, STATUS_PLANNED},
         project,
-        project_member::{ROLE_OWNER, ROLE_PM},
+        role_definition::perms,
         work_item,
     },
     error::{ApiError, ApiResult},
@@ -149,7 +149,7 @@ pub async fn create_iteration(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("项目"))?;
-    ensure_role_in(&state.db, project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, project_id, &user, perms::ITERATION_CREATE).await?;
 
     if payload.end_date < payload.start_date {
         return Err(ApiError::BadRequest("结束日期不能早于开始日期".into()));
@@ -225,7 +225,7 @@ pub async fn update_iteration(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("迭代"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::ITERATION_EDIT).await?;
 
     let iter_project_id = row.project_id;
     let old_name = row.name.clone();
@@ -299,7 +299,7 @@ pub async fn start_iteration(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("迭代"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::ITERATION_EDIT).await?;
     if row.status != STATUS_PLANNED {
         return Err(ApiError::BadRequest(
             "只有处于「规划中」的迭代可以开始".into(),
@@ -353,7 +353,7 @@ pub async fn close_iteration(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("迭代"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::ITERATION_EDIT).await?;
     if row.status != STATUS_ACTIVE {
         return Err(ApiError::BadRequest(
             "只有处于「进行中」的迭代可以关闭".into(),
@@ -406,7 +406,7 @@ pub async fn delete_iteration(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("迭代"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::ITERATION_DELETE).await?;
 
     let iter_name = row.name.clone();
     let iter_project_id = row.project_id;

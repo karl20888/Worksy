@@ -10,11 +10,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         attachment,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM},
+        role_definition::perms,
         release, repository,
     },
     error::{ApiError, ApiResult},
@@ -28,7 +28,6 @@ use crate::{
     utils::time,
 };
 
-const WRITE_ROLES: &[&str] = &[ROLE_OWNER, ROLE_PM, ROLE_DEV];
 
 #[derive(Debug, Deserialize)]
 pub struct CreateReleasePayload {
@@ -194,7 +193,7 @@ pub async fn create_release(
     Json(payload): Json<CreateReleasePayload>,
 ) -> ApiResult<Json<ReleaseItem>> {
     let repo = load_repo(&state, repo_id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_CREATE_RELEASE).await?;
 
     let tag_name = payload.tag_name.trim().to_string();
     let name = payload.name.trim().to_string();
@@ -291,7 +290,7 @@ pub async fn update_release(
 ) -> ApiResult<Json<ReleaseItem>> {
     let rel = load_release(&state, id).await?;
     let repo = load_repo(&state, rel.repo_id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_CREATE_RELEASE).await?;
 
     let mut am: release::ActiveModel = rel.into();
     if let Some(name) = payload.name {
@@ -330,7 +329,7 @@ pub async fn delete_release(
 ) -> ApiResult<Json<serde_json::Value>> {
     let rel = load_release(&state, id).await?;
     let repo = load_repo(&state, rel.repo_id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_CREATE_RELEASE).await?;
 
     let summary = format!("删除了发布「{}」（tag {}）", rel.name, rel.tag_name);
     let mut am: release::ActiveModel = rel.into();

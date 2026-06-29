@@ -13,13 +13,13 @@ use std::path::PathBuf;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         attachment,
         document::{self, is_valid_kind, KIND_DOC, KIND_FILE, KIND_FOLDER},
         document_revision, project,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM, ROLE_PO, ROLE_QA},
+        role_definition::perms,
     },
     error::{ApiError, ApiResult},
     handlers::attachments::{purge_attachment, store_multipart_file},
@@ -28,8 +28,6 @@ use crate::{
     utils::time,
 };
 
-const EDITOR_ROLES: &[&str] = &[ROLE_OWNER, ROLE_PM, ROLE_DEV, ROLE_QA, ROLE_PO];
-const MANAGER_ROLES: &[&str] = &[ROLE_OWNER, ROLE_PM];
 
 // ============ DTO ============
 
@@ -179,7 +177,7 @@ pub async fn create_document(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("项目"))?;
-    ensure_role_in(&state.db, project_id, &user, EDITOR_ROLES).await?;
+    ensure_perm(&state.db, project_id, &user, perms::DOCUMENT_CREATE).await?;
 
     if payload.title.trim().is_empty() {
         return Err(ApiError::BadRequest("标题不能为空".into()));
@@ -286,7 +284,7 @@ pub async fn upload_document_file(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("项目"))?;
-    ensure_role_in(&state.db, project_id, &user, EDITOR_ROLES).await?;
+    ensure_perm(&state.db, project_id, &user, perms::DOCUMENT_CREATE).await?;
 
     // 父目录校验（同项目 + 必须是 folder）—— 先校验再读 body，超大文件能快速拒绝
     if let Some(parent_id) = q.parent_id {
@@ -427,7 +425,7 @@ pub async fn update_document(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("文档"))?;
-    ensure_role_in(&state.db, row.project_id, &user, EDITOR_ROLES).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::DOCUMENT_EDIT).await?;
 
     let project_id = row.project_id;
     let kind = row.kind.clone();
@@ -549,7 +547,7 @@ pub async fn delete_document(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("文档"))?;
-    ensure_role_in(&state.db, row.project_id, &user, MANAGER_ROLES).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::DOCUMENT_DELETE).await?;
 
     // 文件夹要求空再删，避免误删整树
     if row.kind == KIND_FOLDER {

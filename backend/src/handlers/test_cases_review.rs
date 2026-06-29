@@ -8,10 +8,10 @@ use serde_json::json;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
-        project_member::{ROLE_OWNER, ROLE_PM, ROLE_PO},
+        role_definition::perms,
         test_case::{self, review_can_transition, REVIEW_APPROVED, REVIEW_PENDING},
     },
     error::{ApiError, ApiResult},
@@ -79,11 +79,11 @@ pub async fn approve_review(
     if row.deleted_at.is_some() {
         return Err(ApiError::NotFound("测试用例"));
     }
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_PO],
+        perms::TEST_CASE_REVIEW,
     )
     .await?;
 

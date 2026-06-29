@@ -11,11 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         pr_comment, pr_review,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM},
+        role_definition::perms,
         pull_request,
         pull_request::{STATUS_MERGED, STATUS_OPEN},
         repository, user, work_item,
@@ -416,7 +416,6 @@ pub async fn update_pull(
     Path(pr_id): Path<i64>,
     Json(payload): Json<UpdatePrPayload>,
 ) -> ApiResult<Json<PrListItem>> {
-    use crate::entity::project_member::{ROLE_OWNER, ROLE_PM};
     let (pr, repo) = load_pr_as_member(&state, pr_id, &user).await?;
 
     // 关闭走特殊权限/状态校验。
@@ -431,11 +430,11 @@ pub async fn update_pull(
         // 关闭权限：作者本人 或 ROLE_OWNER/PM，super_admin 放行。
         let is_author = pr.author_id == user.id;
         if !is_author && !user.is_super_admin() {
-            crate::auth::project_role::ensure_role_in(
+            crate::auth::project_role::ensure_perm(
                 &state.db,
                 repo.project_id,
                 &user,
-                &[ROLE_OWNER, ROLE_PM],
+                perms::REPO_REVIEW_PR,
             )
             .await?;
         }
@@ -519,12 +518,12 @@ pub async fn merge_pull(
         .await?
         .ok_or(ApiError::NotFound("repository"))?;
 
-    // 2) 门槛：ROLE_DEV+，status 必须 open（pr_reviews 不参与判定）
-    ensure_role_in(
+    // 2) 门槛：status 必须 open（pr_reviews 不参与判定）
+    ensure_perm(
         &state.db,
         repo.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_DEV],
+        perms::REPO_MERGE_PR,
     )
     .await?;
     if pr.status != STATUS_OPEN {
