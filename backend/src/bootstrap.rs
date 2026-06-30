@@ -147,6 +147,13 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
         updated_at          TIMESTAMPTZ  NOT NULL
     )"#,
     "ALTER TABLE project_members ADD COLUMN IF NOT EXISTS role_definition_id BIGINT",
+    // 将默认角色名从英文 key 更新为中文显示名（修复 iter/20 早期 seed 的英文名问题）
+    "UPDATE role_definitions SET name = '拥有者' WHERE name = 'owner' AND is_default = true",
+    "UPDATE role_definitions SET name = '项目经理' WHERE name = 'pm' AND is_default = true",
+    "UPDATE role_definitions SET name = '开发' WHERE name = 'dev' AND is_default = true",
+    "UPDATE role_definitions SET name = '测试' WHERE name = 'qa' AND is_default = true",
+    "UPDATE role_definitions SET name = '产品' WHERE name = 'po' AND is_default = true",
+    "UPDATE role_definitions SET name = '访客' WHERE name = 'guest' AND is_default = true",
     // ── iter/20 组织扩展：slug + join_policy ──
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS slug VARCHAR(255)",
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS join_policy VARCHAR(32) NOT NULL DEFAULT 'invite'",
@@ -643,11 +650,11 @@ pub async fn seed_default_roles(db: &DatabaseConnection) -> anyhow::Result<()> {
     if count == 0 {
         use role_definition::{default_permissions, DEFAULT_ROLES};
 
-        for (name, _display) in DEFAULT_ROLES {
+        for (name, display) in DEFAULT_ROLES {
             let perms = default_permissions(name);
             let model = role_definition::ActiveModel {
                 org_id: Set(org_id),
-                name: Set(name.to_string()),
+                name: Set(display.to_string()),
                 description: Set(String::new()),
                 is_default: Set(true),
                 permissions: Set(serde_json::json!(perms)),

@@ -396,11 +396,11 @@ pub(crate) async fn seed_org_roles(
         .await?;
     if count == 0 {
         use role_definition::{default_permissions, DEFAULT_ROLES};
-        for (name, _display) in DEFAULT_ROLES {
+        for (name, display) in DEFAULT_ROLES {
             let perms = default_permissions(name);
             role_definition::ActiveModel {
                 org_id: Set(org_id),
-                name: Set(name.to_string()),
+                name: Set(display.to_string()),
                 description: Set(String::new()),
                 is_default: Set(true),
                 permissions: Set(serde_json::json!(perms)),

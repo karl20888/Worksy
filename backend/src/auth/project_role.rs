@@ -111,10 +111,16 @@ pub async fn ensure_perm(
         Some(id) => id,
         None => {
             // 兼容旧数据：从 role 字符串推断默认角色
-            let role_name = member.role.clone();
+            // 旧 role 是英文 key（owner/pm/dev/qa/po/guest），需要翻译成 DB 中的中文 name
+            let role_key = member.role.clone();
+            let display_name = role_definition::DEFAULT_ROLES
+                .iter()
+                .find(|(k, _)| *k == role_key)
+                .map(|(_, d)| *d)
+                .unwrap_or(&role_key); // 不是已知默认角色就用原串
             let rd = role_definition::Entity::find()
                 .filter(role_definition::Column::OrgId.eq(user.org_id))
-                .filter(role_definition::Column::Name.eq(&role_name))
+                .filter(role_definition::Column::Name.eq(display_name))
                 .filter(role_definition::Column::IsDefault.eq(true))
                 .filter(role_definition::Column::DeletedAt.is_null())
                 .one(db)
