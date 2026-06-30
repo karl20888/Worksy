@@ -12,6 +12,8 @@ pub struct Model {
 
     pub slug: String,
 
+    pub description: String,
+
     /// "open" | "invite"
     pub join_policy: String,
 

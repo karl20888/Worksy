@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 组织管理页（org_admin）：基本信息 / 邀请码 / 成员管理
+// 组织管理页（org_admin）：基本信息 / 成员管理
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -14,13 +14,13 @@ import {
 import {
   UiButton,
   UiInput,
+  UiTextarea,
   UiCard,
   UiBadge,
-  UiSelect,
   UiTabs,
+  UiRadioGroup,
   toast,
   confirmDialog,
-  type SelectOption,
 } from '@/ui'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -45,28 +45,28 @@ const currentOrg = computed(() => auth.currentOrg)
 const orgId = computed(() => auth.currentOrgId)
 const isOrgAdmin = computed(() => currentOrg.value?.org_role === 'org_admin')
 
-// ── 基本信息 ──
-const infoTab = ref<'info' | 'invites' | 'members'>('info')
+// ── Tab ──
+const infoTab = ref<'info' | 'members'>('info')
 const TAB_ITEMS = [
   { value: 'info' as const, label: '基本信息' },
-  { value: 'invites' as const, label: '邀请码' },
   { value: 'members' as const, label: '成员' },
 ]
 
+// ── 基本信息 ──
 const savingInfo = ref(false)
 const orgName = ref('')
-const orgSlug = ref('')
-const joinPolicy = ref<'open' | 'invite'>('open')
+const orgDescription = ref('')
+const joinPolicy = ref<'open' | 'invite'>('invite')
 
-const JOIN_POLICY_OPTIONS: SelectOption[] = [
-  { label: '开放加入（任何人可加入）', value: 'open' },
-  { label: '仅邀请（需邀请码）', value: 'invite' },
+const JOIN_POLICY_OPTIONS = [
+  { value: 'open' as const, label: '开放加入（任何人可加入）' },
+  { value: 'invite' as const, label: '仅邀请（需邀请码加入）' },
 ]
 
 function syncOrg() {
   if (currentOrg.value) {
     orgName.value = currentOrg.value.name
-    orgSlug.value = currentOrg.value.slug
+    orgDescription.value = currentOrg.value.description || ''
     joinPolicy.value = currentOrg.value.join_policy
   }
 }
@@ -82,6 +82,7 @@ async function saveInfo() {
   try {
     await updateOrganization(orgId.value, {
       name: orgName.value.trim(),
+      description: orgDescription.value.trim(),
       join_policy: joinPolicy.value,
     })
     toast.success('组织信息已更新')
@@ -96,7 +97,7 @@ async function saveInfo() {
 // ── 创建组织 ──
 const creating = ref(false)
 const createName = ref('')
-const createPolicy = ref<'open' | 'invite'>('open')
+const createPolicy = ref<'open' | 'invite'>('invite')
 
 async function doCreate() {
   if (!createName.value.trim()) {
@@ -110,7 +111,6 @@ async function doCreate() {
       join_policy: createPolicy.value,
     })
     toast.success(`组织「${org.name}」已创建`)
-    // 切换到新组织
     await auth.switchOrg(org.id)
     router.replace('/settings/organization')
   } catch {
@@ -156,7 +156,7 @@ async function doRemoveMember(m: OrgMember) {
   }
 }
 
-// ── 邀请码管理 ──
+// ── 邀请码管理（仅"仅邀请"策略时显示） ──
 const invites = ref<OrgInvite[]>([])
 const loadingInvites = ref(false)
 const generatingInvite = ref(false)
@@ -210,7 +210,6 @@ async function copyInviteLink(inv: OrgInvite) {
     await navigator.clipboard.writeText(link)
     toast.success('邀请链接已复制到剪贴板')
   } catch {
-    // fallback: write to a temp input
     toast.error('复制失败，请手动复制')
   }
 }
@@ -265,12 +264,12 @@ onMounted(() => {
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-[var(--color-text)] mb-1.5">
+            <label class="block text-sm font-medium text-[var(--color-text)] mb-2">
               加入策略
             </label>
-            <UiSelect
+            <UiRadioGroup
               v-model="createPolicy"
-              :options="JOIN_POLICY_OPTIONS"
+              :items="JOIN_POLICY_OPTIONS"
             />
           </div>
 
@@ -281,7 +280,7 @@ onMounted(() => {
             >
               创建组织
             </UiButton>
-            <UiButton variant="ghost" @click="router.push('/settings/organization')">
+            <UiButton variant="secondary" @click="router.push('/settings/organization')">
               取消
             </UiButton>
           </div>
@@ -339,29 +338,116 @@ onMounted(() => {
 
             <div>
               <label class="block text-sm font-medium text-[var(--color-text)] mb-1.5">
-                标识（slug）
+                简介
               </label>
-              <UiInput
-                :model-value="orgSlug"
-                disabled
-                class="opacity-60"
+              <UiTextarea
+                v-model="orgDescription"
+                placeholder="一句话介绍你的团队…"
+                :maxlength="500"
+                :rows="3"
               />
-              <p class="text-[11px] text-[var(--color-text-faint)] mt-1">
-                创建后不可修改，用于 URL 和 API 标识
-              </p>
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-[var(--color-text)] mb-1.5">
+              <label class="block text-sm font-medium text-[var(--color-text)] mb-2">
                 加入策略
               </label>
-              <UiSelect
+              <UiRadioGroup
                 v-model="joinPolicy"
-                :options="JOIN_POLICY_OPTIONS"
+                :items="JOIN_POLICY_OPTIONS"
               />
             </div>
 
-            <div class="flex items-center gap-3 pt-2">
+            <!-- 仅邀请时才显示邀请码管理 -->
+            <template v-if="joinPolicy === 'invite'">
+              <div class="border-t border-[var(--color-border)] pt-5">
+                <div class="flex items-center justify-between mb-4">
+                  <span class="font-semibold text-sm text-[var(--color-text)]">邀请码</span>
+                  <div class="flex items-center gap-2">
+                    <UiInput
+                      v-model.number="expireDays"
+                      type="number"
+                      placeholder="过期天数（0=永不过期）"
+                      class="!w-[160px] text-xs"
+                      :min="0"
+                    />
+                    <UiButton
+                      size="sm"
+                      :loading="generatingInvite"
+                      @click="doGenerateInvite"
+                    >
+                      <Plus :size="14" />
+                      生成邀请码
+                    </UiButton>
+                  </div>
+                </div>
+
+                <div v-if="loadingInvites" class="py-6 text-center text-[var(--color-text-muted)] text-sm">
+                  加载中...
+                </div>
+
+                <div v-else-if="invites.length === 0" class="py-6 text-center text-[var(--color-text-muted)] text-sm">
+                  暂无邀请码，点击上方按钮生成
+                </div>
+
+                <table v-else class="w-full text-sm">
+                  <thead>
+                    <tr class="border-b border-[var(--color-border)]">
+                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">邀请码</th>
+                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">使用次数</th>
+                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">过期时间</th>
+                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">创建时间</th>
+                      <th class="text-right py-2 px-2 font-medium text-[var(--color-text-muted)]">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="inv in invites"
+                      :key="inv.id"
+                      class="border-b border-[var(--color-border)] hover:bg-[var(--color-surface-soft)] transition-colors"
+                    >
+                      <td class="py-2.5 px-2">
+                        <code class="text-[13px] bg-[var(--color-surface-soft)] px-1.5 py-0.5 rounded font-mono">
+                          {{ inv.code }}
+                        </code>
+                      </td>
+                      <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
+                        {{ inv.use_count }}{{ inv.max_uses ? ` / ${inv.max_uses}` : '' }}
+                      </td>
+                      <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
+                        <span v-if="inv.expires_at">{{ fmtTime(inv.expires_at) }}</span>
+                        <span v-else class="text-[var(--color-text-faint)]">永不过期</span>
+                      </td>
+                      <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
+                        {{ fmtTime(inv.created_at) }}
+                      </td>
+                      <td class="py-2.5 px-2 text-right">
+                        <div class="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            class="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)] transition-colors cursor-pointer"
+                            title="复制邀请链接"
+                            @click="copyInviteLink(inv)"
+                          >
+                            <Copy :size="14" />
+                          </button>
+                          <button
+                            type="button"
+                            class="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950 transition-colors cursor-pointer"
+                            title="吊销邀请码"
+                            @click="doRevokeInvite(inv)"
+                          >
+                            <Trash2 :size="14" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+
+            <div class="flex items-center gap-3 pt-2 border-t border-[var(--color-border)]">
               <UiButton
                 :loading="savingInfo"
                 @click="saveInfo"
@@ -370,97 +456,6 @@ onMounted(() => {
               </UiButton>
             </div>
           </div>
-        </UiCard>
-      </template>
-
-      <!-- ───── 邀请码 ───── -->
-      <template v-if="infoTab === 'invites'">
-        <UiCard>
-          <template #header>
-            <div class="flex items-center justify-between w-full">
-              <span class="font-semibold">邀请码</span>
-              <div class="flex items-center gap-2">
-                <UiInput
-                  v-model.number="expireDays"
-                  type="number"
-                  placeholder="过期天数（0=永不过期）"
-                  class="!w-[160px] text-xs"
-                  :min="0"
-                />
-                <UiButton
-                  size="sm"
-                  :loading="generatingInvite"
-                  @click="doGenerateInvite"
-                >
-                  <Plus :size="14" />
-                  生成邀请码
-                </UiButton>
-              </div>
-            </div>
-          </template>
-
-          <div v-if="loadingInvites" class="py-6 text-center text-[var(--color-text-muted)] text-sm">
-            加载中...
-          </div>
-
-          <div v-else-if="invites.length === 0" class="py-6 text-center text-[var(--color-text-muted)] text-sm">
-            暂无邀请码，点击上方按钮生成
-          </div>
-
-          <table v-else class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-[var(--color-border)]">
-                <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">邀请码</th>
-                <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">使用次数</th>
-                <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">过期时间</th>
-                <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">创建时间</th>
-                <th class="text-right py-2 px-2 font-medium text-[var(--color-text-muted)]">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="inv in invites"
-                :key="inv.id"
-                class="border-b border-[var(--color-border)] hover:bg-[var(--color-surface-soft)] transition-colors"
-              >
-                <td class="py-2.5 px-2">
-                  <code class="text-[13px] bg-[var(--color-surface-soft)] px-1.5 py-0.5 rounded font-mono">
-                    {{ inv.code }}
-                  </code>
-                </td>
-                <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
-                  {{ inv.use_count }}{{ inv.max_uses ? ` / ${inv.max_uses}` : '' }}
-                </td>
-                <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
-                  <span v-if="inv.expires_at">{{ fmtTime(inv.expires_at) }}</span>
-                  <span v-else class="text-[var(--color-text-faint)]">永不过期</span>
-                </td>
-                <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
-                  {{ fmtTime(inv.created_at) }}
-                </td>
-                <td class="py-2.5 px-2 text-right">
-                  <div class="flex items-center justify-end gap-1">
-                    <button
-                      type="button"
-                      class="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)] transition-colors cursor-pointer"
-                      title="复制邀请链接"
-                      @click="copyInviteLink(inv)"
-                    >
-                      <Copy :size="14" />
-                    </button>
-                    <button
-                      type="button"
-                      class="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950 transition-colors cursor-pointer"
-                      title="吊销邀请码"
-                      @click="doRevokeInvite(inv)"
-                    >
-                      <Trash2 :size="14" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
         </UiCard>
       </template>
 

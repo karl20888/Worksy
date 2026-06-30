@@ -24,6 +24,7 @@ pub struct OrgView {
     pub id: i64,
     pub name: String,
     pub slug: String,
+    pub description: String,
     pub join_policy: String,
     pub org_role: String,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
@@ -66,6 +67,7 @@ pub struct CreateOrgInput {
 #[derive(Debug, Deserialize)]
 pub struct UpdateOrgInput {
     pub name: Option<String>,
+    pub description: Option<String>,
     pub join_policy: Option<String>,
 }
 
@@ -106,6 +108,7 @@ pub async fn list_my_orgs(
                 id: org.id,
                 name: org.name,
                 slug: org.slug,
+                description: org.description.clone(),
                 join_policy: org.join_policy,
                 org_role: m.org_role,
                 created_at: org.created_at,
@@ -176,6 +179,7 @@ pub async fn create_org(
         id: org.id,
         name: org.name,
         slug: org.slug,
+        description: org.description,
         join_policy: org.join_policy,
         org_role: organization_member::ORG_ROLE_ADMIN.to_string(),
         created_at: org.created_at,
@@ -206,6 +210,9 @@ pub async fn update_org(
     if let Some(jp) = &input.join_policy {
         am.join_policy = Set(jp.clone());
     }
+    if let Some(desc) = &input.description {
+        am.description = Set(desc.clone());
+    }
     am.updated_at = Set(time::now());
     let org = am.update(&state.db).await?;
 
@@ -222,6 +229,7 @@ pub async fn update_org(
         id: org.id,
         name: org.name,
         slug: org.slug,
+        description: org.description,
         join_policy: org.join_policy,
         org_role: role,
         created_at: org.created_at,

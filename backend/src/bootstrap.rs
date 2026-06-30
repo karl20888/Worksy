@@ -157,7 +157,7 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
     // ── iter/20 组织扩展：slug + join_policy ──
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS slug VARCHAR(255)",
     "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS join_policy VARCHAR(32) NOT NULL DEFAULT 'invite'",
-    // 回填现有行的 slug（否则 SeaORM String 字段碰到 NULL 直接炸）
+    "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''",
     "UPDATE organizations SET slug = 'worksy-official' WHERE slug IS NULL",
     // ── iter/20 组织成员表 ──
     r#"CREATE TABLE IF NOT EXISTS organization_members (

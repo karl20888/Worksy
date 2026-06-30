@@ -4,6 +4,7 @@ export interface Organization {
   id: number
   name: string
   slug: string
+  description: string
   join_policy: 'open' | 'invite'
   org_role: 'org_admin' | 'member'
   created_at: string
@@ -24,7 +25,7 @@ export async function createOrganization(input: {
 
 export async function updateOrganization(
   orgId: number,
-  input: { name?: string; join_policy?: 'open' | 'invite' },
+  input: { name?: string; description?: string; join_policy?: 'open' | 'invite' },
 ): Promise<Organization> {
   const { data } = await client.patch<Organization>(`/organizations/${orgId}`, input)
   return data
