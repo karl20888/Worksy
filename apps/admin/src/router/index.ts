@@ -157,18 +157,19 @@ router.beforeEach(async (to) => {
   if (isPublic && auth.isAuthenticated && to.name !== undefined) {
     return { name: 'workspace' }
   }
-  if (to.meta?.requiresSuperAdmin) {
-    // 整页刷新/直链进入时 user 尚未异步恢复：先拉一次 me 再判，避免超管被误弹回工作台
+
+  // 整页刷新后异步恢复 user 和组织信息
+  if (auth.isAuthenticated) {
     if (auth.user === null) {
-      try {
-        await auth.fetchMe()
-      } catch {
-        /* token 失效等场景走下方兜底弹回 */
-      }
+      try { await auth.fetchMe() } catch { /* token 失效走下方兜底 */ }
     }
-    if (auth.user?.system_role !== 'super_admin') {
-      return { name: 'workspace' }
+    if (auth.organizations.length === 0) {
+      try { await auth.fetchOrganizations() } catch { /* 网络异常稍后重试 */ }
     }
+  }
+
+  if (to.meta?.requiresSuperAdmin && auth.user?.system_role !== 'super_admin') {
+    return { name: 'workspace' }
   }
   return true
 })
