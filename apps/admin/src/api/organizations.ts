@@ -65,6 +65,14 @@ export async function removeOrgMember(orgId: number, userId: number): Promise<vo
   await client.delete(`/organizations/${orgId}/members/${userId}`)
 }
 
+export async function updateOrgMemberRole(
+  orgId: number,
+  userId: number,
+  orgRole: 'org_admin' | 'member',
+): Promise<void> {
+  await client.patch(`/organizations/${orgId}/members/${userId}`, { org_role: orgRole })
+}
+
 // ── 邀请码管理（org_admin） ──
 
 export interface OrgInvite {

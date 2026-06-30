@@ -316,6 +316,44 @@ pub async fn remove_member(
     Ok(axum::http::StatusCode::OK)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateMemberRoleInput {
+    pub org_role: String,
+}
+
+/// PATCH /organizations/:id/members/:user_id —— 修改成员角色（org_admin）
+pub async fn update_member_role(
+    State(state): State<AppState>,
+    Path((org_id, user_id)): Path<(i64, i64)>,
+    user: CurrentUser,
+    Json(input): Json<UpdateMemberRoleInput>,
+) -> ApiResult<impl IntoResponse> {
+    ensure_org_admin(&state.db, org_id, &user).await?;
+
+    if !organization_member::is_valid_org_role(&input.org_role) {
+        return Err(ApiError::BadRequest(format!("无效角色: {}", input.org_role)));
+    }
+
+    // 不能改自己的角色
+    if user_id == user.id {
+        return Err(ApiError::BadRequest("不能修改自己的角色".into()));
+    }
+
+    let target = organization_member::Entity::find()
+        .filter(organization_member::Column::OrgId.eq(org_id))
+        .filter(organization_member::Column::UserId.eq(user_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("成员"))?;
+
+    let mut am: organization_member::ActiveModel = target.into();
+    am.org_role = Set(input.org_role.clone());
+    am.updated_at = Set(time::now());
+    am.update(&state.db).await?;
+
+    Ok(axum::http::StatusCode::OK)
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // 邀请码
 // ══════════════════════════════════════════════════════════════════════════════

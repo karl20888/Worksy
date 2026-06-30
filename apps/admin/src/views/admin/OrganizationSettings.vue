@@ -5,6 +5,8 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   Building2,
   Copy,
+  Shield,
+  ShieldOff,
   UserX,
   Users,
   ArrowLeft,
@@ -26,6 +28,7 @@ import {
   createOrganization,
   listOrgMembers,
   removeOrgMember,
+  updateOrgMemberRole,
   createOrgInvite,
   listOrgInvites,
   type OrgMember,
@@ -150,6 +153,28 @@ async function doRemoveMember(m: OrgMember) {
     await loadMembers()
   } catch {
     toast.error('移除失败')
+  }
+}
+
+async function doToggleRole(m: OrgMember) {
+  if (!orgId.value) return
+  if (m.user_id === auth.user?.id) {
+    toast.error('不能修改自己的角色')
+    return
+  }
+  const newRole = m.org_role === 'org_admin' ? 'member' : 'org_admin'
+  const label = newRole === 'org_admin' ? '提升为管理员' : '降级为普通成员'
+  const ok = await confirmDialog({
+    title: '修改角色',
+    message: `确定将「${m.display_name || m.username}」${label}？`,
+  })
+  if (!ok) return
+  try {
+    await updateOrgMemberRole(orgId.value, m.user_id, newRole)
+    toast.success(label + '成功')
+    await loadMembers()
+  } catch {
+    toast.error('操作失败')
   }
 }
 
@@ -436,16 +461,28 @@ onMounted(() => {
                   {{ fmtTime(m.joined_at) }}
                 </td>
                 <td class="py-2.5 px-2 text-right">
-                  <button
-                    v-if="m.user_id !== auth.user?.id"
-                    type="button"
-                    class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs cursor-pointer transition-colors
-                           text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950"
-                    @click="doRemoveMember(m)"
-                  >
-                    <UserX :size="13" />
-                    移除
-                  </button>
+                  <div v-if="m.user_id !== auth.user?.id" class="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs cursor-pointer transition-colors
+                             text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]"
+                      :title="m.org_role === 'org_admin' ? '降级为普通成员' : '提升为管理员'"
+                      @click="doToggleRole(m)"
+                    >
+                      <ShieldOff v-if="m.org_role === 'org_admin'" :size="13" />
+                      <Shield v-else :size="13" />
+                      {{ m.org_role === 'org_admin' ? '降级' : '提管' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs cursor-pointer transition-colors
+                             text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950"
+                      @click="doRemoveMember(m)"
+                    >
+                      <UserX :size="13" />
+                      移除
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>

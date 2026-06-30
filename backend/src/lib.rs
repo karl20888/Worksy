@@ -251,7 +251,8 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route(
             "/organizations/:id/members/:user_id",
-            axum::routing::delete(handlers::organizations::remove_member),
+            axum::routing::patch(handlers::organizations::update_member_role)
+                .delete(handlers::organizations::remove_member),
         )
         .route(
             "/organizations/:id/invites",
