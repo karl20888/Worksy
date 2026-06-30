@@ -267,6 +267,18 @@ pub fn build_app(state: AppState) -> Router {
             "/organizations/join",
             post(handlers::organizations::join_by_invite),
         )
+        .route(
+            "/organizations/open",
+            get(handlers::organizations::list_open_orgs),
+        )
+        .route(
+            "/organizations/invite-info",
+            get(handlers::organizations::invite_info),
+        )
+        .route(
+            "/organizations/:id/join-open",
+            post(handlers::organizations::join_open_org),
+        )
         // project role overrides
         .route(
             "/projects/:id/role-overrides",

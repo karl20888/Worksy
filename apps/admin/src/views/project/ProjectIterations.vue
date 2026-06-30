@@ -22,6 +22,7 @@ import {
   UiTextarea,
   type SelectOption,
 } from '@/ui'
+import { useFormValidation } from '@/composables/useFormValidation'
 
 const store = useProjectStore()
 const dialogOpen = ref(false)
@@ -36,27 +37,20 @@ const form = reactive({
   status: 'planned' as IterationStatus,
 })
 
-const errors = reactive({ name: '', start_date: '', end_date: '' })
-
-function validate(): boolean {
-  errors.name = ''
-  errors.start_date = ''
-  errors.end_date = ''
-  let ok = true
-  if (!form.name.trim()) {
-    errors.name = '请输入迭代名称'
-    ok = false
-  }
-  if (!form.start_date) {
-    errors.start_date = '请选择开始日期'
-    ok = false
-  }
-  if (!form.end_date) {
-    errors.end_date = '请选择结束日期'
-    ok = false
-  }
-  return ok
-}
+const { errors, validateField, validateAll } = useFormValidation(form, {
+  name(v) {
+    if (!(v as string).trim()) return '请输入迭代名称'
+    return ''
+  },
+  start_date(v) {
+    if (!(v as string)) return '请选择开始日期'
+    return ''
+  },
+  end_date(v) {
+    if (!(v as string)) return '请选择结束日期'
+    return ''
+  },
+})
 
 function openCreate() {
   editingId.value = null
@@ -85,7 +79,7 @@ function openEdit(it: Iteration) {
 }
 
 async function onSubmit() {
-  if (!validate() || !store.current) return
+  if (!validateAll() || !store.current) return
   submitting.value = true
   try {
     if (editingId.value == null) {
@@ -291,6 +285,8 @@ const dialogTitle = computed(() => (editingId.value == null ? '新建迭代' : '
             v-model="form.name"
             placeholder="Sprint-1 / Q1-第一轮 ..."
             :error="!!errors.name"
+            @blur="validateField('name')"
+            @input="errors.name = ''"
           />
           <p v-if="errors.name" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.name }}</p>
         </div>
@@ -303,14 +299,18 @@ const dialogTitle = computed(() => (editingId.value == null ? '新建迭代' : '
             <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
               开始日期 <span class="text-[var(--color-danger)]">*</span>
             </label>
-            <UiInput v-model="form.start_date" type="date" :error="!!errors.start_date" />
+            <UiInput v-model="form.start_date" type="date" :error="!!errors.start_date"
+              @blur="validateField('start_date')"
+              @input="errors.start_date = ''" />
             <p v-if="errors.start_date" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.start_date }}</p>
           </div>
           <div>
             <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">
               结束日期 <span class="text-[var(--color-danger)]">*</span>
             </label>
-            <UiInput v-model="form.end_date" type="date" :error="!!errors.end_date" />
+            <UiInput v-model="form.end_date" type="date" :error="!!errors.end_date"
+              @blur="validateField('end_date')"
+              @input="errors.end_date = ''" />
             <p v-if="errors.end_date" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.end_date }}</p>
           </div>
         </div>

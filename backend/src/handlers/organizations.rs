@@ -30,6 +30,15 @@ pub struct OrgView {
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
+/// 开放组织精简视图（注册页展示用，无需登录）
+#[derive(Debug, Serialize)]
+pub struct OpenOrgView {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub member_count: u64,
+}
+
 // ── 成员视图 ──
 
 #[derive(Debug, Serialize)]
@@ -506,6 +515,157 @@ pub async fn join_by_invite(
     inv_am.update(&state.db).await?;
 
     Ok(Json(serde_json::json!({ "ok": true, "org_id": org_id })))
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 开放组织（无需邀请码）
+// ══════════════════════════════════════════════════════════════════════════════
+
+/// GET /organizations/open —— 列出所有开放加入的组织（公开接口，无需登录）
+pub async fn list_open_orgs(
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<OpenOrgView>>> {
+    let orgs = organization::Entity::find()
+        .filter(organization::Column::JoinPolicy.eq("open"))
+        .all(&state.db)
+        .await?;
+
+    let mut result = Vec::with_capacity(orgs.len());
+    for org in orgs {
+        let member_count = organization_member::Entity::find()
+            .filter(organization_member::Column::OrgId.eq(org.id))
+            .count(&state.db)
+            .await?;
+        result.push(OpenOrgView {
+            id: org.id,
+            name: org.name,
+            description: org.description,
+            member_count,
+        });
+    }
+
+    Ok(Json(result))
+}
+
+/// POST /organizations/:id/join-open —— 已登录用户加入开放组织
+pub async fn join_open_org(
+    State(state): State<AppState>,
+    Path(org_id): Path<i64>,
+    user: CurrentUser,
+) -> ApiResult<impl IntoResponse> {
+    let org = organization::Entity::find_by_id(org_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::BadRequest("组织不存在".into()))?;
+
+    if org.join_policy != "open" {
+        return Err(ApiError::BadRequest(
+            "该组织未开放加入，请使用邀请链接".into(),
+        ));
+    }
+
+    // 检查是否已是该组织成员
+    let already = organization_member::Entity::find()
+        .filter(organization_member::Column::OrgId.eq(org_id))
+        .filter(organization_member::Column::UserId.eq(user.id))
+        .count(&state.db)
+        .await?;
+    if already > 0 {
+        return Err(ApiError::Conflict("你已是该组织成员"));
+    }
+
+    let now = time::now();
+    organization_member::ActiveModel {
+        org_id: Set(org_id),
+        user_id: Set(user.id),
+        org_role: Set(organization_member::ORG_ROLE_MEMBER.to_string()),
+        joined_at: Set(now),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&state.db)
+    .await?;
+
+    Ok(Json(serde_json::json!({ "ok": true, "org_id": org_id })))
+}
+
+/// 邀请信息视图（AcceptInvite 页面展示用，无需登录）
+#[derive(Debug, Serialize)]
+pub struct InviteInfo {
+    pub valid: bool,
+    pub org_name: String,
+    pub org_id: i64,
+    /// 如果无效，说明原因
+    pub reason: Option<String>,
+}
+
+/// GET /organizations/invite-info?code=XXX —— 查询邀请码信息（公开接口，不消耗邀请码）
+pub async fn invite_info(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<InviteInfoParams>,
+) -> ApiResult<Json<InviteInfo>> {
+    let code = &params.code;
+    let now = time::now();
+
+    let invite = match organization_invite::Entity::find()
+        .filter(organization_invite::Column::Code.eq(code))
+        .one(&state.db)
+        .await?
+    {
+        Some(inv) => inv,
+        None => {
+            return Ok(Json(InviteInfo {
+                valid: false,
+                org_name: String::new(),
+                org_id: 0,
+                reason: Some("邀请码无效或已失效".into()),
+            }));
+        }
+    };
+
+    // 检查过期
+    if let Some(expires_at) = invite.expires_at {
+        if expires_at < now {
+            return Ok(Json(InviteInfo {
+                valid: false,
+                org_name: String::new(),
+                org_id: 0,
+                reason: Some("邀请码已过期".into()),
+            }));
+        }
+    }
+
+    // 检查使用次数
+    if let Some(max_uses) = invite.max_uses {
+        if invite.use_count >= max_uses {
+            return Ok(Json(InviteInfo {
+                valid: false,
+                org_name: String::new(),
+                org_id: 0,
+                reason: Some("邀请码已用完".into()),
+            }));
+        }
+    }
+
+    // 查组织名
+    let org = organization::Entity::find_by_id(invite.org_id)
+        .one(&state.db)
+        .await?
+        .map(|o| o.name)
+        .unwrap_or_default();
+
+    Ok(Json(InviteInfo {
+        valid: true,
+        org_name: org,
+        org_id: invite.org_id,
+        reason: None,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InviteInfoParams {
+    code: String,
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

@@ -19,6 +19,7 @@ import {
 import { STATUS_META } from '@/api/workItems'
 import EmptyArt from '@/components/EmptyArt.vue'
 import { UiButton, UiDialog, UiInput, UiTextarea } from '@/ui'
+import { useFormValidation } from '@/composables/useFormValidation'
 
 const router = useRouter()
 const projects = ref<Project[]>([])
@@ -33,31 +34,20 @@ const form = reactive({
   description: '',
 })
 
-const errors = reactive({
-  key: '',
-  name: '',
+const { errors, validateField, validateAll } = useFormValidation(form, {
+  key(v) {
+    const s = v as string
+    if (!s) return '请输入项目 key'
+    if (!/^[a-zA-Z][a-zA-Z0-9-]{1,19}$/.test(s)) return '字母开头，2-20 位字母/数字/减号'
+    return ''
+  },
+  name(v) {
+    const s = v as string
+    if (!s) return '请输入项目名称'
+    if (s.length > 100) return '不超过 100 字'
+    return ''
+  },
 })
-
-function validate(): boolean {
-  errors.key = ''
-  errors.name = ''
-  let ok = true
-  if (!form.key) {
-    errors.key = '请输入项目 key'
-    ok = false
-  } else if (!/^[A-Z]{2,6}$/.test(form.key)) {
-    errors.key = '2-6 位大写字母'
-    ok = false
-  }
-  if (!form.name) {
-    errors.name = '请输入项目名称'
-    ok = false
-  } else if (form.name.length > 100) {
-    errors.name = '不超过 100 字'
-    ok = false
-  }
-  return ok
-}
 
 async function refresh() {
   loading.value = true
@@ -87,7 +77,7 @@ function openDialog() {
 }
 
 async function onSubmit() {
-  if (!validate()) return
+  if (!validateAll()) return
   submitting.value = true
   try {
     const proj = await createProject({
@@ -292,10 +282,12 @@ const archivedProjects = computed(() => projects.value.filter((p) => p.status ==
           </label>
           <UiInput
             v-model="form.key"
-            placeholder="2-6 位大写字母，如 WEB"
-            maxlength="6"
+            placeholder="字母开头，2-20 位，如 my-project、Web"
+            maxlength="20"
             :error="!!errors.key"
-            @update:model-value="(v: string) => (form.key = v.toUpperCase().replace(/[^A-Z]/g, ''))"
+            @update:model-value="(v: string) => (form.key = v.replace(/[^a-zA-Z0-9-]/g, ''))"
+            @blur="validateField('key')"
+            @input="errors.key = ''"
           />
           <p v-if="errors.key" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.key }}</p>
           <p v-else class="text-xs text-[var(--color-text-faint)] mt-1">
@@ -312,6 +304,8 @@ const archivedProjects = computed(() => projects.value.filter((p) => p.status ==
             v-model="form.name"
             placeholder="给项目起个名字"
             :error="!!errors.name"
+            @blur="validateField('name')"
+            @input="errors.name = ''"
           />
           <p v-if="errors.name" class="text-xs text-[var(--color-danger)] mt-1">{{ errors.name }}</p>
         </div>

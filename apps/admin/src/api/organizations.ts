@@ -39,9 +39,49 @@ export async function switchOrganization(orgId: number): Promise<{ token: string
   return data
 }
 
-/** 凭邀请码加入组织（已登录用户） */
-export async function joinOrganization(code: string): Promise<Organization> {
-  const { data } = await client.post<Organization>('/organizations/join', { code })
+/** 凭邀请码加入组织（已登录用户），返回 { ok, org_id } */
+export async function joinOrganization(code: string): Promise<{ ok: boolean; org_id: number }> {
+  const { data } = await client.post<{ ok: boolean; org_id: number }>('/organizations/join', { code })
+  return data
+}
+
+// ── 开放组织 ──
+
+export interface OpenOrg {
+  id: number
+  name: string
+  description: string
+  member_count: number
+}
+
+/** 列出所有开放加入的组织（公开接口，无需登录） */
+export async function listOpenOrganizations(): Promise<OpenOrg[]> {
+  const { data } = await client.get<OpenOrg[]>('/organizations/open')
+  return data
+}
+
+/** 已登录用户加入开放组织（无需邀请码） */
+export async function joinOpenOrganization(orgId: number): Promise<{ ok: boolean; org_id: number }> {
+  const { data } = await client.post<{ ok: boolean; org_id: number }>(
+    `/organizations/${orgId}/join-open`,
+  )
+  return data
+}
+
+// ── 邀请信息 ──
+
+export interface InviteInfo {
+  valid: boolean
+  org_name: string
+  org_id: number
+  reason?: string
+}
+
+/** 查询邀请码信息（公开接口，不消耗邀请码） */
+export async function getInviteInfo(code: string): Promise<InviteInfo> {
+  const { data } = await client.get<InviteInfo>('/organizations/invite-info', {
+    params: { code },
+  })
   return data
 }
 

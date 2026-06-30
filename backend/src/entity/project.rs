@@ -11,7 +11,7 @@ pub struct Model {
 
     pub org_id: i64,
 
-    /// 项目编码，全大写 2-6 字符，作为工作项 key 前缀（如 "ABC-1"）。
+    /// 项目编码，字母开头 2-20 字符（字母/数字/减号），作为工作项 key 前缀（如 "MyApp-1"）。
     #[sea_orm(unique, indexed)]
     pub key: String,
 

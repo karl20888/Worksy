@@ -29,7 +29,7 @@ use crate::{
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct CreateProjectPayload {
-    #[validate(length(min = 2, max = 6))]
+    #[validate(length(min = 2, max = 20))]
     pub key: String,
     #[validate(length(min = 1, max = 100))]
     pub name: String,
@@ -132,7 +132,7 @@ pub async fn create_project(
     if !is_valid_key(&payload.key) {
         return Err(ApiError::Validation(vec![(
             "key".into(),
-            "项目 key 必须是 2-6 位大写字母".into(),
+            "项目 key 须字母开头，2-20 位字母/数字/减号".into(),
         )]));
     }
 
@@ -336,7 +336,10 @@ pub async fn delete_project(
 // ============ helpers ============
 
 fn is_valid_key(s: &str) -> bool {
-    (2..=6).contains(&s.len()) && s.chars().all(|c| c.is_ascii_uppercase())
+    // 字母开头 + 后续字母/数字/减号，长度 2-20
+    (2..=20).contains(&s.len())
+        && s.starts_with(|c: char| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 pub(crate) fn validate_payload<T: Validate>(p: &T) -> ApiResult<()> {

@@ -47,13 +47,13 @@ pub fn revwalk_new_commits(
     Ok(out)
 }
 
-/// 从一条 commit message 里抽取工作项 key（形如 `ABC-123`）。
-/// 规则：大写字母前缀(2-6) + '-' + 数字。去重保序。M1 即实现并单测；M3/M5 复用。
+/// 从一条 commit message 里抽取工作项 key（形如 `MyApp-123`）。
+/// 规则：字母开头 2-20 字符（字母/数字/减号）+ '-' + 数字。去重保序。M1 即实现并单测；M3/M5 复用。
 pub fn extract_keys(msg: &str) -> Vec<String> {
     use once_cell::sync::Lazy;
     use regex::Regex;
     static RE: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"\b([A-Z]{2,6}-\d+)\b").expect("valid regex"));
+        Lazy::new(|| Regex::new(r"\b([a-zA-Z][a-zA-Z0-9-]{1,19}-\d+)\b").expect("valid regex"));
     let mut seen: Vec<String> = Vec::new();
     for cap in RE.captures_iter(msg) {
         let k = cap[1].to_string();
@@ -283,7 +283,17 @@ mod tests {
             vec!["ABC-1", "DEF-22"]
         );
         assert!(extract_keys("no key here").is_empty());
-        assert!(extract_keys("lowercase abc-1 ignored").is_empty());
+        // 小写也中
+        assert_eq!(extract_keys("lowercase abc-1 ok"), vec!["abc-1"]);
+        // 数字开头不中
+        assert!(extract_keys("1abc-1 starts with digit").is_empty());
+        // 只有 1 个字母（key 至少 2 位）不中
+        assert!(extract_keys("x-1 too-short-key").is_empty());
+        // key 中含减号 + 混合大小写
+        assert_eq!(
+            extract_keys("my-app-123 and My-App-456 ok"),
+            vec!["my-app-123", "My-App-456"]
+        );
     }
 
     #[test]
@@ -295,22 +305,27 @@ mod tests {
         );
         // 无 key
         assert_eq!(extract_keys("just a normal commit"), Vec::<String>::new());
-        // 小写不中
-        assert_eq!(extract_keys("fe-12 lowercase"), Vec::<String>::new());
-        // 1 位字母不中、7 位字母不中
+        // 小写现在能中
+        assert_eq!(extract_keys("fe-12 lowercase"), vec!["fe-12".to_string()]);
+        // 1 位字母不中、21 位字母不中
         assert_eq!(
-            extract_keys("A-1 and ABCDEFG-1 boundary"),
+            extract_keys("A-1 and ABCDEFGHIJKLMNOPQRSTU-1 boundary"),
             Vec::<String>::new()
         );
         // '-' 后非数字不中
         assert_eq!(extract_keys("FE-x not a key"), Vec::<String>::new());
-        // 边界：2 位与 6 位字母都中
+        // 边界：2 位与 20 位 key 都中
         assert_eq!(
-            extract_keys("AB-1 and ABCDEF-99 ok"),
-            vec!["AB-1".to_string(), "ABCDEF-99".to_string()]
+            extract_keys("AB-1 and ABCDEFGHIJKLMNOPQRST-99 ok"),
+            vec!["AB-1".to_string(), "ABCDEFGHIJKLMNOPQRST-99".to_string()]
         );
         // 方括号包裹（GitLab 风格）也能命中
         assert_eq!(extract_keys("[MSG-1] body"), vec!["MSG-1".to_string()]);
+        // 混合 key 格式（大写、小写、含减号、数字）
+        assert_eq!(
+            extract_keys("WEB-1 my-app-42 and Feat2-7 done"),
+            vec!["WEB-1".to_string(), "my-app-42".to_string(), "Feat2-7".to_string()]
+        );
     }
 }
 

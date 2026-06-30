@@ -34,17 +34,21 @@ pub struct RegisterPayload {
     #[validate(length(min = 1, max = 64))]
     pub display_name: String,
 
-    /// "create" 创建组织 | "join" 凭邀请码加入
+    /// "create" 创建组织 | "join" 凭邀请码/开放组织加入 | "personal" 个人使用
     #[serde(default = "default_org_mode")]
     pub org_mode: String,
 
-    /// org_mode="create" 时必填：新组织名称
+    /// org_mode="create" 时选填：新组织名称（缺省用用户名）
     #[serde(default)]
     pub org_name: Option<String>,
 
-    /// org_mode="join" 时必填：邀请码
+    /// org_mode="join" 时可选：邀请码（与 org_id 二选一）
     #[serde(default)]
     pub invite_code: Option<String>,
+
+    /// org_mode="join" 时可选：要加入的开放组织 ID（与 invite_code 二选一）
+    #[serde(default)]
+    pub org_id: Option<i64>,
 }
 
 fn default_org_mode() -> String {
@@ -197,38 +201,71 @@ pub async fn register(
             }))
         }
         "join" => {
-            let code = payload
-                .invite_code
-                .as_deref()
-                .ok_or_else(|| ApiError::BadRequest("org_mode=join 时 invite_code 必填".into()))?;
+            // join 模式：invite_code 与 org_id 二选一
+            let invite_code = payload.invite_code.as_deref();
+            let org_id_from_payload = payload.org_id;
 
-            // 验证邀请码
-            let invite = organization_invite::Entity::find()
-                .filter(organization_invite::Column::Code.eq(code))
-                .one(&state.db)
-                .await?
-                .ok_or(ApiError::BadRequest("邀请码无效或已失效".into()))?;
-
-            // 检查是否过期
-            if let Some(expires_at) = invite.expires_at {
-                if expires_at < now {
-                    return Err(ApiError::BadRequest("邀请码已过期".into()));
-                }
-            }
-            // 检查使用次数
-            if let Some(max_uses) = invite.max_uses {
-                if invite.use_count >= max_uses {
-                    return Err(ApiError::BadRequest("邀请码已用完".into()));
-                }
-            }
-
-            let org_id = invite.org_id;
-
-            // 检查注册开关
-            if !registration_enabled(&state, Some(org_id)).await? {
-                return Err(ApiError::ForbiddenMsg(
-                    "该组织的注册功能已关闭，请联系管理员开通账号".into(),
+            if invite_code.is_none() && org_id_from_payload.is_none() {
+                return Err(ApiError::BadRequest(
+                    "join 模式需提供 invite_code 或 org_id".into(),
                 ));
+            }
+
+            let org_id: i64;
+
+            // 若提供了 invite_code，优先走邀请码流程
+            if let Some(code) = invite_code {
+                if code.is_empty() {
+                    return Err(ApiError::BadRequest("邀请码不能为空".into()));
+                }
+                let invite = organization_invite::Entity::find()
+                    .filter(organization_invite::Column::Code.eq(code))
+                    .one(&state.db)
+                    .await?
+                    .ok_or(ApiError::BadRequest("邀请码无效或已失效".into()))?;
+
+                // 检查是否过期
+                if let Some(expires_at) = invite.expires_at {
+                    if expires_at < now {
+                        return Err(ApiError::BadRequest("邀请码已过期".into()));
+                    }
+                }
+                // 检查使用次数
+                if let Some(max_uses) = invite.max_uses {
+                    if invite.use_count >= max_uses {
+                        return Err(ApiError::BadRequest("邀请码已用完".into()));
+                    }
+                }
+
+                org_id = invite.org_id;
+
+                // 检查注册开关
+                if !registration_enabled(&state, Some(org_id)).await? {
+                    return Err(ApiError::ForbiddenMsg(
+                        "该组织的注册功能已关闭，请联系管理员开通账号".into(),
+                    ));
+                }
+            } else {
+                // 走 org_id 路径：加入开放组织
+                org_id = org_id_from_payload.unwrap();
+
+                let org = organization::Entity::find_by_id(org_id)
+                    .one(&state.db)
+                    .await?
+                    .ok_or(ApiError::BadRequest("组织不存在".into()))?;
+
+                if org.join_policy != "open" {
+                    return Err(ApiError::BadRequest(
+                        "该组织未开放加入，请使用邀请链接".into(),
+                    ));
+                }
+
+                // 检查注册开关
+                if !registration_enabled(&state, Some(org_id)).await? {
+                    return Err(ApiError::ForbiddenMsg(
+                        "该组织的注册功能已关闭，请联系管理员开通账号".into(),
+                    ));
+                }
             }
 
             // 唯一性检查
@@ -278,10 +315,112 @@ pub async fn register(
             .insert(&state.db)
             .await?;
 
-            // 增加邀请码使用次数
-            let mut inv_am: organization_invite::ActiveModel = invite.into();
-            inv_am.use_count = Set(inv_am.use_count.unwrap() + 1);
-            inv_am.update(&state.db).await?;
+            // 仅邀请码路径需要增加使用次数
+            if let Some(code) = invite_code {
+                if let Some(invite) = organization_invite::Entity::find()
+                    .filter(organization_invite::Column::Code.eq(code))
+                    .one(&state.db)
+                    .await?
+                {
+                    let mut inv_am: organization_invite::ActiveModel = invite.into();
+                    inv_am.use_count = Set(inv_am.use_count.unwrap() + 1);
+                    inv_am.update(&state.db).await?;
+                }
+            }
+
+            // 签发 JWT
+            let token = jwt::issue(
+                inserted.id,
+                &inserted.username,
+                org_id,
+                &state.config.jwt_secret,
+                state.config.jwt_expiry_hours,
+            )
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+
+            Ok(Json(AuthResponse {
+                token,
+                user: PublicUser::from(inserted),
+            }))
+        }
+        "personal" => {
+            // 个人模式：自动创建 "{display_name}的个人空间"
+            let org_name = format!("{}的个人空间", payload.display_name);
+            let org_slug = payload
+                .display_name
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '-')
+                .collect::<String>()
+                .trim_matches('-')
+                .to_string();
+            let org_slug = if org_slug.is_empty() {
+                format!("personal-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+            } else {
+                format!("personal-{}", org_slug)
+            };
+
+            // 唯一性检查
+            let dup_username = user::Entity::find()
+                .filter(user::Column::Username.eq(&payload.username))
+                .count(&state.db)
+                .await?;
+            if dup_username > 0 {
+                return Err(ApiError::Conflict("用户名已被占用"));
+            }
+            let dup_email = user::Entity::find()
+                .filter(user::Column::Email.eq(&email))
+                .count(&state.db)
+                .await?;
+            if dup_email > 0 {
+                return Err(ApiError::Conflict("邮箱已被注册"));
+            }
+
+            // 创建个人组织
+            let org = organization::ActiveModel {
+                name: Set(org_name),
+                slug: Set(org_slug),
+                join_policy: Set("invite".to_string()),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            };
+            let org = org.insert(&state.db).await?;
+            let org_id = org.id;
+
+            // 创建用户（org_id 指向个人组织）
+            let new_user = user::ActiveModel {
+                org_id: Set(org_id),
+                username: Set(payload.username.clone()),
+                email: Set(email.clone()),
+                password_hash: Set(hash),
+                display_name: Set(payload.display_name.clone()),
+                avatar_url: Set(None),
+                system_role: Set(ROLE_MEMBER.to_string()),
+                is_active: Set(true),
+                last_login_at: Set(Some(now)),
+                created_at: Set(now),
+                updated_at: Set(now),
+                deleted_at: Set(None),
+                ..Default::default()
+            };
+            let inserted = new_user.insert(&state.db).await?;
+
+            // organization_members(org_admin)
+            organization_member::ActiveModel {
+                org_id: Set(org_id),
+                user_id: Set(inserted.id),
+                org_role: Set(organization_member::ORG_ROLE_ADMIN.to_string()),
+                joined_at: Set(now),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            }
+            .insert(&state.db)
+            .await?;
+
+            // seed 默认角色
+            seed_org_roles(&state.db, org_id).await?;
 
             // 签发 JWT
             let token = jwt::issue(
@@ -299,7 +438,7 @@ pub async fn register(
             }))
         }
         _ => Err(ApiError::BadRequest(
-            "org_mode 必须为 create 或 join".into(),
+            "org_mode 必须为 create、join 或 personal".into(),
         )),
     }
 }

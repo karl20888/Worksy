@@ -161,7 +161,7 @@ router.beforeEach(async (to) => {
   if (!isPublic && !auth.isAuthenticated) {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
-  if (isPublic && auth.isAuthenticated && to.name !== undefined) {
+  if (isPublic && auth.isAuthenticated && to.name !== undefined && to.name !== 'accept-invite') {
     return { name: 'workspace' }
   }
 

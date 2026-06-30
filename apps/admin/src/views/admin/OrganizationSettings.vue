@@ -210,7 +210,32 @@ async function copyInviteLink(inv: OrgInvite) {
     await navigator.clipboard.writeText(link)
     toast.success('邀请链接已复制到剪贴板')
   } catch {
+    // 降级：非安全上下文（如通过 IP 访问）fallback 到 execCommand
+    fallbackCopy(link)
+  }
+}
+
+/** execCommand 降级复制方案（兼容非 localhost/HTTPS 环境） */
+function fallbackCopy(text: string) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.left = '-9999px'
+  ta.style.top = '-9999px'
+  document.body.appendChild(ta)
+  ta.focus()
+  ta.select()
+  try {
+    const ok = document.execCommand('copy')
+    if (ok) {
+      toast.success('邀请链接已复制到剪贴板')
+    } else {
+      toast.error('复制失败，请手动复制')
+    }
+  } catch {
     toast.error('复制失败，请手动复制')
+  } finally {
+    document.body.removeChild(ta)
   }
 }
 
