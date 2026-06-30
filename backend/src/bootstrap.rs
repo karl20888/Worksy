@@ -7,8 +7,8 @@ use std::path::Path;
 use crate::{
     entity::{
         attachment, audit_log, comment, document, document_revision, iteration, llm_provider,
-        model_config, notification, organization, outbound_email, project, project_member,
-        system_setting, user, work_item, work_item_link,
+        model_config, notification, organization, organization_member, outbound_email, project,
+        project_member, role_definition, system_setting, user, work_item, work_item_link,
     },
     utils::time,
 };
@@ -124,6 +124,65 @@ pub(crate) const PR_MIGRATIONS: &[&str] = &[
     ON branch_protection_rules(repo_id, branch) WHERE deleted_at IS NULL"#,
     // iter/15：PR 行内评论 resolve 标记（必须在 CREATE TABLE pr_comments 之后执行）
     "ALTER TABLE pr_comments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT FALSE",
+    // iter/20：用户偏好（JSONB，键值对自由扩展）
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'",
+    // ── iter/20 自定义角色权限 ──
+    r#"CREATE TABLE IF NOT EXISTS role_definitions (
+        id              BIGSERIAL    PRIMARY KEY,
+        org_id          BIGINT       NOT NULL,
+        name            VARCHAR(255) NOT NULL,
+        description     TEXT         NOT NULL DEFAULT '',
+        is_default      BOOLEAN      NOT NULL DEFAULT false,
+        permissions     JSONB        NOT NULL DEFAULT '[]',
+        created_at      TIMESTAMPTZ  NOT NULL,
+        updated_at      TIMESTAMPTZ  NOT NULL,
+        deleted_at      TIMESTAMPTZ
+    )"#,
+    r#"CREATE TABLE IF NOT EXISTS project_role_overrides (
+        id                  BIGSERIAL    PRIMARY KEY,
+        project_id          BIGINT       NOT NULL,
+        role_definition_id  BIGINT       NOT NULL,
+        permissions         JSONB        NOT NULL DEFAULT '[]',
+        created_at          TIMESTAMPTZ  NOT NULL,
+        updated_at          TIMESTAMPTZ  NOT NULL
+    )"#,
+    "ALTER TABLE project_members ADD COLUMN IF NOT EXISTS role_definition_id BIGINT",
+    // 将默认角色名从英文 key 更新为中文显示名（修复 iter/20 早期 seed 的英文名问题）
+    "UPDATE role_definitions SET name = '拥有者' WHERE name = 'owner' AND is_default = true",
+    "UPDATE role_definitions SET name = '项目经理' WHERE name = 'pm' AND is_default = true",
+    "UPDATE role_definitions SET name = '开发' WHERE name = 'dev' AND is_default = true",
+    "UPDATE role_definitions SET name = '测试' WHERE name = 'qa' AND is_default = true",
+    "UPDATE role_definitions SET name = '产品' WHERE name = 'po' AND is_default = true",
+    "UPDATE role_definitions SET name = '访客' WHERE name = 'guest' AND is_default = true",
+    // ── iter/20 组织扩展：slug + join_policy ──
+    "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS slug VARCHAR(255)",
+    "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS join_policy VARCHAR(32) NOT NULL DEFAULT 'invite'",
+    "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''",
+    "UPDATE organizations SET slug = 'worksy-official' WHERE slug IS NULL",
+    // ── iter/20 组织成员表 ──
+    r#"CREATE TABLE IF NOT EXISTS organization_members (
+        id          BIGSERIAL    PRIMARY KEY,
+        org_id      BIGINT       NOT NULL,
+        user_id     BIGINT       NOT NULL,
+        org_role    VARCHAR(32)  NOT NULL DEFAULT 'member',
+        joined_at   TIMESTAMPTZ  NOT NULL,
+        created_at  TIMESTAMPTZ  NOT NULL,
+        updated_at  TIMESTAMPTZ  NOT NULL
+    )"#,
+    r#"CREATE UNIQUE INDEX IF NOT EXISTS org_members_org_user_uq
+        ON organization_members(org_id, user_id)"#,
+    // ── iter/20 组织邀请表 ──
+    r#"CREATE TABLE IF NOT EXISTS organization_invites (
+        id          BIGSERIAL    PRIMARY KEY,
+        org_id      BIGINT       NOT NULL,
+        code        VARCHAR(64)  NOT NULL,
+        created_by  BIGINT       NOT NULL,
+        expires_at  TIMESTAMPTZ,
+        max_uses    INTEGER,
+        use_count   INTEGER      NOT NULL DEFAULT 0,
+        created_at  TIMESTAMPTZ  NOT NULL
+    )"#,
+    "CREATE UNIQUE INDEX IF NOT EXISTS org_invites_code_uq ON organization_invites(code)",
 ];
 
 /// 增量迁移：用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 加新字段，
@@ -565,6 +624,8 @@ pub async fn seed_initial(db: &DatabaseConnection) -> anyhow::Result<()> {
         let now = time::now();
         let org = organization::ActiveModel {
             name: Set("默认组织".to_string()),
+            slug: Set("worksy-official".to_string()),
+            join_policy: Set("invite".to_string()),
             created_at: Set(now),
             updated_at: Set(now),
             ..Default::default()
@@ -572,6 +633,100 @@ pub async fn seed_initial(db: &DatabaseConnection) -> anyhow::Result<()> {
         org.insert(db).await?;
         tracing::info!("已初始化默认组织 (id=1)");
     }
+    Ok(())
+}
+
+/// 种子默认角色模板（仅当 role_definitions 为空时才插入，幂等）。
+pub async fn seed_default_roles(db: &DatabaseConnection) -> anyhow::Result<()> {
+    use sea_orm::{ColumnTrait, QueryFilter};
+
+    let org_id: i64 = 1;
+
+    let count = role_definition::Entity::find()
+        .filter(role_definition::Column::OrgId.eq(org_id))
+        .count(db)
+        .await?;
+
+    if count == 0 {
+        use role_definition::{default_permissions, DEFAULT_ROLES};
+
+        for (name, display) in DEFAULT_ROLES {
+            let perms = default_permissions(name);
+            let model = role_definition::ActiveModel {
+                org_id: Set(org_id),
+                name: Set(display.to_string()),
+                description: Set(String::new()),
+                is_default: Set(true),
+                permissions: Set(serde_json::json!(perms)),
+                created_at: Set(time::now()),
+                updated_at: Set(time::now()),
+                ..Default::default()
+            };
+            model.insert(db).await?;
+        }
+        tracing::info!("已种子 6 个默认角色定义 (org_id={})", org_id);
+    }
+    Ok(())
+}
+
+/// 种子组织成员：把默认组织 name/slug 更新为正式名称，并为所有现有用户创建
+/// organization_members 记录（boss → org_admin，其余 → member）。幂等。
+pub async fn seed_organization_members(db: &DatabaseConnection) -> anyhow::Result<()> {
+    use sea_orm::{ColumnTrait, QueryFilter, Set};
+
+    let org_id: i64 = 1;
+    let now = time::now();
+
+    // 1) 更新默认组织 name / slug（幂等）
+    let org = organization::Entity::find_by_id(org_id).one(db).await?;
+    if let Some(org) = org {
+        let mut active: organization::ActiveModel = org.into();
+        active.name = Set("Worksy 官方".to_string());
+        active.slug = Set("worksy-official".to_string());
+        active.updated_at = Set(now);
+        active.update(db).await?;
+        tracing::info!("默认组织已更新为 Worksy 官方 (slug=worksy-official)");
+    }
+
+    // 2) 为所有现有用户补 organization_members 记录（幂等）
+    let users = user::Entity::find()
+        .filter(user::Column::DeletedAt.is_null())
+        .all(db)
+        .await?;
+
+    for u in &users {
+        // 已存在则跳过
+        let exists = organization_member::Entity::find()
+            .filter(organization_member::Column::OrgId.eq(org_id))
+            .filter(organization_member::Column::UserId.eq(u.id))
+            .count(db)
+            .await?;
+        if exists > 0 {
+            continue;
+        }
+
+        let role = if u.username == "boss" {
+            organization_member::ORG_ROLE_ADMIN
+        } else {
+            organization_member::ORG_ROLE_MEMBER
+        };
+
+        let member = organization_member::ActiveModel {
+            org_id: Set(org_id),
+            user_id: Set(u.id),
+            org_role: Set(role.to_string()),
+            joined_at: Set(u.created_at),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        };
+        member.insert(db).await?;
+    }
+
+    tracing::info!(
+        "已为 {} 位用户创建 organization_members 记录",
+        users.len()
+    );
     Ok(())
 }
 
@@ -608,5 +763,9 @@ mod tests {
         assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_reviews"));
         assert!(all.contains("CREATE TABLE IF NOT EXISTS pr_comments"));
         assert!(all.contains("pull_requests_repo_number_uq"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS organization_members"));
+        assert!(all.contains("CREATE TABLE IF NOT EXISTS organization_invites"));
+        assert!(all.contains("org_members_org_user_uq"));
+        assert!(all.contains("org_invites_code_uq"));
     }
 }

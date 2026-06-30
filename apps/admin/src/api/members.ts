@@ -8,6 +8,7 @@ export interface Member {
   email: string
   avatar_url: string | null
   role: ProjectRole
+  role_definition_id: number | null
   joined_at: string
 }
 
@@ -33,13 +34,20 @@ export async function listMembers(projectId: number) {
   return data
 }
 
-export async function addMember(projectId: number, payload: { user_id: number; role: ProjectRole }) {
+export async function addMember(
+  projectId: number,
+  payload: { user_id: number; role: ProjectRole; role_definition_id?: number },
+) {
   const { data } = await client.post<Member>(`/projects/${projectId}/members`, payload)
   return data
 }
 
-export async function updateMemberRole(projectId: number, userId: number, role: ProjectRole) {
-  await client.patch(`/projects/${projectId}/members/${userId}`, { role })
+export async function updateMemberRole(
+  projectId: number,
+  userId: number,
+  params: { role?: ProjectRole; role_definition_id?: number },
+) {
+  await client.patch(`/projects/${projectId}/members/${userId}`, params)
 }
 
 export async function removeMember(projectId: number, userId: number) {

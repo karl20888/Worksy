@@ -2,6 +2,7 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import Suggestion from '@tiptap/suggestion'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Node as PMNode } from '@tiptap/pm/model'
 import MentionChipNodeView from '../MentionChipNodeView.vue'
 import { buildMentionSuggestion } from './mentionSuggestion'
 import { parseWorksyHref } from '@/api/references'
@@ -78,6 +79,7 @@ export const WorksyMention = Node.create({
   addStorage() {
     return {
       markdown: {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- tiptap-markdown 回调，state 为 MarkdownSerializerState（prosemirror-markdown 传递依赖无直接导出）
         serialize(state: any, node: any) {
           const a = node.attrs
           if (a.kind === 'user') {
@@ -113,7 +115,7 @@ function worksyLinkRewritePlugin() {
       const linkType = newState.schema.marks.link
       const nodeType = newState.schema.nodes.worksyMention
       if (!linkType || !nodeType) return null
-      const repl: { from: number; to: number; node: any }[] = []
+      const repl: { from: number; to: number; node: PMNode }[] = []
       newState.doc.descendants((node, pos) => {
         if (!node.isText || !node.text) return
         const link = node.marks.find((m) => m.type === linkType)

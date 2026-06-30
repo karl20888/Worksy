@@ -11,7 +11,15 @@ import {
   updateMemberRole,
   type UserBrief,
 } from '@/api/members'
-import type { ProjectRole } from '@/api/projects'
+import {
+  getProjectRoleOverrides,
+  type ProjectRole,
+  type ProjectRoleOverride,
+} from '@/api/projects'
+import {
+  listRoleDefinitions,
+  type RoleDefinition,
+} from '@/api/roles'
 import { UiAvatar, UiBadge, UiButton, UiDialog, UiSelect, type SelectOption } from '@/ui'
 
 const store = useProjectStore()
@@ -21,12 +29,74 @@ const submitting = ref(false)
 const form = reactive({
   user_id: null as number | null,
   role: 'dev' as ProjectRole,
+  role_definition_id: undefined as number | undefined,
 })
 
 const searchQ = ref('')
 const candidates = ref<UserBrief[]>([])
 const searchLoading = ref(false)
 
+// ── 动态角色定义 ──
+const roleDefs = ref<RoleDefinition[]>([])
+const roleOverrides = ref<ProjectRoleOverride[]>([])
+
+async function loadRoleData() {
+  try {
+    const [defs, ovs] = await Promise.all([
+      listRoleDefinitions(),
+      store.current
+        ? getProjectRoleOverrides(store.current.id).catch(() => [] as ProjectRoleOverride[])
+        : Promise.resolve([] as ProjectRoleOverride[]),
+    ])
+    roleDefs.value = defs
+    roleOverrides.value = ovs
+  } catch {
+    // load silently
+  }
+}
+
+loadRoleData()
+watch(() => store.current?.id, () => loadRoleData())
+
+/** 根据 role_definition_id 查找角色定义名称 */
+function roleDefName(roleDefId: number | null | undefined): string | null {
+  if (roleDefId == null) return null
+  return roleDefs.value.find((rd) => rd.id === roleDefId)?.name ?? null
+}
+
+/** 判断某个角色定义是否有项目级覆盖 */
+function isOverridden(roleDefId: number | null | undefined): boolean {
+  if (roleDefId == null) return false
+  return roleOverrides.value.some((o) => o.role_definition_id === roleDefId)
+}
+
+/** 成员显示标签：优先 role_definition 名称，fallback 到 role 字符串 */
+function memberRoleLabel(role: ProjectRole, roleDefId: number | null): string {
+  return roleDefName(roleDefId) ?? ROLE_LABELS[role]
+}
+
+// ── 动态角色选项（用于添加成员表单） ──
+const ROLE_OPTIONS_FORM = computed<SelectOption[]>(() =>
+  roleDefs.value
+    .filter((rd) => {
+      // 排除 owner 角色定义（按名称判断）
+      const name = rd.name.toLowerCase()
+      return name !== 'owner'
+    })
+    .map((rd) => ({ value: rd.id, label: rd.name })),
+)
+
+// ── 动态角色选项（用于行内角色切换） ──
+const ROLE_OPTIONS = computed<SelectOption[]>(() =>
+  roleDefs.value
+    .filter((rd) => {
+      const name = rd.name.toLowerCase()
+      return name !== 'owner'
+    })
+    .map((rd) => ({ value: rd.id, label: rd.name })),
+)
+
+// ── 用户搜索 ──
 async function loadCandidates(q?: string) {
   searchLoading.value = true
   try {
@@ -48,6 +118,7 @@ function onSearchInput(e: Event) {
 function openDialog() {
   form.user_id = null
   form.role = 'dev'
+  form.role_definition_id = undefined
   searchQ.value = ''
   candidates.value = []
   dialogOpen.value = true
@@ -58,7 +129,11 @@ async function onAdd() {
   if (!store.current || !form.user_id) return
   submitting.value = true
   try {
-    await addMember(store.current.id, { user_id: form.user_id, role: form.role })
+    await addMember(store.current.id, {
+      user_id: form.user_id,
+      role: form.role,
+      role_definition_id: form.role_definition_id,
+    })
     toast.success('已添加成员')
     dialogOpen.value = false
     await store.reloadMembers()
@@ -67,10 +142,19 @@ async function onAdd() {
   }
 }
 
-async function onRoleChange(userId: number, role: ProjectRole) {
+async function onRoleChange(userId: number, roleDefId: number) {
   if (!store.current) return
+  // 根据 role_definition_id 查找对应的 role 字符串（向后兼容）
+  const rd = roleDefs.value.find((r) => r.id === roleDefId)
+  const roleStr = rd
+    ? (rd.name.toLowerCase() as ProjectRole)
+    : (store.members.find((m) => m.user_id === userId)?.role ?? 'dev')
+
   try {
-    await updateMemberRole(store.current.id, userId, role)
+    await updateMemberRole(store.current.id, userId, {
+      role: roleStr,
+      role_definition_id: roleDefId,
+    })
     toast.success('已更新角色')
     await store.reloadMembers()
   } catch {
@@ -86,6 +170,17 @@ async function onRemove(userId: number, displayName: string) {
   await store.reloadMembers()
 }
 
+/** 当添加表单中选中角色定义时同步更新 form */
+function onFormRoleSelect(v: unknown) {
+  if (typeof v === 'number') {
+    form.role_definition_id = v
+    const rd = roleDefs.value.find((r) => r.id === v)
+    if (rd) {
+      form.role = rd.name.toLowerCase() as ProjectRole
+    }
+  }
+}
+
 watch(
   () => store.members.length,
   () => {
@@ -93,15 +188,16 @@ watch(
   },
 )
 
-const ROLES: ProjectRole[] = ['owner', 'pm', 'dev', 'qa', 'po', 'guest']
-
-const ROLE_OPTIONS = computed<SelectOption[]>(() =>
-  ROLES.filter((r) => r !== 'owner').map((r) => ({ value: r, label: ROLE_LABELS[r] })),
-)
-
-const ROLE_OPTIONS_FORM: SelectOption[] = ROLES
-  .filter((r) => r !== 'owner')
-  .map((r) => ({ value: r, label: ROLE_LABELS[r] }))
+/** 获取成员当前选中的 role_definition_id（用于 UiSelect model-value） */
+function memberRoleDefId(userId: number): number | undefined {
+  const m = store.members.find((m) => m.user_id === userId)
+  if (!m) return undefined
+  // 优先使用 role_definition_id
+  if (m.role_definition_id != null) return m.role_definition_id
+  // fallback：根据 role 字符串查找匹配的角色定义
+  const def = roleDefs.value.find((rd) => rd.name.toLowerCase() === m.role)
+  return def?.id
+}
 </script>
 
 <template>
@@ -142,17 +238,26 @@ const ROLE_OPTIONS_FORM: SelectOption[] = ROLES
               </div>
             </td>
             <td class="px-3 py-2.5">
-              <div v-if="store.isOwner && row.role !== 'owner'" class="w-[140px]">
-                <UiSelect
-                  :model-value="row.role"
-                  :options="ROLE_OPTIONS"
-                  size="sm"
-                  @update:model-value="(v) => v && onRoleChange(row.user_id, v as ProjectRole)"
+              <div class="flex items-center gap-1.5">
+                <!-- 覆盖标记：橙色圆点 -->
+                <span
+                  v-if="isOverridden(row.role_definition_id)"
+                  class="w-2 h-2 rounded-full bg-[var(--color-warning)] shrink-0"
+                  title="此角色权限已被项目覆盖"
                 />
+
+                <div v-if="store.isOwner && row.role !== 'owner'" class="w-[140px]">
+                  <UiSelect
+                    :model-value="memberRoleDefId(row.user_id)"
+                    :options="ROLE_OPTIONS"
+                    size="sm"
+                    @update:model-value="(v) => onRoleChange(row.user_id, v as number)"
+                  />
+                </div>
+                <UiBadge v-else :variant="row.role === 'owner' ? 'danger' : 'default'">
+                  {{ memberRoleLabel(row.role, row.role_definition_id) }}
+                </UiBadge>
               </div>
-              <UiBadge v-else :variant="row.role === 'owner' ? 'danger' : 'default'">
-                {{ ROLE_LABELS[row.role as ProjectRole] }}
-              </UiBadge>
             </td>
             <td class="px-3 py-2.5 text-[var(--color-text-muted)]">
               {{ new Date(row.joined_at).toLocaleString() }}
@@ -223,7 +328,11 @@ const ROLE_OPTIONS_FORM: SelectOption[] = ROLES
 
         <div>
           <label class="block text-xs font-semibold text-[var(--color-text-soft)] mb-1.5">角色</label>
-          <UiSelect v-model="form.role" :options="ROLE_OPTIONS_FORM" />
+          <UiSelect
+            :model-value="form.role_definition_id"
+            :options="ROLE_OPTIONS_FORM"
+            @update:model-value="onFormRoleSelect"
+          />
         </div>
       </div>
 

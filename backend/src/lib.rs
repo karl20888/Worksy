@@ -13,7 +13,7 @@ pub mod workers;
 
 use axum::{
     extract::DefaultBodyLimit,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
     Router,
 };
 use tower_http::{
@@ -55,6 +55,11 @@ pub fn build_app(state: AppState) -> Router {
             get(handlers::auth::me).patch(handlers::auth::update_me),
         )
         .route("/auth/me/password", post(handlers::auth::change_password))
+        .route("/auth/switch-org", post(handlers::auth::switch_org))
+        .route(
+            "/auth/me/preferences",
+            patch(handlers::auth::update_preferences),
+        )
         .route("/users", get(handlers::members::search_users))
         .route(
             "/git-tokens",
@@ -200,6 +205,17 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/outbound-emails/summary",
             get(handlers::admin::outbound_email_summary),
         )
+        // admin: role definitions
+        .route(
+            "/admin/role-definitions",
+            get(handlers::role_definitions::list_role_definitions)
+                .post(handlers::role_definitions::create_role_definition),
+        )
+        .route(
+            "/admin/role-definitions/:id",
+            patch(handlers::role_definitions::update_role_definition)
+                .delete(handlers::role_definitions::delete_role_definition),
+        )
         // projects
         .route(
             "/projects",
@@ -218,6 +234,60 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/projects/:id/members/:user_id",
             patch(handlers::members::update_member).delete(handlers::members::remove_member),
+        )
+        // organizations
+        .route(
+            "/organizations",
+            get(handlers::organizations::list_my_orgs)
+                .post(handlers::organizations::create_org),
+        )
+        .route(
+            "/organizations/:id",
+            patch(handlers::organizations::update_org),
+        )
+        .route(
+            "/organizations/:id/members",
+            get(handlers::organizations::list_members),
+        )
+        .route(
+            "/organizations/:id/members/:user_id",
+            axum::routing::patch(handlers::organizations::update_member_role)
+                .delete(handlers::organizations::remove_member),
+        )
+        .route(
+            "/organizations/:id/invites",
+            get(handlers::organizations::list_invites)
+                .post(handlers::organizations::create_invite),
+        )
+        .route(
+            "/organizations/:id/invites/:invite_id",
+            axum::routing::delete(handlers::organizations::delete_invite),
+        )
+        .route(
+            "/organizations/join",
+            post(handlers::organizations::join_by_invite),
+        )
+        .route(
+            "/organizations/open",
+            get(handlers::organizations::list_open_orgs),
+        )
+        .route(
+            "/organizations/invite-info",
+            get(handlers::organizations::invite_info),
+        )
+        .route(
+            "/organizations/:id/join-open",
+            post(handlers::organizations::join_open_org),
+        )
+        // project role overrides
+        .route(
+            "/projects/:id/role-overrides",
+            get(handlers::project_roles::list_overrides),
+        )
+        .route(
+            "/projects/:id/role-overrides/:role_def_id",
+            put(handlers::project_roles::upsert_override)
+                .delete(handlers::project_roles::delete_override),
         )
         // iterations
         .route(

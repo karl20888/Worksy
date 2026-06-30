@@ -15,12 +15,12 @@ use serde_json::json;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         project,
-        project_member::{ROLE_DEV, ROLE_OWNER, ROLE_PM},
         repo_watcher, repository,
+        role_definition::perms,
     },
     error::{ApiError, ApiResult},
     services::{
@@ -79,7 +79,6 @@ impl RepoView {
     }
 }
 
-const WRITE_ROLES: &[&str] = &[ROLE_OWNER, ROLE_PM, ROLE_DEV];
 
 pub async fn list_repos(
     State(state): State<AppState>,
@@ -126,7 +125,7 @@ pub async fn create_repo(
     Path(project_id): Path<i64>,
     Json(payload): Json<CreateRepoPayload>,
 ) -> ApiResult<Json<RepoView>> {
-    ensure_role_in(&state.db, project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, project_id, &user, perms::REPO_CREATE).await?;
 
     let proj = project::Entity::find_by_id(project_id)
         .filter(project::Column::DeletedAt.is_null())
@@ -240,7 +239,7 @@ pub async fn import_repo(
     Path(project_id): Path<i64>,
     Json(payload): Json<ImportRepoPayload>,
 ) -> ApiResult<Json<RepoView>> {
-    ensure_role_in(&state.db, project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, project_id, &user, perms::REPO_CREATE).await?;
     let proj = project::Entity::find_by_id(project_id)
         .filter(project::Column::DeletedAt.is_null())
         .one(&state.db)
@@ -365,7 +364,7 @@ pub async fn create_branch(
     Json(payload): Json<CreateBranchPayload>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let repo = load_repo(&state, repo_id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_MANAGE).await?;
     let name = payload.name.trim().to_string();
     if !git_repo_admin::is_valid_branch_name(&name) {
         return Err(ApiError::BadRequest("分支名含非法字符或格式".into()));
@@ -395,7 +394,7 @@ pub async fn delete_branch(
     Query(q): Query<RefQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let repo = load_repo(&state, repo_id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_MANAGE).await?;
     let name = q
         .r#ref
         .as_deref()
@@ -430,7 +429,7 @@ pub async fn update_repo(
     Json(payload): Json<UpdateRepoPayload>,
 ) -> ApiResult<Json<RepoView>> {
     let repo = load_repo(&state, id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_MANAGE).await?;
     let mut am: repository::ActiveModel = repo.into();
     if let Some(name) = payload.name {
         let n = name.trim();
@@ -462,7 +461,7 @@ pub async fn delete_repo(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let repo = load_repo(&state, id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, WRITE_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_MANAGE).await?;
     let project_id = repo.project_id;
     let slug = repo.slug.clone();
     let name = repo.name.clone();

@@ -8,10 +8,10 @@ use serde_json::json;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
-        project_member::{ROLE_OWNER, ROLE_PM},
+        role_definition::perms,
         work_item::{self, review_can_transition, REVIEW_APPROVED, REVIEW_PENDING, TYPE_STORY},
     },
     error::{ApiError, ApiResult},
@@ -89,7 +89,7 @@ pub async fn approve_review(
     if row.r#type != TYPE_STORY {
         return Err(ApiError::BadRequest("仅 Story 类型支持评审".into()));
     }
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::WORK_ITEM_REVIEW).await?;
 
     let from = row.review_status.as_deref();
     if !review_can_transition(from, REVIEW_APPROVED) {

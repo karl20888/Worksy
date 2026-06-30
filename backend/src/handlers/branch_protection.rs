@@ -12,11 +12,11 @@ use serde::Deserialize;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         branch_protection_rule as bpr,
-        project_member::{ROLE_OWNER, ROLE_PM},
+        role_definition::perms,
         repository,
     },
     error::{ApiError, ApiResult},
@@ -25,7 +25,6 @@ use crate::{
     utils::time,
 };
 
-const ADMIN_ROLES: &[&str] = &[ROLE_OWNER, ROLE_PM];
 
 async fn load_repo(state: &AppState, repo_id: i64) -> ApiResult<repository::Model> {
     repository::Entity::find_by_id(repo_id)
@@ -82,7 +81,7 @@ pub async fn put_rule(
     Json(payload): Json<PutRulePayload>,
 ) -> ApiResult<Json<bpr::Model>> {
     let repo = load_repo(&state, repo_id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, ADMIN_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_MANAGE_BRANCHES).await?;
 
     let branch = payload.branch.trim().to_string();
     if !git_repo_admin::is_valid_branch_name(&branch) {
@@ -143,7 +142,7 @@ pub async fn delete_rule(
     Path((repo_id, rule_id)): Path<(i64, i64)>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let repo = load_repo(&state, repo_id).await?;
-    ensure_role_in(&state.db, repo.project_id, &user, ADMIN_ROLES).await?;
+    ensure_perm(&state.db, repo.project_id, &user, perms::REPO_MANAGE_BRANCHES).await?;
     let rule = bpr::Entity::find_by_id(rule_id)
         .filter(bpr::Column::RepoId.eq(repo_id))
         .filter(bpr::Column::DeletedAt.is_null())

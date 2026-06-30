@@ -66,7 +66,7 @@ impl FromRequestParts<AppState> for ProxyUser {
 
         Ok(ProxyUser {
             id: user.id,
-            org_id: user.org_id,
+            org_id: claims.org_id,
             system_role: user.system_role,
         })
     }

@@ -100,6 +100,7 @@ async fn push_commit_with_key_creates_commit_link_and_reverse_query() {
         user_id: Set(u.id),
         role: Set("dev".into()),
         joined_at: Set(now),
+        ..Default::default()
     }
     .insert(&db)
     .await

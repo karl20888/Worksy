@@ -14,6 +14,9 @@ pub struct Model {
     /// "owner" | "pm" | "dev" | "qa" | "po" | "guest"
     pub role: String,
 
+    /// 自定义角色定义引用（NULL 则使用 role 的默认权限）
+    pub role_definition_id: Option<i64>,
+
     pub joined_at: DateTime<FixedOffset>,
 }
 

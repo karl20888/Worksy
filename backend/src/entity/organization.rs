@@ -10,6 +10,13 @@ pub struct Model {
 
     pub name: String,
 
+    pub slug: String,
+
+    pub description: String,
+
+    /// "open" | "invite"
+    pub join_policy: String,
+
     pub created_at: DateTime<FixedOffset>,
     pub updated_at: DateTime<FixedOffset>,
 }

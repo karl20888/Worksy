@@ -12,11 +12,11 @@ use serde_json::Value as JsonValue;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm},
     },
     entity::{
         project,
-        project_member::{ROLE_OWNER, ROLE_PM, ROLE_QA},
+        role_definition::perms,
         test_case::{self, is_valid_status, STATUS_ACTIVE, STATUS_ARCHIVED},
         work_item::{self, is_valid_priority, TYPE_STORY},
     },
@@ -179,11 +179,11 @@ pub async fn create_test_case(
     Path(project_id): Path<i64>,
     Json(payload): Json<CreateTestCasePayload>,
 ) -> ApiResult<Json<TestCaseView>> {
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_QA],
+        perms::TEST_CASE_CREATE,
     )
     .await?;
 
@@ -303,11 +303,11 @@ pub async fn update_test_case(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("测试用例"))?;
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         &user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_QA],
+        perms::TEST_CASE_EDIT,
     )
     .await?;
 
@@ -396,7 +396,7 @@ pub async fn delete_test_case(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("测试用例"))?;
-    ensure_role_in(&state.db, row.project_id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+    ensure_perm(&state.db, row.project_id, &user, perms::TEST_CASE_DELETE).await?;
 
     let tc_key = row.key.clone();
     let tc_title = row.title.clone();
@@ -441,11 +441,11 @@ async fn flip_status(
         .await?
         .ok_or(ApiError::NotFound("测试用例"))?;
 
-    ensure_role_in(
+    ensure_perm(
         &state.db,
         row.project_id,
         user,
-        &[ROLE_OWNER, ROLE_PM, ROLE_QA],
+        perms::TEST_CASE_EDIT,
     )
     .await?;
 

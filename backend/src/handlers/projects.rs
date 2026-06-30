@@ -13,11 +13,11 @@ use validator::Validate;
 use crate::{
     auth::{
         middleware::CurrentUser,
-        project_role::{ensure_member, ensure_role_in},
+        project_role::{ensure_member, ensure_perm, ensure_role_in},
     },
     entity::{
         project::{self, STATUS_ACTIVE, STATUS_ARCHIVED},
-        project_member::{self, ROLE_OWNER, ROLE_PM},
+        project_member::{self, ROLE_OWNER},
     },
     error::{ApiError, ApiResult},
     services::audit::{self, AuditEntry},
@@ -29,7 +29,7 @@ use crate::{
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct CreateProjectPayload {
-    #[validate(length(min = 2, max = 6))]
+    #[validate(length(min = 2, max = 20))]
     pub key: String,
     #[validate(length(min = 1, max = 100))]
     pub name: String,
@@ -132,7 +132,7 @@ pub async fn create_project(
     if !is_valid_key(&payload.key) {
         return Err(ApiError::Validation(vec![(
             "key".into(),
-            "项目 key 必须是 2-6 位大写字母".into(),
+            "项目 key 须字母开头，2-20 位字母/数字/减号".into(),
         )]));
     }
 
@@ -168,6 +168,7 @@ pub async fn create_project(
         user_id: Set(user.id),
         role: Set(ROLE_OWNER.to_string()),
         joined_at: Set(now),
+        ..Default::default()
     };
     member_am.insert(&txn).await?;
 
@@ -221,11 +222,11 @@ pub async fn update_project(
 ) -> ApiResult<Json<ProjectView>> {
     validate_payload(&payload)?;
 
-    // 改 status（归档/激活）仅限 owner；其他配置（含 WIP/DoD 模板）允许 owner/pm。
+    // 改 status（归档/激活）：需 project.archive 权限；其它编辑：需 project.edit 权限
     if payload.status.is_some() {
-        ensure_role_in(&state.db, id, &user, &[ROLE_OWNER]).await?;
+        ensure_perm(&state.db, id, &user, "project.archive").await?;
     } else {
-        ensure_role_in(&state.db, id, &user, &[ROLE_OWNER, ROLE_PM]).await?;
+        ensure_perm(&state.db, id, &user, "project.edit").await?;
     }
 
     let row = project::Entity::find_by_id(id)
@@ -335,7 +336,10 @@ pub async fn delete_project(
 // ============ helpers ============
 
 fn is_valid_key(s: &str) -> bool {
-    (2..=6).contains(&s.len()) && s.chars().all(|c| c.is_ascii_uppercase())
+    // 字母开头 + 后续字母/数字/减号，长度 2-20
+    (2..=20).contains(&s.len())
+        && s.starts_with(|c: char| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 pub(crate) fn validate_payload<T: Validate>(p: &T) -> ApiResult<()> {

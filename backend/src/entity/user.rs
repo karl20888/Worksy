@@ -1,6 +1,7 @@
 use chrono::{DateTime, FixedOffset};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "users")]
@@ -27,6 +28,10 @@ pub struct Model {
     pub system_role: String,
 
     pub is_active: bool,
+
+    /// 用户偏好设置（JSONB），键值对自由扩展。
+    #[sea_orm(column_type = "JsonBinary")]
+    pub preferences: JsonValue,
 
     pub last_login_at: Option<DateTime<FixedOffset>>,
 
@@ -63,6 +68,7 @@ pub struct PublicUser {
     pub avatar_url: Option<String>,
     pub system_role: String,
     pub is_active: bool,
+    pub preferences: JsonValue,
 }
 
 impl From<Model> for PublicUser {
@@ -75,6 +81,7 @@ impl From<Model> for PublicUser {
             avatar_url: m.avatar_url,
             system_role: m.system_role,
             is_active: m.is_active,
+            preferences: m.preferences,
         }
     }
 }

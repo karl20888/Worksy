@@ -86,7 +86,7 @@ pub async fn bug_transition(
     audit::log(
         &state.db,
         audit::AuditEntry {
-            org_id: 1,
+            org_id: user.org_id,
             actor_id: user.id,
             action: audit::ACTION_BUG_TRANSITION,
             target_type: audit::TARGET_WORK_ITEM,

@@ -54,7 +54,7 @@ impl FromRequestParts<AppState> for CurrentUser {
             id: user.id,
             username: user.username,
             system_role: user.system_role,
-            org_id: user.org_id,
+            org_id: claims.org_id,
         })
     }
 }

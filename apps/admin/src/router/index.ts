@@ -9,6 +9,7 @@ import AuthLayout from '@/layouts/AuthLayout.vue'
 import DefaultLayout from '@/layouts/DefaultLayout.vue'
 import Login from '@/views/auth/Login.vue'
 import Register from '@/views/auth/Register.vue'
+import AcceptInvite from '@/views/auth/AcceptInvite.vue'
 import Workspace from '@/views/workspace/Index.vue'
 import ProjectList from '@/views/project/ProjectList.vue'
 import WorkItemPage from '@/views/WorkItemPage.vue'
@@ -50,6 +51,8 @@ import ModelConfigs from '@/views/settings/ModelConfigs.vue'
 import SystemSettings from '@/views/settings/SystemSettings.vue'
 import ProfileSettings from '@/views/settings/ProfileSettings.vue'
 import UserManagement from '@/views/admin/UserManagement.vue'
+import RoleManagement from '@/views/admin/RoleManagement.vue'
+import OrganizationSettings from '@/views/admin/OrganizationSettings.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -61,6 +64,12 @@ const routes: RouteRecordRaw[] = [
       { path: 'login', name: 'login', component: Login },
       { path: 'register', name: 'register', component: Register },
     ],
+  },
+  {
+    path: '/accept-invite',
+    name: 'accept-invite',
+    component: AcceptInvite,
+    meta: { public: true },
   },
   {
     path: '/',
@@ -75,6 +84,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'settings/llm-models', name: 'llm-models', component: ModelConfigs, meta: { requiresSuperAdmin: true } },
       { path: 'settings/system', name: 'system-settings', component: SystemSettings, meta: { requiresSuperAdmin: true } },
       { path: 'settings/users', name: 'user-management', component: UserManagement, meta: { requiresSuperAdmin: true } },
+      { path: 'settings/roles', name: 'settings-roles', component: RoleManagement, meta: { requiresSuperAdmin: true } },
+      { path: 'settings/organization', name: 'settings-organization', component: OrganizationSettings },
       {
         path: 'dashboard',
         component: DashboardLayout,
@@ -84,8 +95,8 @@ const routes: RouteRecordRaw[] = [
           { path: 'gantt', name: 'dashboard-gantt', component: BossGantt },
           { path: 'burndown', name: 'dashboard-burndown', component: BurndownView },
           { path: 'velocity', name: 'dashboard-velocity', component: VelocityView },
-          { path: 'audit', name: 'dashboard-audit', component: AuditOverview },
-          { path: 'mail', name: 'dashboard-mail', component: MailQueue },
+          { path: 'audit', name: 'dashboard-audit', component: AuditOverview, meta: { requiresSuperAdmin: true } },
+          { path: 'mail', name: 'dashboard-mail', component: MailQueue, meta: { requiresSuperAdmin: true } },
         ],
       },
       {
@@ -150,21 +161,22 @@ router.beforeEach(async (to) => {
   if (!isPublic && !auth.isAuthenticated) {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
-  if (isPublic && auth.isAuthenticated && to.name !== undefined) {
+  if (isPublic && auth.isAuthenticated && to.name !== undefined && to.name !== 'accept-invite') {
     return { name: 'workspace' }
   }
-  if (to.meta?.requiresSuperAdmin) {
-    // 整页刷新/直链进入时 user 尚未异步恢复：先拉一次 me 再判，避免超管被误弹回工作台
+
+  // 整页刷新后异步恢复 user 和组织信息
+  if (auth.isAuthenticated) {
     if (auth.user === null) {
-      try {
-        await auth.fetchMe()
-      } catch {
-        /* token 失效等场景走下方兜底弹回 */
-      }
+      try { await auth.fetchMe() } catch { /* token 失效走下方兜底 */ }
     }
-    if (auth.user?.system_role !== 'super_admin') {
-      return { name: 'workspace' }
+    if (auth.organizations.length === 0) {
+      try { await auth.fetchOrganizations() } catch { /* 网络异常稍后重试 */ }
     }
+  }
+
+  if (to.meta?.requiresSuperAdmin && auth.user?.system_role !== 'super_admin') {
+    return { name: 'workspace' }
   }
   return true
 })

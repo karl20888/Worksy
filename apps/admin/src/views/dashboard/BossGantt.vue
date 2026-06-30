@@ -21,7 +21,7 @@ import WorksyGantt, {
 const auth = useAuthStore()
 const router = useRouter()
 
-const scope = ref<GanttScope>('org')
+const scope = ref<GanttScope>(auth.isSuperAdmin ? 'org' : 'user')
 const timeRange = ref<'30d' | 'all'>('30d')
 const loading = ref(false)
 const data = ref<GanttResponse | null>(null)
