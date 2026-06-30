@@ -175,6 +175,23 @@ pub async fn create_org(
     // 种子默认角色
     super::auth::seed_org_roles(&state.db, org.id).await?;
 
+    // "仅邀请"策略：自动生成一个邀请码
+    if join_policy == "invite" {
+        let code = uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+        organization_invite::ActiveModel {
+            org_id: Set(org.id),
+            code: Set(code),
+            created_by: Set(user.id),
+            expires_at: Set(None),  // 永不过期
+            max_uses: Set(None),    // 无限使用
+            use_count: Set(0),
+            created_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&state.db)
+        .await?;
+    }
+
     Ok(Json(OrgView {
         id: org.id,
         name: org.name,

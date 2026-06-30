@@ -5,7 +5,6 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   Building2,
   Copy,
-  Plus,
   Trash2,
   UserX,
   Users,
@@ -156,35 +155,24 @@ async function doRemoveMember(m: OrgMember) {
   }
 }
 
-// ── 邀请码管理（仅"仅邀请"策略时显示） ──
+// ── 邀请码（仅"仅邀请"策略时自动生成） ──
 const invites = ref<OrgInvite[]>([])
 const loadingInvites = ref(false)
-const generatingInvite = ref(false)
-const expireDays = ref(30)
 
 async function loadInvites() {
   if (!orgId.value) return
   loadingInvites.value = true
   try {
     invites.value = await listOrgInvites(orgId.value)
+    // 没有邀请码则自动生成一个（永不过期、无限使用）
+    if (invites.value.length === 0) {
+      await createOrgInvite(orgId.value, {})
+      invites.value = await listOrgInvites(orgId.value)
+    }
   } catch {
     invites.value = []
   } finally {
     loadingInvites.value = false
-  }
-}
-
-async function doGenerateInvite() {
-  if (!orgId.value) return
-  generatingInvite.value = true
-  try {
-    await createOrgInvite(orgId.value, { expires_in_days: expireDays.value || undefined })
-    toast.success('邀请码已生成')
-    await loadInvites()
-  } catch {
-    toast.error('生成失败')
-  } finally {
-    generatingInvite.value = false
   }
 }
 
@@ -361,25 +349,9 @@ onMounted(() => {
             <!-- 仅邀请时才显示邀请码管理 -->
             <template v-if="joinPolicy === 'invite'">
               <div class="border-t border-[var(--color-border)] pt-5">
-                <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2 mb-4">
                   <span class="font-semibold text-sm text-[var(--color-text)]">邀请码</span>
-                  <div class="flex items-center gap-2">
-                    <UiInput
-                      v-model.number="expireDays"
-                      type="number"
-                      placeholder="过期天数（0=永不过期）"
-                      class="!w-[160px] text-xs"
-                      :min="0"
-                    />
-                    <UiButton
-                      size="sm"
-                      :loading="generatingInvite"
-                      @click="doGenerateInvite"
-                    >
-                      <Plus :size="14" />
-                      生成邀请码
-                    </UiButton>
-                  </div>
+                  <span class="text-[11px] text-[var(--color-text-faint)]">（自动生成，复制链接发送给团队成员即可加入）</span>
                 </div>
 
                 <div v-if="loadingInvites" class="py-6 text-center text-[var(--color-text-muted)] text-sm">
