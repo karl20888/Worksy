@@ -9,6 +9,7 @@ import AuthLayout from '@/layouts/AuthLayout.vue'
 import DefaultLayout from '@/layouts/DefaultLayout.vue'
 import Login from '@/views/auth/Login.vue'
 import Register from '@/views/auth/Register.vue'
+import AcceptInvite from '@/views/auth/AcceptInvite.vue'
 import Workspace from '@/views/workspace/Index.vue'
 import ProjectList from '@/views/project/ProjectList.vue'
 import WorkItemPage from '@/views/WorkItemPage.vue'
@@ -63,6 +64,12 @@ const routes: RouteRecordRaw[] = [
       { path: 'login', name: 'login', component: Login },
       { path: 'register', name: 'register', component: Register },
     ],
+  },
+  {
+    path: '/accept-invite',
+    name: 'accept-invite',
+    component: AcceptInvite,
+    meta: { public: true },
   },
   {
     path: '/',

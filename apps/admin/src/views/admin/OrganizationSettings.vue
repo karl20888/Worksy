@@ -5,7 +5,6 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   Building2,
   Copy,
-  Trash2,
   UserX,
   Users,
   ArrowLeft,
@@ -29,7 +28,6 @@ import {
   removeOrgMember,
   createOrgInvite,
   listOrgInvites,
-  revokeOrgInvite,
   type OrgMember,
   type OrgInvite,
 } from '@/api/organizations'
@@ -176,24 +174,13 @@ async function loadInvites() {
   }
 }
 
-async function doRevokeInvite(inv: OrgInvite) {
-  if (!orgId.value) return
-  const ok = await confirmDialog({
-    title: '吊销邀请码',
-    message: `确定吊销邀请码「${inv.code}」？已凭此码加入的成员不受影响。`,
-  })
-  if (!ok) return
-  try {
-    await revokeOrgInvite(orgId.value, inv.id)
-    toast.success('邀请码已吊销')
-    await loadInvites()
-  } catch {
-    toast.error('吊销失败')
-  }
-}
+const inviteLink = computed(() => {
+  if (invites.value.length === 0) return ''
+  return `${location.origin}/accept-invite?code=${invites.value[0].code}`
+})
 
 async function copyInviteLink(inv: OrgInvite) {
-  const link = `${window.location.origin}/auth/register?invite=${inv.code}`
+  const link = `${location.origin}/accept-invite?code=${inv.code}`
   try {
     await navigator.clipboard.writeText(link)
     toast.success('邀请链接已复制到剪贴板')
@@ -346,82 +333,41 @@ onMounted(() => {
               />
             </div>
 
-            <!-- 仅邀请时才显示邀请码管理 -->
+            <!-- 仅邀请时才显示邀请链接 -->
             <template v-if="joinPolicy === 'invite'">
               <div class="border-t border-[var(--color-border)] pt-5">
-                <div class="flex items-center gap-2 mb-4">
-                  <span class="font-semibold text-sm text-[var(--color-text)]">邀请码</span>
-                  <span class="text-[11px] text-[var(--color-text-faint)]">（自动生成，复制链接发送给团队成员即可加入）</span>
+                <div class="flex items-center gap-2 mb-3">
+                  <span class="font-semibold text-sm text-[var(--color-text)]">邀请链接</span>
+                  <span class="text-[11px] text-[var(--color-text-faint)]">（复制链接发给团队成员，打开即可加入）</span>
                 </div>
 
                 <div v-if="loadingInvites" class="py-6 text-center text-[var(--color-text-muted)] text-sm">
                   加载中...
                 </div>
 
-                <div v-else-if="invites.length === 0" class="py-6 text-center text-[var(--color-text-muted)] text-sm">
-                  暂无邀请码，点击上方按钮生成
+                <div
+                  v-else-if="invites.length > 0"
+                  class="flex items-center gap-2"
+                >
+                  <code class="flex-1 text-[13px] bg-[var(--color-surface-soft)] px-3 py-2 rounded font-mono break-all select-all">
+                    {{ inviteLink }}
+                  </code>
+                  <UiButton
+                    size="sm"
+                    @click="copyInviteLink(invites[0])"
+                  >
+                    <Copy :size="14" />
+                    复制
+                  </UiButton>
                 </div>
-
-                <table v-else class="w-full text-sm">
-                  <thead>
-                    <tr class="border-b border-[var(--color-border)]">
-                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">邀请码</th>
-                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">使用次数</th>
-                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">过期时间</th>
-                      <th class="text-left py-2 px-2 font-medium text-[var(--color-text-muted)]">创建时间</th>
-                      <th class="text-right py-2 px-2 font-medium text-[var(--color-text-muted)]">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr
-                      v-for="inv in invites"
-                      :key="inv.id"
-                      class="border-b border-[var(--color-border)] hover:bg-[var(--color-surface-soft)] transition-colors"
-                    >
-                      <td class="py-2.5 px-2">
-                        <code class="text-[13px] bg-[var(--color-surface-soft)] px-1.5 py-0.5 rounded font-mono">
-                          {{ inv.code }}
-                        </code>
-                      </td>
-                      <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
-                        {{ inv.use_count }}{{ inv.max_uses ? ` / ${inv.max_uses}` : '' }}
-                      </td>
-                      <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
-                        <span v-if="inv.expires_at">{{ fmtTime(inv.expires_at) }}</span>
-                        <span v-else class="text-[var(--color-text-faint)]">永不过期</span>
-                      </td>
-                      <td class="py-2.5 px-2 text-[var(--color-text-muted)]">
-                        {{ fmtTime(inv.created_at) }}
-                      </td>
-                      <td class="py-2.5 px-2 text-right">
-                        <div class="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            class="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)] transition-colors cursor-pointer"
-                            title="复制邀请链接"
-                            @click="copyInviteLink(inv)"
-                          >
-                            <Copy :size="14" />
-                          </button>
-                          <button
-                            type="button"
-                            class="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-red-50 dark:hover:bg-red-950 transition-colors cursor-pointer"
-                            title="吊销邀请码"
-                            @click="doRevokeInvite(inv)"
-                          >
-                            <Trash2 :size="14" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
               </div>
             </template>
 
             <div class="flex items-center gap-3 pt-2 border-t border-[var(--color-border)]">
               <UiButton
+                variant="primary"
                 :loading="savingInfo"
+                class="cursor-pointer"
                 @click="saveInfo"
               >
                 保存修改
