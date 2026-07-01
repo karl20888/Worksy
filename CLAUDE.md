@@ -264,3 +264,106 @@ Git 增强（iter/12~17，v0.8.0，对标 GitHub/GitLab/Gitee）：
 ## MVP 显式不做
 
 实时多人协作编辑、工作流可配置、自定义字段、SSO/LDAP、钉钉/飞书集成、多租户 UI、移动端 App、报表导出。
+
+## 生产服务器
+
+| 项目 | 详情 |
+|------|------|
+| **IP** | `192.168.110.70` |
+| **SSH 端口** | `22` |
+| **用户名** | `tighnari` |
+| **密码** | `qwer1234` |
+| **Web 地址** | `http://192.168.110.70:8090` |
+| **部署目录** | `~/worksy/` |
+| **日志** | `/tmp/worksy.log` |
+
+服务器环境：Ubuntu 22.04 LTS (GLIBC 2.35)，需用 **musl 静态编译** 解决 GLIBC 版本差异。
+
+### 依赖工具
+
+本地需安装 `sshpass` + `musl-tools`，并添加 Rust musl target：
+
+```bash
+sudo apt-get install -y sshpass musl-tools
+rustup target add x86_64-unknown-linux-musl
+```
+
+### 部署流程（三步走）
+
+部署前需先完成发版流程（在 `release` 分支提交并三分支同步 + 打 tag）。
+
+#### 1. 构建三件套
+
+```bash
+# Backend（musl 静态链接，适配服务器 GLIBC 2.35）
+cd backend
+cargo build --release --target x86_64-unknown-linux-musl
+
+# Admin 前端
+cd apps/admin
+pnpm build
+
+# Excalidraw 画板子应用（依赖很少变动，无改动可跳过）
+cd apps/excalidraw
+pnpm build
+```
+
+#### 2. 上传
+
+```bash
+# 停旧服务
+sshpass -p 'qwer1234' ssh -o StrictHostKeyChecking=no tighnari@192.168.110.70 \
+  'pkill worksy-backend 2>/dev/null; sleep 1'
+
+# 上传二进制（仅 backend 改动时）
+sshpass -p 'qwer1234' scp -o StrictHostKeyChecking=no \
+  backend/target/x86_64-unknown-linux-musl/release/worksy-backend \
+  tighnari@192.168.110.70:~/worksy/
+
+# 上传 admin dist
+sshpass -p 'qwer1234' scp -o StrictHostKeyChecking=no -r \
+  apps/admin/dist/* tighnari@192.168.110.70:~/worksy/admin-dist/
+
+# 上传 excalidraw dist（有改动时）
+sshpass -p 'qwer1234' scp -o StrictHostKeyChecking=no -r \
+  apps/excalidraw/dist/* tighnari@192.168.110.70:~/worksy/excalidraw-dist/
+```
+
+#### 3. 启动 + 验证
+
+```bash
+# 启动
+sshpass -p 'qwer1234' ssh -o StrictHostKeyChecking=no tighnari@192.168.110.70 \
+  'cd ~/worksy && chmod +x worksy-backend && nohup ./worksy-backend > /tmp/worksy.log 2>&1 &'
+
+# 等待启动（约 8-10s），验证
+sleep 10
+curl http://192.168.110.70:8090/api/health
+# 预期: {"service":"worksy-backend","status":"ok"}
+```
+
+### 首次部署注意事项
+
+- 服务器上需提前 `docker compose up -d` 启动 PostgreSQL（端口 5434）
+- 首次需手动创建 `.env`（hook 拦截 `.env` 操作）——内容可参照本地 `.env.example`，关键差异：`STATIC_DIR=./admin-dist`、`EXCALIDRAW_STATIC_DIR=./excalidraw-dist`
+- 首次需注册 boss 超管并通过 SQL 提权：`docker exec worksy-postgres psql -U worksy -d worksy -c "UPDATE users SET system_role = 'super_admin' WHERE username = 'boss'"`
+- 服务器 GLIBC 2.35，**必须用 musl 静态编译**，否则启动报 `GLIBC_2.39 not found`
+
+### 常用运维命令
+
+```bash
+# 看日志
+sshpass -p 'qwer1234' ssh tighnari@192.168.110.70 'tail -30 /tmp/worksy.log'
+
+# 查看服务状态
+sshpass -p 'qwer1234' ssh tighnari@192.168.110.70 'ps aux | grep worksy-backend | grep -v grep'
+
+# 查看 PG 状态
+sshpass -p 'qwer1234' ssh tighnari@192.168.110.70 'docker ps --filter name=worksy-postgres'
+
+# 数据库直连
+sshpass -p 'qwer1234' ssh tighnari@192.168.110.70 'docker exec -it worksy-postgres psql -U worksy -d worksy'
+
+# 重启服务
+sshpass -p 'qwer1234' ssh tighnari@192.168.110.70 'pkill worksy-backend; sleep 2; cd ~/worksy && nohup ./worksy-backend > /tmp/worksy.log 2>&1 &'
+```
