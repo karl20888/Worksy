@@ -50,11 +50,11 @@ function hydrate() {
 
 onMounted(() => {
   hydrate()
-  loadRolesData()
+  if (store.canManage) loadRolesData()
 })
 watch(() => store.current?.id, () => {
   hydrate()
-  loadRolesData()
+  if (store.canManage) loadRolesData()
 })
 
 // ── 基本信息保存 ──

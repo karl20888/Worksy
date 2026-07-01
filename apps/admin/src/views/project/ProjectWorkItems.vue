@@ -237,9 +237,9 @@ function toggle(id: number) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-    <!-- Toolbar -->
-    <div class="flex gap-2 flex-wrap items-center">
+  <div class="h-full flex flex-col gap-3">
+    <!-- Toolbar（固定在顶部，不随表格滚动） -->
+    <div class="flex gap-2 flex-wrap items-center shrink-0">
       <div class="relative w-[220px]">
         <Search :size="14" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-text-faint)]" />
         <input
@@ -281,9 +281,9 @@ function toggle(id: number) {
     </div>
 
     <!-- 表格 -->
-    <div class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
+    <div class="flex-1 min-h-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-auto">
       <table class="w-full text-sm border-collapse">
-        <thead class="bg-[var(--color-surface-soft)]">
+        <thead class="bg-[var(--color-surface-soft)] sticky top-0 z-10">
           <tr class="text-left text-[12px] font-semibold text-[var(--color-text-muted)]">
             <th class="px-3 py-2.5 w-[140px]">编号</th>
             <th class="px-3 py-2.5 w-[70px]">类型</th>

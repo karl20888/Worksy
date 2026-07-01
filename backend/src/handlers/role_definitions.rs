@@ -47,12 +47,12 @@ impl From<role_definition::Model> for RoleDefinitionOut {
 }
 
 /// GET /api/admin/role-definitions
+/// 任何已登录用户均可读取角色定义模板（项目 owner/pm 配置角色覆盖时需要），
+/// 仅 CUD 操作限制 super_admin。
 pub async fn list_role_definitions(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> Result<Json<Vec<RoleDefinitionOut>>, ApiError> {
-    ensure_admin(&user)?;
-
     let rows = RdEntity::find()
         .filter(role_definition::Column::OrgId.eq(user.org_id))
         .filter(role_definition::Column::DeletedAt.is_null())

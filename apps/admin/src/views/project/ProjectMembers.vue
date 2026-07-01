@@ -55,8 +55,9 @@ async function loadRoleData() {
   }
 }
 
-loadRoleData()
-watch(() => store.current?.id, () => loadRoleData())
+// 仅 owner/pm 需要动态角色定义（添加成员/角色切换）；普通成员用 ROLE_LABELS 硬编码即可
+if (store.canManage) loadRoleData()
+watch(() => store.current?.id, () => { if (store.canManage) loadRoleData() })
 
 /** 根据 role_definition_id 查找角色定义名称 */
 function roleDefName(roleDefId: number | null | undefined): string | null {

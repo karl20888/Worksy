@@ -68,16 +68,18 @@ pub async fn overview(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> ApiResult<Json<OverviewResponse>> {
-    // 普通用户：只看自己加入的项目；super_admin：看所有活跃项目
+    // 按当前组织范围看该项目（super_admin 也受组织 scoping）
     let projects: Vec<project::Model> = if user.is_super_admin() {
         project::Entity::find()
             .filter(project::Column::DeletedAt.is_null())
+            .filter(project::Column::OrgId.eq(user.org_id))
             .order_by_desc(project::Column::UpdatedAt)
             .all(&state.db)
             .await?
     } else {
         project::Entity::find()
             .filter(project::Column::DeletedAt.is_null())
+            .filter(project::Column::OrgId.eq(user.org_id))
             .join(JoinType::InnerJoin, project::Relation::Members.def())
             .filter(project_member::Column::UserId.eq(user.id))
             .order_by_desc(project::Column::UpdatedAt)
