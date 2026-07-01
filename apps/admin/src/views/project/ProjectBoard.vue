@@ -177,11 +177,11 @@ function assigneeLabel(id: number | null) {
     </div>
 
     <!-- 4 列看板 -->
-    <div class="grid grid-cols-4 gap-3.5 flex-1">
+    <div class="grid grid-cols-4 gap-3.5 flex-1 min-h-0">
       <div
         v-for="status in STATUS_ORDER"
         :key="status"
-        class="flex flex-col min-h-[50vh] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-soft)]"
+        class="flex flex-col min-h-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-soft)]"
         :style="{ '--col-accent': STATUS_META[status].color }"
       >
         <div
@@ -229,7 +229,7 @@ function assigneeLabel(id: number | null) {
           item-key="id"
           :animation="180"
           ghost-class="board-ghost"
-          class="flex-1 flex flex-col gap-2 p-2.5 overflow-y-auto min-h-[40vh]"
+          class="flex-1 flex flex-col gap-2 p-2.5 overflow-y-auto min-h-0"
           @change="(e: DragEvent) => onColumnChange(status, e)"
         >
           <template #item="{ element }">
