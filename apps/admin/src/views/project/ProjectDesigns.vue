@@ -163,6 +163,7 @@ async function onDelete(d: DesignListItem, ev: MouseEvent) {
         </div>
       </div>
     </div>
+    </div>
 
     <DesignDialog
       v-model="showDialog"

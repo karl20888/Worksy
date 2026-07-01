@@ -163,6 +163,7 @@ async function onDelete(d: DrawingListItem, ev: MouseEvent) {
         </div>
       </div>
     </div>
+    </div>
 
     <DrawingDialog
       v-model="showDialog"
