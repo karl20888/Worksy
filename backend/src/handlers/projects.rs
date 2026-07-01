@@ -92,6 +92,7 @@ pub async fn list_projects(
 ) -> ApiResult<Json<Vec<ProjectView>>> {
     let mut query = project::Entity::find()
         .filter(project::Column::DeletedAt.is_null())
+        .filter(project::Column::OrgId.eq(user.org_id))
         .order_by_desc(project::Column::UpdatedAt);
 
     // 非 super_admin：仅看自己加入的项目
@@ -156,6 +157,9 @@ pub async fn create_project(
         status: Set(STATUS_ACTIVE.to_string()),
         owner_id: Set(user.id),
         next_work_item_seq: Set(1),
+        next_test_case_seq: Set(1),
+        next_drawing_seq: Set(1),
+        next_design_seq: Set(1),
         created_at: Set(now),
         updated_at: Set(now),
         deleted_at: Set(None),
@@ -207,6 +211,7 @@ pub async fn get_project(
 ) -> ApiResult<Json<ProjectView>> {
     let row = project::Entity::find_by_id(id)
         .filter(project::Column::DeletedAt.is_null())
+        .filter(project::Column::OrgId.eq(user.org_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("项目"))?;
@@ -231,6 +236,7 @@ pub async fn update_project(
 
     let row = project::Entity::find_by_id(id)
         .filter(project::Column::DeletedAt.is_null())
+        .filter(project::Column::OrgId.eq(user.org_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("项目"))?;
@@ -304,6 +310,7 @@ pub async fn delete_project(
 
     let row = project::Entity::find_by_id(id)
         .filter(project::Column::DeletedAt.is_null())
+        .filter(project::Column::OrgId.eq(user.org_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound("项目"))?;

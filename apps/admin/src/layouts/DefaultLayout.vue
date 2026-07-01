@@ -121,6 +121,23 @@ watch(orgMenuOpen, (open) => {
   }
 })
 
+async function onSwitchOrg(orgId: number) {
+  if (orgId === auth.currentOrgId) {
+    orgMenuOpen.value = false
+    return
+  }
+  try {
+    await auth.switchOrg(orgId)
+  } catch {
+    // switchOrg 内部已通过 axios interceptor 弹出错误提示，此处仅阻止后续导航
+    orgMenuOpen.value = false
+    return
+  }
+  orgMenuOpen.value = false
+  // 切到项目列表，让所有视图用新 token 重新拉数据
+  router.push('/projects')
+}
+
 function isFormElement(el: EventTarget | null): boolean {
   const tag = (el as HTMLElement | null)?.tagName?.toLowerCase()
   return tag === 'input' || tag === 'textarea' || tag === 'select'
@@ -213,7 +230,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
                 class="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm cursor-pointer transition-colors
                        hover:bg-[var(--color-surface-soft)]"
                 :class="org.id === auth.currentOrgId ? 'text-[var(--color-primary)] font-semibold' : 'text-[var(--color-text)]'"
-                @click="auth.switchOrg(org.id); orgMenuOpen = false"
+                @click="onSwitchOrg(org.id)"
               >
                 <Building2 :size="14" />
                 <span class="flex-1 text-left truncate">{{ org.name }}</span>
@@ -424,7 +441,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
       <main class="flex-1 min-w-0 overflow-y-auto bg-[var(--color-bg)] p-6">
         <router-view v-slot="{ Component }">
           <transition name="fade-up" mode="out-in">
-            <component :is="Component" />
+            <component :is="Component" :key="`${route.fullPath}::${auth.currentOrgId}`" />
           </transition>
         </router-view>
       </main>
