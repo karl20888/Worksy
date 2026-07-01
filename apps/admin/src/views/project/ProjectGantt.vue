@@ -113,8 +113,8 @@ const iterationOptions = computed<SelectOption[]>(() =>
 </script>
 
 <template>
-  <div class="flex flex-col gap-2.5">
-    <div class="flex items-center justify-between">
+  <div class="h-full flex flex-col gap-2.5">
+    <div class="shrink-0 flex items-center justify-between">
       <div class="w-[240px]">
         <UiSelect
           :model-value="store.selectedIterationId"
@@ -147,17 +147,19 @@ const iterationOptions = computed<SelectOption[]>(() =>
       </div>
     </div>
 
-    <EmptyArt
-      v-if="data && totalCount === 0"
-      type="box"
-      title="本项目里还没有设置起止日期的工作项"
-    />
-    <WorksyGantt
-      v-else
-      :groups="groups"
-      :time-start="timeStart"
-      :time-end="timeEnd"
-      @bar-click="onBarClick"
-    />
+    <div class="flex-1 min-h-0">
+      <EmptyArt
+        v-if="data && totalCount === 0"
+        type="box"
+        title="本项目里还没有设置起止日期的工作项"
+      />
+      <WorksyGantt
+        v-else
+        :groups="groups"
+        :time-start="timeStart"
+        :time-end="timeEnd"
+        @bar-click="onBarClick"
+      />
+    </div>
   </div>
 </template>

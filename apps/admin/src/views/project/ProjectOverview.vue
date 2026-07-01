@@ -172,9 +172,9 @@ const canManage = computed(() => store.canManage)
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div class="h-full flex flex-col gap-4">
     <!-- ============ 紧凑统计条 ============ -->
-    <div class="grid grid-cols-1 lg:grid-cols-[1fr_1.4fr_1.2fr_1.4fr] gap-3">
+    <div class="shrink-0 grid grid-cols-1 lg:grid-cols-[1fr_1.4fr_1.2fr_1.4fr] gap-3">
       <!-- 整体进度 -->
       <div class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5">
         <div class="flex items-center justify-between mb-1.5">
@@ -266,7 +266,7 @@ const canManage = computed(() => store.canManage)
     </div>
 
     <!-- ============ 需求视角 ============ -->
-    <div class="flex items-center justify-between mt-1">
+    <div class="shrink-0 flex items-center justify-between mt-1">
       <div class="flex items-baseline gap-2">
         <h3 class="m-0 text-base font-bold text-[var(--color-text)]">需求视角</h3>
         <span class="text-xs text-[var(--color-text-faint)]">
@@ -279,21 +279,22 @@ const canManage = computed(() => store.canManage)
       </UiButton>
     </div>
 
-    <div
-      v-if="loading && items.length === 0"
-      class="inline-flex items-center gap-1.5 text-sm text-[var(--color-text-muted)] py-10 justify-center"
-    >
-      <Loader2 :size="14" class="animate-spin" />加载中…
-    </div>
-    <div
-      v-else-if="requirementGroups.length === 0"
-      class="text-center py-10 text-[var(--color-text-faint)] rounded-lg border border-dashed border-[var(--color-border)]"
-    >
-      还没有需求，<span v-if="canManage">点右上「新建迭代」开始拆吧</span>
-      <span v-else>等团队建好迭代再开始</span>
-    </div>
+    <div class="flex-1 min-h-0 overflow-y-auto">
+      <div
+        v-if="loading && items.length === 0"
+        class="inline-flex items-center gap-1.5 text-sm text-[var(--color-text-muted)] py-10 justify-center"
+      >
+        <Loader2 :size="14" class="animate-spin" />加载中…
+      </div>
+      <div
+        v-else-if="requirementGroups.length === 0"
+        class="text-center py-10 text-[var(--color-text-faint)] rounded-lg border border-dashed border-[var(--color-border)]"
+      >
+        还没有需求，<span v-if="canManage">点右上「新建迭代」开始拆吧</span>
+        <span v-else>等团队建好迭代再开始</span>
+      </div>
 
-    <div v-else class="flex flex-col gap-5">
+      <div v-else class="flex flex-col gap-5">
       <div
         v-for="g in requirementGroups"
         :key="g.iteration?.id ?? 0"
@@ -387,6 +388,7 @@ const canManage = computed(() => store.canManage)
           </div>
         </div>
       </div>
+    </div>
     </div>
 
     <WorkItemDialog

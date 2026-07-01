@@ -81,8 +81,8 @@ async function onDelete(d: DesignListItem, ev: MouseEvent) {
 </script>
 
 <template>
-  <div class="p-6 space-y-4">
-    <div class="flex items-center gap-2">
+  <div class="h-full flex flex-col gap-4 p-6">
+    <div class="shrink-0 flex items-center gap-2">
       <UiInput
         v-model="keyword"
         placeholder="搜索设计标题..."
@@ -98,19 +98,20 @@ async function onDelete(d: DesignListItem, ev: MouseEvent) {
       </UiButton>
     </div>
 
-    <div
-      v-if="loading && list.length === 0"
-      class="p-12 text-center text-[var(--color-text-faint)]"
-    >
-      <Loader2 class="inline-block animate-spin mr-1" :size="16" /> 加载中…
-    </div>
-    <div
-      v-else-if="list.length === 0"
-      class="p-12 text-center text-[var(--color-text-faint)] border border-dashed border-[var(--color-border)] rounded-lg bg-[var(--color-surface-soft)]"
-    >
-      暂无设计,点击右上角新建
-    </div>
-    <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
+    <div class="flex-1 min-h-0 overflow-auto">
+      <div
+        v-if="loading && list.length === 0"
+        class="p-12 text-center text-[var(--color-text-faint)]"
+      >
+        <Loader2 class="inline-block animate-spin mr-1" :size="16" /> 加载中…
+      </div>
+      <div
+        v-else-if="list.length === 0"
+        class="p-12 text-center text-[var(--color-text-faint)] border border-dashed border-[var(--color-border)] rounded-lg bg-[var(--color-surface-soft)]"
+      >
+        暂无设计,点击右上角新建
+      </div>
+      <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
       <div
         v-for="d in list"
         :key="d.id"

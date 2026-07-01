@@ -168,8 +168,8 @@ const dialogTitle = computed(() => (editingId.value == null ? '新建迭代' : '
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-    <div class="flex justify-between items-center">
+  <div class="h-full flex flex-col gap-3">
+    <div class="shrink-0 flex justify-between items-center">
       <h3 class="m-0 text-lg font-bold text-[var(--color-text)]">迭代</h3>
       <UiButton v-if="store.canManage" variant="primary" @click="openCreate">
         <Plus :size="14" />
@@ -177,14 +177,15 @@ const dialogTitle = computed(() => (editingId.value == null ? '新建迭代' : '
       </UiButton>
     </div>
 
-    <EmptyArt v-if="store.iterations.length === 0" type="box" title="还没有迭代" />
+    <div class="flex-1 min-h-0 overflow-auto">
+      <EmptyArt v-if="store.iterations.length === 0" type="box" title="还没有迭代" />
 
-    <div
-      v-else
-      class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden"
-    >
-      <table class="w-full text-sm border-collapse">
-        <thead class="bg-[var(--color-surface-soft)]">
+      <div
+        v-else
+        class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]"
+      >
+        <table class="w-full text-sm border-collapse">
+          <thead class="bg-[var(--color-surface-soft)] sticky top-0 z-10">
           <tr class="text-left text-[12px] font-semibold text-[var(--color-text-muted)]">
             <th class="px-3 py-2.5">名称</th>
             <th class="px-3 py-2.5">目标</th>
@@ -273,6 +274,7 @@ const dialogTitle = computed(() => (editingId.value == null ? '新建迭代' : '
           </tr>
         </tbody>
       </table>
+    </div>
     </div>
 
     <UiDialog v-model:open="dialogOpen" :title="dialogTitle" :width="500">

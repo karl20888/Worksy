@@ -121,8 +121,8 @@ async function onSubmit() {
 </script>
 
 <template>
-  <div class="p-6 space-y-4">
-    <div class="flex items-center gap-2">
+  <div class="h-full flex flex-col gap-4 p-6">
+    <div class="shrink-0 flex items-center gap-2">
       <h2 class="text-lg font-semibold text-[var(--color-text)]">代码仓库</h2>
       <div class="flex-1" />
       <UiButton variant="secondary" size="sm" :loading="loading" @click="refresh">
@@ -136,20 +136,21 @@ async function onSubmit() {
       </UiButton>
     </div>
 
-    <div v-if="loading && list.length === 0" class="p-12 text-center text-[var(--color-text-faint)]">
-      <Loader2 class="inline-block animate-spin mr-1" :size="16" /> 加载中…
-    </div>
-    <div
-      v-else-if="list.length === 0"
-      class="p-12 text-center text-[var(--color-text-faint)] border border-dashed border-[var(--color-border)] rounded-lg bg-[var(--color-surface-soft)]"
-    >
-      <p>暂无仓库。</p>
-      <p v-if="canWrite" class="mt-1">
-        点击右上角「新建仓库」创建，或用 git 客户端 clone/push 既有仓库。
-      </p>
-      <p v-else class="mt-1">请联系项目 Owner / PM / 开发创建仓库。</p>
-    </div>
-    <div v-else class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+    <div class="flex-1 min-h-0 overflow-auto">
+      <div v-if="loading && list.length === 0" class="p-12 text-center text-[var(--color-text-faint)]">
+        <Loader2 class="inline-block animate-spin mr-1" :size="16" /> 加载中…
+      </div>
+      <div
+        v-else-if="list.length === 0"
+        class="p-12 text-center text-[var(--color-text-faint)] border border-dashed border-[var(--color-border)] rounded-lg bg-[var(--color-surface-soft)]"
+      >
+        <p>暂无仓库。</p>
+        <p v-if="canWrite" class="mt-1">
+          点击右上角「新建仓库」创建，或用 git 客户端 clone/push 既有仓库。
+        </p>
+        <p v-else class="mt-1">请联系项目 Owner / PM / 开发创建仓库。</p>
+      </div>
+      <div v-else class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
       <div
         v-for="r in list"
         :key="r.id"
@@ -182,6 +183,7 @@ async function onSubmit() {
           空仓库
         </div>
       </div>
+    </div>
     </div>
 
     <UiDialog v-model:open="dialogOpen" title="新建仓库">

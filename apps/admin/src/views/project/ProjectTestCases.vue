@@ -114,9 +114,9 @@ function onNew() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div class="h-full flex flex-col gap-3">
     <!-- 筛选 + 工具栏 -->
-    <div class="flex flex-wrap gap-2 items-center px-3 py-2 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)]">
+    <div class="flex flex-wrap gap-2 items-center px-3 py-2 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] shrink-0">
       <div class="relative w-52">
         <Search :size="14" class="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
         <input
@@ -153,7 +153,7 @@ function onNew() {
     </div>
 
     <!-- Story 树 -->
-    <div class="rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] overflow-hidden">
+    <div class="flex-1 min-h-0 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] overflow-auto">
       <div v-if="loading && list.length === 0" class="text-center py-6 text-sm text-[var(--color-text-muted)]">
         加载中…
       </div>

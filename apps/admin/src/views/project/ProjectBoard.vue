@@ -155,9 +155,9 @@ function assigneeLabel(id: number | null) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 min-h-[60vh]">
+  <div class="h-full flex flex-col gap-3">
     <!-- Toolbar -->
-    <div class="flex justify-between items-center">
+    <div class="flex justify-between items-center shrink-0">
       <div class="w-[260px]">
         <UiSelect v-model="iterationValue" :options="iterationOptions" placeholder="未排迭代 / 全部" clearable />
       </div>

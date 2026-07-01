@@ -202,8 +202,8 @@ function memberRoleDefId(userId: number): number | undefined {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-    <div class="flex justify-between items-center">
+  <div class="h-full flex flex-col gap-3">
+    <div class="shrink-0 flex justify-between items-center">
       <h3 class="m-0 text-lg font-bold text-[var(--color-text)]">成员</h3>
       <UiButton v-if="store.canManage" variant="primary" @click="openDialog">
         <Plus :size="14" />
@@ -211,9 +211,9 @@ function memberRoleDefId(userId: number): number | undefined {
       </UiButton>
     </div>
 
-    <div class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
+    <div class="flex-1 min-h-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-auto">
       <table class="w-full text-sm border-collapse">
-        <thead class="bg-[var(--color-surface-soft)]">
+        <thead class="bg-[var(--color-surface-soft)] sticky top-0 z-10">
           <tr class="text-left text-[12px] font-semibold text-[var(--color-text-muted)]">
             <th class="px-3 py-2.5">成员</th>
             <th class="px-3 py-2.5 w-[180px]">角色</th>
