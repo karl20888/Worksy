@@ -177,7 +177,7 @@ function assigneeLabel(id: number | null) {
     </div>
 
     <!-- 4 列看板 -->
-    <div class="grid grid-cols-4 gap-3.5 flex-1 min-h-0">
+    <div class="grid grid-cols-4 gap-3.5 flex-1 min-h-0" style="grid-template-rows: 1fr">
       <div
         v-for="status in STATUS_ORDER"
         :key="status"
