@@ -187,6 +187,33 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/ai/design-config", get(handlers::ai_proxy::design_config))
         .route("/ai/llm-proxy/*rest", post(handlers::ai_proxy::llm_proxy))
+        // AI 对话聊天
+        .route(
+            "/ai-chat/conversations",
+            get(handlers::ai_chat::list_conversations).post(handlers::ai_chat::create_conversation),
+        )
+        .route(
+            "/ai-chat/conversations/:id",
+            get(handlers::ai_chat::get_conversation)
+                .patch(handlers::ai_chat::update_conversation)
+                .delete(handlers::ai_chat::delete_conversation),
+        )
+        .route(
+            "/ai-chat/conversations/:id/stream",
+            post(handlers::ai_chat::chat_stream),
+        )
+        .route(
+            "/ai-chat/conversations/:id/image",
+            post(handlers::ai_chat::generate_image),
+        )
+        .route(
+            "/ai-chat/conversations/:id/video",
+            post(handlers::ai_chat::create_video),
+        )
+        .route(
+            "/ai-chat/videos/:video_id/status",
+            get(handlers::ai_chat::poll_video),
+        )
         // admin: 用户管理（super_admin）
         .route(
             "/admin/users",

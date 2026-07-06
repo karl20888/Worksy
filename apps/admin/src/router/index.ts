@@ -53,6 +53,7 @@ import ProfileSettings from '@/views/settings/ProfileSettings.vue'
 import UserManagement from '@/views/admin/UserManagement.vue'
 import RoleManagement from '@/views/admin/RoleManagement.vue'
 import OrganizationSettings from '@/views/admin/OrganizationSettings.vue'
+import AiChat from '@/views/ai-chat/AiChat.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -86,6 +87,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'settings/users', name: 'user-management', component: UserManagement, meta: { requiresSuperAdmin: true } },
       { path: 'settings/roles', name: 'settings-roles', component: RoleManagement, meta: { requiresSuperAdmin: true } },
       { path: 'settings/organization', name: 'settings-organization', component: OrganizationSettings },
+      { path: 'chat', name: 'ai-chat', component: AiChat },
       {
         path: 'dashboard',
         component: DashboardLayout,

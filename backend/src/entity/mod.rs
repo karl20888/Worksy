@@ -1,3 +1,5 @@
+pub mod ai_conversation;
+pub mod ai_message;
 pub mod attachment;
 pub mod audit_log;
 pub mod branch_protection_rule;

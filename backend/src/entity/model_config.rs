@@ -41,11 +41,17 @@ pub const TASK_WORK_ITEM_DRAFT: &str = "work_item_draft";
 pub const TASK_WORK_ITEM_BREAKDOWN: &str = "work_item_breakdown";
 pub const TASK_PR_SUMMARY: &str = "pr_summary";
 pub const TASK_DESIGN_ASSIST: &str = "design_assist";
+pub const TASK_AI_CHAT: &str = "ai_chat";
+pub const TASK_AI_IMAGE: &str = "ai_image";
+pub const TASK_AI_VIDEO: &str = "ai_video";
 pub const ALL_TASK_TYPES: &[&str] = &[
     TASK_WORK_ITEM_DRAFT,
     TASK_WORK_ITEM_BREAKDOWN,
     TASK_PR_SUMMARY,
     TASK_DESIGN_ASSIST,
+    TASK_AI_CHAT,
+    TASK_AI_IMAGE,
+    TASK_AI_VIDEO,
 ];
 
 pub fn is_valid_task_type(t: &str) -> bool {
@@ -60,6 +66,9 @@ mod tests {
     fn task_type_validation() {
         assert!(is_valid_task_type("work_item_draft"));
         assert!(is_valid_task_type("design_assist"));
+        assert!(is_valid_task_type("ai_chat"));
+        assert!(is_valid_task_type("ai_image"));
+        assert!(is_valid_task_type("ai_video"));
         assert!(!is_valid_task_type("unknown"));
     }
 }

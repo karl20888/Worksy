@@ -6,9 +6,10 @@ use std::path::Path;
 
 use crate::{
     entity::{
-        attachment, audit_log, comment, document, document_revision, iteration, llm_provider,
-        model_config, notification, organization, organization_member, outbound_email, project,
-        project_member, role_definition, system_setting, user, work_item, work_item_link,
+        ai_conversation, ai_message, attachment, audit_log, comment, document, document_revision,
+        iteration, llm_provider, model_config, notification, organization, organization_member,
+        outbound_email, project, project_member, role_definition, system_setting, user, work_item,
+        work_item_link,
     },
     utils::time,
 };
@@ -36,6 +37,8 @@ pub async fn ensure_schema(db: &DatabaseConnection) -> anyhow::Result<()> {
         schema.create_table_from_entity(work_item_link::Entity),
         schema.create_table_from_entity(llm_provider::Entity),
         schema.create_table_from_entity(model_config::Entity),
+        schema.create_table_from_entity(ai_conversation::Entity),
+        schema.create_table_from_entity(ai_message::Entity),
         schema.create_table_from_entity(system_setting::Entity),
     ];
 
@@ -603,6 +606,14 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         // 重建某 source 的引用集合（先删后插用）
         "CREATE INDEX IF NOT EXISTS entity_refs_source_idx ON entity_references(source_type, source_id) WHERE deleted_at IS NULL",
         "CREATE INDEX IF NOT EXISTS entity_refs_project_idx ON entity_references(project_id) WHERE deleted_at IS NULL",
+        // ——————————————————————————————
+        // iter/21：AI 对话（ai_conversations + ai_messages）
+        // 基础表由 create_table_from_entity 创建，迁移只补 FK + 索引
+        // ——————————————————————————————
+        "CREATE INDEX IF NOT EXISTS ai_convs_user_idx ON ai_conversations(user_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS ai_convs_org_idx ON ai_conversations(org_id) WHERE deleted_at IS NULL",
+        "CREATE INDEX IF NOT EXISTS ai_msgs_conv_idx ON ai_messages(conversation_id)",
+        "CREATE INDEX IF NOT EXISTS ai_msgs_org_idx ON ai_messages(org_id)",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {
@@ -727,6 +738,74 @@ pub async fn seed_organization_members(db: &DatabaseConnection) -> anyhow::Resul
         "已为 {} 位用户创建 organization_members 记录",
         users.len()
     );
+    Ok(())
+}
+
+/// 种子 AI 供应商（Agnes AI）+ 三个模型配置槽位（ai_chat / ai_image / ai_video）。
+/// 仅在组织内尚无任何供应商时插入，幂等。
+pub async fn seed_ai_providers(db: &DatabaseConnection) -> anyhow::Result<()> {
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
+
+    let org_id: i64 = 1;
+    let now = time::now();
+
+    // 已有供应商则跳过
+    let count = llm_provider::Entity::find()
+        .filter(llm_provider::Column::OrgId.eq(org_id))
+        .filter(llm_provider::Column::DeletedAt.is_null())
+        .count(db)
+        .await?;
+    if count > 0 {
+        tracing::info!("已有 {} 个 LLM 供应商，跳过 AI 种子", count);
+        return Ok(());
+    }
+
+    // ——— 插入 Agnes AI 供应商（api_key 为占位符，部署后请在管理后台「系统设置 → LLM 供应商」改为真实 key）———
+    let provider = llm_provider::ActiveModel {
+        org_id: Set(org_id),
+        name: Set("Agnes AI".to_string()),
+        base_url: Set("https://apihub.agnes-ai.com/v1".to_string()),
+        api_key: Set("sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".to_string()),
+        protocol: Set("openai".to_string()),
+        preferred_model: Set(Some("agnes-2.0-flash".to_string())),
+        is_active: Set(true),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    };
+    let prov = provider.insert(db).await?;
+    let provider_id = prov.id;
+    tracing::info!(
+        "已种子 Agnes AI 供应商 (id={}, base_url=https://apihub.agnes-ai.com/v1)",
+        provider_id
+    );
+
+    // ——— 插入 3 个模型配置 ———
+    let configs: Vec<(&str, &str, f32, Option<i32>)> = vec![
+        ("ai_chat", "agnes-2.0-flash", 0.7, Some(4096)),
+        ("ai_image", "agnes-image-2.1-flash", 0.0, None),
+        ("ai_video", "agnes-video-v2.0", 0.0, None),
+    ];
+
+    for (task_type, model_name, temperature, max_tokens) in configs {
+        let cfg = model_config::ActiveModel {
+            org_id: Set(org_id),
+            task_type: Set(task_type.to_string()),
+            provider_id: Set(provider_id),
+            model_name: Set(model_name.to_string()),
+            temperature: Set(temperature),
+            max_tokens: Set(max_tokens),
+            is_active: Set(true),
+            created_at: Set(now),
+            updated_at: Set(now),
+            deleted_at: Set(None),
+            ..Default::default()
+        };
+        cfg.insert(db).await?;
+        tracing::info!("已种子模型配置 task_type={} model={}", task_type, model_name);
+    }
+
     Ok(())
 }
 

@@ -185,7 +185,7 @@ function assigneeLabel(id: number | null) {
         :style="{ '--col-accent': STATUS_META[status].color }"
       >
         <div
-          class="flex items-center gap-2 px-3.5 py-3 border-b border-[var(--color-border)] font-semibold"
+          class="shrink-0 flex items-center gap-2 px-3.5 py-3 border-b border-[var(--color-border)] font-semibold"
           :class="columnOverLimit(status) && 'bg-[var(--color-danger-soft)]'"
         >
           <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ background: STATUS_META[status].color }" />
@@ -234,7 +234,7 @@ function assigneeLabel(id: number | null) {
         >
           <template #item="{ element }">
             <div
-              class="group relative overflow-hidden rounded-[10px] pl-4 pr-3 py-3 border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-[var(--shadow)]"
+              class="shrink-0 group relative overflow-hidden rounded-[10px] pl-4 pr-3 py-3 border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[var(--shadow-sm)] cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-[var(--shadow)]"
               :style="{
                 '--prio-color': PRIORITY_META[(element as WorkItem).priority].color,
                 borderColor: 'var(--color-border)',

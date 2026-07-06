@@ -22,6 +22,8 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:18090',
         changeOrigin: true,
+        proxyTimeout: 120000,
+        timeout: 120000,
       },
       '/excalidraw': {
         target: 'http://localhost:5274',

@@ -39,6 +39,21 @@ const TASK_SLOTS: SlotMeta[] = [
     title: '设计 AI 助手',
     desc: 'OpenPencil 设计画布「AI 助手」：对话式生成/修改高保真 UI（经 Worksy LLM 代理，真实 key 不出后端）',
   },
+  {
+    key: 'ai_chat',
+    title: 'AI 聊天',
+    desc: 'AI 对话页「文本聊天」智能体：多轮对话，SSE 流式回复（Agnes 2.0 Flash）',
+  },
+  {
+    key: 'ai_image',
+    title: 'AI 图片生成',
+    desc: 'AI 对话页「图片生成」智能体：文生图 / 图生图，同步返回图片 URL（Agnes Image 2.1 Flash）',
+  },
+  {
+    key: 'ai_video',
+    title: 'AI 视频生成',
+    desc: 'AI 对话页「视频生成」智能体：文生视频 / 图生视频，异步创建 + 轮询（Agnes Video V2.0）',
+  },
 ]
 
 interface SlotDraft {

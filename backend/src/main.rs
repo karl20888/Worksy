@@ -34,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
     bootstrap::seed_initial(&db).await?;
     bootstrap::seed_default_roles(&db).await?;
     bootstrap::seed_organization_members(&db).await?;
+    bootstrap::seed_ai_providers(&db).await?;
     bootstrap::ensure_upload_dir(&config.upload_dir)?;
     // 给所有仓库回填分支保护 pre-receive 钩子（老库平滑升级，幂等）
     match worksy_backend::services::git_protection::ensure_all(&db).await {

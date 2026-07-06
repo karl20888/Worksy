@@ -10,6 +10,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   LogOut,
+  MessageSquare,
   Search,
   KeyRound,
   Settings,
@@ -62,6 +63,7 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
+  { path: '/chat',     label: 'AI 对话', icon: MessageSquare,     desc: '聊天·生图·视频' },
   { path: '/',          label: '工作台',  icon: Home,             desc: '我的一天' },
   { path: '/projects',  label: '项目',    icon: FolderKanban,     desc: '看板/迭代/文档' },
   { path: '/dashboard', label: '驾驶舱',  icon: LayoutDashboard,  desc: '甘特·燃尽·趋势' },

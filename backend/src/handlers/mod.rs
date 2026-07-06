@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod admin_users;
 pub mod ai;
+pub mod ai_chat;
 pub mod ai_proxy;
 pub mod attachments;
 pub mod audit;

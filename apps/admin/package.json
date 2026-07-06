@@ -41,6 +41,7 @@
     "dayjs": "^1.11.20",
     "highlight.js": "^11.11.1",
     "lucide-vue-next": "^0.543.0",
+    "markdown-it": "^14.3.0",
     "pinia": "^2.2.4",
     "reka-ui": "^2.9.7",
     "tailwind-merge": "^3.6.0",
@@ -52,7 +53,9 @@
     "vuedraggable": "^4.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.61.1",
     "@tailwindcss/vite": "^4.3.0",
+    "@types/markdown-it": "^14.1.2",
     "@types/node": "^22.7.5",
     "@vitejs/plugin-vue": "^5.1.4",
     "@vue/tsconfig": "^0.5.1",

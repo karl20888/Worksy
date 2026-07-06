@@ -27,8 +27,11 @@ pub const KEY_AI_RATE_LIMIT_PER_MINUTE: &str = "ai_rate_limit_per_minute";
 /// 注册开关：false 时 /auth/register 拒绝新注册（超管仍可经 /admin/users 建用户）；未设置 = 开。
 pub const KEY_REGISTRATION_ENABLED: &str = "registration_enabled";
 
+/// AI 对话头像 URL：为空时前端显示默认 Worksy 品牌样式。
+pub const KEY_AI_AVATAR_URL: &str = "ai_avatar_url";
+
 /// 允许通过管理接口读写的 key 白名单。
-pub const ALLOWED_KEYS: &[&str] = &[KEY_AI_RATE_LIMIT_PER_MINUTE, KEY_REGISTRATION_ENABLED];
+pub const ALLOWED_KEYS: &[&str] = &[KEY_AI_RATE_LIMIT_PER_MINUTE, KEY_REGISTRATION_ENABLED, KEY_AI_AVATAR_URL];
 
 pub fn is_allowed_key(k: &str) -> bool {
     ALLOWED_KEYS.contains(&k)

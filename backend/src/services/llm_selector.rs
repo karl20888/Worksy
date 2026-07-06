@@ -59,6 +59,36 @@ pub async fn select_for_design_assist<C: ConnectionTrait>(db: &C) -> Result<LlmD
     ))
 }
 
+/// AI 对话聊天入口：task_type=ai_chat。
+pub async fn select_for_ai_chat<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, model_config::TASK_AI_CHAT).await? {
+        return Ok(d);
+    }
+    Err(ApiError::BadRequest(
+        "未配置可用的 AI 聊天：请在「系统设置 → 模型配置」给 task_type=ai_chat 绑定一个启用的供应商和模型".into(),
+    ))
+}
+
+/// AI 图片生成入口：task_type=ai_image。
+pub async fn select_for_ai_image<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, model_config::TASK_AI_IMAGE).await? {
+        return Ok(d);
+    }
+    Err(ApiError::BadRequest(
+        "未配置可用的 AI 图片生成：请在「系统设置 → 模型配置」给 task_type=ai_image 绑定一个启用的供应商和模型".into(),
+    ))
+}
+
+/// AI 视频生成入口：task_type=ai_video。
+pub async fn select_for_ai_video<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, model_config::TASK_AI_VIDEO).await? {
+        return Ok(d);
+    }
+    Err(ApiError::BadRequest(
+        "未配置可用的 AI 视频生成：请在「系统设置 → 模型配置」给 task_type=ai_video 绑定一个启用的供应商和模型".into(),
+    ))
+}
+
 /// 取某 task_type 下的启用配置 + 其启用的供应商。任一缺失/停用 → None。
 /// 多条活跃绑定并存时取 id 最大（最新配置优先），保证选择确定性。
 async fn fetch_default<C: ConnectionTrait>(
