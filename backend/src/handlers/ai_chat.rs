@@ -694,6 +694,9 @@ pub async fn chat_stream(
         let mut full_content = String::new();
         let mut out_buf = String::new();
         let mut in_tag = false;
+        // 客户端中途断开（用户点了停止/关了页面）：不能直接 return 丢掉已生成的内容，
+        // 否则用户刷新后那半截回复凭空消失。改为跳出循环走统一落库点。
+        let mut client_gone = false;
 
         loop {
             tokio::select! {
@@ -718,7 +721,8 @@ pub async fn chat_stream(
                             }
                             if !out_buf.is_empty() && !in_tag {
                                 if tx.send(Ok(Event::default().event("chunk").data(out_buf.clone()))).await.is_err() {
-                                    return;
+                                    client_gone = true;
+                                    break;
                                 }
                                 out_buf.clear();
                             }
@@ -750,12 +754,20 @@ pub async fn chat_stream(
         // 5. 检测 [IMAGE:...] 标签并生成图片
         let (clean_content, image_prompts) = extract_image_prompts(&full_content);
 
-        // 6. 落库 assistant 消息（剥离标签后的纯文本）
+        // 6. 落库 assistant 消息（剥离标签后的纯文本）。
+        //    被用户中断时也要落库已生成的部分，并标记 stopped 供前端显示"（已停止）"；
+        //    但一个字都没生成就没必要留空消息。
+        if client_gone && clean_content.is_empty() {
+            return;
+        }
         let now = time::now();
-        let meta_val = serde_json::json!({
+        let mut meta_val = serde_json::json!({
             "model": decision.model,
             "provider": decision.provider_name,
         });
+        if client_gone {
+            meta_val["stopped"] = serde_json::json!(true);
+        }
         let assistant = ai_message::ActiveModel {
             org_id: Set(org_id),
             conversation_id: Set(id),
@@ -783,6 +795,11 @@ pub async fn chat_stream(
             let _ = tx
                 .send(Ok(Event::default().event("error").data("保存消息失败")))
                 .await;
+        }
+
+        // 客户端已经走了：内容已保存，没必要再发 final，更不该继续为无人接收的图片付费
+        if client_gone {
+            return;
         }
 
         // 7. 生成图片（每个 [IMAGE:prompt] 触发一次）
