@@ -37,7 +37,7 @@ pub async fn design_config(
 ) -> Result<Json<DesignAiConfig>, ApiError> {
     // 可用人群门：与 llm_proxy 同一道（super_admin 或项目成员），孤儿账号 403
     project_role::ensure_design_ai_access(&state.db, user.id, user.is_super_admin()).await?;
-    match llm_selector::select_for_design_assist(&state.db).await {
+    match llm_selector::select_for_design_assist(&state.db, user.org_id).await {
         Ok(d) => Ok(Json(DesignAiConfig {
             configured: true,
             protocol: d.protocol,
@@ -65,7 +65,7 @@ pub async fn llm_proxy(
     // 可用人群门 + 限流（都在转发前）
     project_role::ensure_design_ai_access(&state.db, user.id, user.is_super_admin()).await?;
     rate_limit::ensure_ai_rate(&state, user.org_id, user.id).await?;
-    let decision = llm_selector::select_for_design_assist(&state.db).await?;
+    let decision = llm_selector::select_for_design_assist(&state.db, user.org_id).await?;
 
     // 改写 model 为 Worksy 配置（覆盖客户端值），其余字段（messages/tools/stream…）原样透传
     let mut payload: serde_json::Value = serde_json::from_slice(&body)

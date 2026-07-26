@@ -105,7 +105,7 @@ pub async fn work_item_draft(
 
     tokio::spawn(async move {
         // 1. 选模型
-        let decision = match llm_selector::select_for_work_item_draft(&state.db).await {
+        let decision = match llm_selector::select_for_work_item_draft(&state.db, org_id).await {
             Ok(d) => d,
             Err(e) => {
                 let _ = tx
@@ -330,7 +330,7 @@ pub async fn work_item_breakdown(
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
     tokio::spawn(async move {
-        let decision = match llm_selector::select_for_breakdown(&state.db).await {
+        let decision = match llm_selector::select_for_breakdown(&state.db, org_id).await {
             Ok(d) => d,
             Err(e) => {
                 let _ = tx
@@ -506,7 +506,7 @@ pub async fn pr_summary(
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
     tokio::spawn(async move {
-        let decision = match llm_selector::select_for_pr_summary(&state.db).await {
+        let decision = match llm_selector::select_for_pr_summary(&state.db, org_id).await {
             Ok(d) => d,
             Err(e) => {
                 let _ = tx

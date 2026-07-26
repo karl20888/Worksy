@@ -20,8 +20,9 @@ pub struct LlmDecision {
 /// 工作项起草入口：task_type fallback 链（首版仅 work_item_draft）。
 pub async fn select_for_work_item_draft<C: ConnectionTrait>(
     db: &C,
+    org_id: i64,
 ) -> Result<LlmDecision, ApiError> {
-    if let Some(d) = fetch_default(db, model_config::TASK_WORK_ITEM_DRAFT).await? {
+    if let Some(d) = fetch_default(db, org_id, model_config::TASK_WORK_ITEM_DRAFT).await? {
         return Ok(d);
     }
     Err(ApiError::BadRequest(
@@ -30,8 +31,8 @@ pub async fn select_for_work_item_draft<C: ConnectionTrait>(
 }
 
 /// 需求拆解入口：task_type=work_item_breakdown。
-pub async fn select_for_breakdown<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
-    if let Some(d) = fetch_default(db, model_config::TASK_WORK_ITEM_BREAKDOWN).await? {
+pub async fn select_for_breakdown<C: ConnectionTrait>(db: &C, org_id: i64) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, org_id, model_config::TASK_WORK_ITEM_BREAKDOWN).await? {
         return Ok(d);
     }
     Err(ApiError::BadRequest(
@@ -40,8 +41,8 @@ pub async fn select_for_breakdown<C: ConnectionTrait>(db: &C) -> Result<LlmDecis
 }
 
 /// PR AI 摘要入口：task_type=pr_summary。
-pub async fn select_for_pr_summary<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
-    if let Some(d) = fetch_default(db, model_config::TASK_PR_SUMMARY).await? {
+pub async fn select_for_pr_summary<C: ConnectionTrait>(db: &C, org_id: i64) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, org_id, model_config::TASK_PR_SUMMARY).await? {
         return Ok(d);
     }
     Err(ApiError::BadRequest(
@@ -50,8 +51,8 @@ pub async fn select_for_pr_summary<C: ConnectionTrait>(db: &C) -> Result<LlmDeci
 }
 
 /// 设计 AI 辅助入口：task_type=design_assist。
-pub async fn select_for_design_assist<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
-    if let Some(d) = fetch_default(db, model_config::TASK_DESIGN_ASSIST).await? {
+pub async fn select_for_design_assist<C: ConnectionTrait>(db: &C, org_id: i64) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, org_id, model_config::TASK_DESIGN_ASSIST).await? {
         return Ok(d);
     }
     Err(ApiError::BadRequest(
@@ -60,8 +61,8 @@ pub async fn select_for_design_assist<C: ConnectionTrait>(db: &C) -> Result<LlmD
 }
 
 /// AI 对话聊天入口：task_type=ai_chat。
-pub async fn select_for_ai_chat<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
-    if let Some(d) = fetch_default(db, model_config::TASK_AI_CHAT).await? {
+pub async fn select_for_ai_chat<C: ConnectionTrait>(db: &C, org_id: i64) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, org_id, model_config::TASK_AI_CHAT).await? {
         return Ok(d);
     }
     Err(ApiError::BadRequest(
@@ -70,8 +71,8 @@ pub async fn select_for_ai_chat<C: ConnectionTrait>(db: &C) -> Result<LlmDecisio
 }
 
 /// AI 图片生成入口：task_type=ai_image。
-pub async fn select_for_ai_image<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
-    if let Some(d) = fetch_default(db, model_config::TASK_AI_IMAGE).await? {
+pub async fn select_for_ai_image<C: ConnectionTrait>(db: &C, org_id: i64) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, org_id, model_config::TASK_AI_IMAGE).await? {
         return Ok(d);
     }
     Err(ApiError::BadRequest(
@@ -80,8 +81,8 @@ pub async fn select_for_ai_image<C: ConnectionTrait>(db: &C) -> Result<LlmDecisi
 }
 
 /// AI 视频生成入口：task_type=ai_video。
-pub async fn select_for_ai_video<C: ConnectionTrait>(db: &C) -> Result<LlmDecision, ApiError> {
-    if let Some(d) = fetch_default(db, model_config::TASK_AI_VIDEO).await? {
+pub async fn select_for_ai_video<C: ConnectionTrait>(db: &C, org_id: i64) -> Result<LlmDecision, ApiError> {
+    if let Some(d) = fetch_default(db, org_id, model_config::TASK_AI_VIDEO).await? {
         return Ok(d);
     }
     Err(ApiError::BadRequest(
@@ -93,9 +94,11 @@ pub async fn select_for_ai_video<C: ConnectionTrait>(db: &C) -> Result<LlmDecisi
 /// 多条活跃绑定并存时取 id 最大（最新配置优先），保证选择确定性。
 async fn fetch_default<C: ConnectionTrait>(
     db: &C,
+    org_id: i64,
     task_type: &str,
 ) -> Result<Option<LlmDecision>, ApiError> {
     let cfg = model_config::Entity::find()
+        .filter(model_config::Column::OrgId.eq(org_id))
         .filter(model_config::Column::TaskType.eq(task_type))
         .filter(model_config::Column::IsActive.eq(true))
         .filter(model_config::Column::DeletedAt.is_null())
@@ -110,7 +113,8 @@ async fn fetch_default<C: ConnectionTrait>(
     else {
         return Ok(None);
     };
-    if !provider.is_active || provider.deleted_at.is_some() {
+    // 纵深防御：绑定串到别的组织的供应商时宁可判"未配置"，也不能把别人的 API key 拿来用
+    if provider.org_id != org_id || !provider.is_active || provider.deleted_at.is_some() {
         return Ok(None);
     }
 
@@ -151,9 +155,20 @@ mod tests {
         task_type: &str,
         model_name: &str,
     ) -> llm_provider::Model {
+        seed_binding_for_org(conn, 1, task_type, model_name).await
+    }
+
+    /// seed_binding 的多租户版：指定 org，用于验证跨 org 隔离。
+    async fn seed_binding_for_org<C: ConnectionTrait>(
+        conn: &C,
+        org_id: i64,
+        task_type: &str,
+        model_name: &str,
+    ) -> llm_provider::Model {
         use sea_orm::sea_query::Expr;
         model_config::Entity::update_many()
             .col_expr(model_config::Column::IsActive, Expr::value(false))
+            .filter(model_config::Column::OrgId.eq(org_id))
             .filter(model_config::Column::TaskType.eq(task_type))
             .filter(model_config::Column::IsActive.eq(true))
             .filter(model_config::Column::DeletedAt.is_null())
@@ -162,7 +177,7 @@ mod tests {
             .unwrap();
         let now = time::now();
         let p = llm_provider::ActiveModel {
-            org_id: Set(1),
+            org_id: Set(org_id),
             name: Set(format!("t-{}", uuid::Uuid::new_v4().simple())),
             base_url: Set("https://api.test/v1".into()),
             api_key: Set("sk-x".into()),
@@ -177,7 +192,7 @@ mod tests {
         .await
         .unwrap();
         model_config::ActiveModel {
-            org_id: Set(1),
+            org_id: Set(org_id),
             task_type: Set(task_type.into()),
             provider_id: Set(p.id),
             model_name: Set(model_name.into()),
@@ -203,7 +218,7 @@ mod tests {
         let txn = db.begin().await.unwrap();
         let p = seed_binding(&txn, "work_item_draft", "gpt-4o-mini").await;
 
-        let d = select_for_work_item_draft(&txn).await.unwrap();
+        let d = select_for_work_item_draft(&txn, 1).await.unwrap();
         assert_eq!(d.provider_id, p.id, "应确定性选中最新绑定");
         assert_eq!(d.model, "gpt-4o-mini");
         assert_eq!(d.protocol, "openai");
@@ -222,7 +237,7 @@ mod tests {
             .exec(&txn)
             .await
             .unwrap();
-        assert!(select_for_work_item_draft(&txn).await.is_err());
+        assert!(select_for_work_item_draft(&txn, 1).await.is_err());
         txn.rollback().await.unwrap();
     }
 
@@ -234,9 +249,38 @@ mod tests {
         let txn = db.begin().await.unwrap();
         let p = seed_binding(&txn, "work_item_breakdown", "m1").await;
 
-        let d = select_for_breakdown(&txn).await.unwrap();
+        let d = select_for_breakdown(&txn, 1).await.unwrap();
         assert_eq!(d.provider_id, p.id);
         assert_eq!(d.model, "m1");
+        txn.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    async fn never_leaks_other_org_binding() {
+        let db = db().await;
+        let txn = db.begin().await.unwrap();
+        // org 1 有自己的绑定；org 2 的绑定后插入（id 更大），不加 org 过滤就会被误选中
+        let p1 = seed_binding_for_org(&txn, 1, "ai_chat", "org1-model").await;
+        let p2 = seed_binding_for_org(&txn, 2, "ai_chat", "org2-model").await;
+
+        let d = select_for_ai_chat(&txn, 1).await.unwrap();
+        assert_eq!(d.provider_id, p1.id, "org1 必须用自己的 provider");
+        assert_eq!(d.model, "org1-model");
+        assert_ne!(d.provider_id, p2.id, "绝不能串到别的组织的供应商与密钥");
+        txn.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    async fn errors_when_org_has_no_binding() {
+        let db = db().await;
+        let txn = db.begin().await.unwrap();
+        // 只有 org 2 配了，org 99 什么都没有 → 必须报"未配置"，而不是借用 org 2 的
+        seed_binding_for_org(&txn, 2, "ai_chat", "org2-model").await;
+        assert!(select_for_ai_chat(&txn, 99).await.is_err());
         txn.rollback().await.unwrap();
     }
 
@@ -248,7 +292,7 @@ mod tests {
         let txn = db.begin().await.unwrap();
         let p = seed_binding(&txn, "design_assist", "gpt-4o").await;
 
-        let d = select_for_design_assist(&txn).await.unwrap();
+        let d = select_for_design_assist(&txn, 1).await.unwrap();
         assert_eq!(d.provider_id, p.id);
         assert_eq!(d.model, "gpt-4o");
         txn.rollback().await.unwrap();
