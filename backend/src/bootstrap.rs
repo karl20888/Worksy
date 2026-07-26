@@ -614,6 +614,13 @@ async fn apply_migrations(db: &DatabaseConnection) -> anyhow::Result<()> {
         "CREATE INDEX IF NOT EXISTS ai_convs_org_idx ON ai_conversations(org_id) WHERE deleted_at IS NULL",
         "CREATE INDEX IF NOT EXISTS ai_msgs_conv_idx ON ai_messages(conversation_id)",
         "CREATE INDEX IF NOT EXISTS ai_msgs_org_idx ON ai_messages(org_id)",
+        // 消息恒按会话+时间取，缺复合索引时长会话要扫全表再排序
+        "CREATE INDEX IF NOT EXISTS ai_msgs_conv_time_idx ON ai_messages(conversation_id, created_at)",
+        // ——————————————————————————————
+        // iter/22：AI 会话可绑定项目（绑定后才能 @ 引用该项目实体作上下文）
+        // ——————————————————————————————
+        "ALTER TABLE ai_conversations ADD COLUMN IF NOT EXISTS project_id BIGINT",
+        "CREATE INDEX IF NOT EXISTS ai_convs_project_idx ON ai_conversations(project_id) WHERE deleted_at IS NULL",
     ];
 
     for sql in migrations.iter().chain(PR_MIGRATIONS.iter()) {

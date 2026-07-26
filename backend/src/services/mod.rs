@@ -1,3 +1,4 @@
+pub mod ai_context;
 pub mod audit;
 pub mod commit_link;
 pub mod git_branch;

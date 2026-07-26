@@ -20,7 +20,7 @@ use crate::auth::middleware::CurrentUser;
 use crate::auth::project_role;
 use crate::entity::{ai_conversation, ai_message, ai_conversation::ALL_AGENT_TYPES};
 use crate::error::ApiError;
-use crate::services::{llm_client, llm_selector, rate_limit};
+use crate::services::{ai_context, llm_client, llm_selector, rate_limit};
 use crate::state::AppState;
 use crate::utils::time;
 
@@ -259,6 +259,7 @@ pub struct ConversationView {
     pub title: String,
     pub agent_type: String,
     pub user_id: i64,
+    pub project_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -284,6 +285,9 @@ pub struct CreateConversationInput {
     #[serde(default)]
     pub title: Option<String>,
     pub agent_type: String,
+    /// 可选：把会话挂到某个项目，之后才能 @ 引用该项目的实体做上下文
+    #[serde(default)]
+    pub project_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -303,6 +307,10 @@ pub struct ChatStreamInput {
     /// 可选：多模态图片 URL（Agnes 2.0 Flash 支持视觉理解）
     #[serde(default)]
     pub image_url: Option<String>,
+    /// 可选：@ 引用的项目实体，形如 ["work_item:12", "document:5"]，
+    /// 其正文会被拼成隐藏上下文块喂给模型
+    #[serde(default)]
+    pub refs: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -360,6 +368,7 @@ fn conv_view(m: &ai_conversation::Model) -> ConversationView {
         title: m.title.clone(),
         agent_type: m.agent_type.clone(),
         user_id: m.user_id,
+        project_id: m.project_id,
         created_at: m.created_at.to_rfc3339(),
         updated_at: m.updated_at.to_rfc3339(),
     }
@@ -425,11 +434,29 @@ pub async fn create_conversation(
         )));
     }
 
+    // 绑定项目前先验成员身份：否则任何人都能把会话挂到别人的项目上，
+    // 进而通过 @ 引用读到那个项目的需求与文档正文。
+    // 同时要单独确认项目确实存在且同组织——super_admin 会被 ensure_member 直接放行，
+    // 光靠它会让会话挂到一个根本不存在的项目上。
+    if let Some(pid) = input.project_id {
+        let exists = crate::entity::project::Entity::find_by_id(pid)
+            .filter(crate::entity::project::Column::OrgId.eq(user.org_id))
+            .filter(crate::entity::project::Column::DeletedAt.is_null())
+            .one(&state.db)
+            .await?
+            .is_some();
+        if !exists {
+            return Err(ApiError::NotFound("项目不存在"));
+        }
+        project_role::ensure_member(&state.db, pid, &user).await?;
+    }
+
     let now = time::now();
     let title = input.title.unwrap_or_else(|| "新对话".into());
     let m = ai_conversation::ActiveModel {
         org_id: Set(user.org_id),
         user_id: Set(user.id),
+        project_id: Set(input.project_id),
         title: Set(title),
         agent_type: Set(input.agent_type),
         created_at: Set(now),
@@ -581,6 +608,8 @@ pub async fn chat_stream(
 
     // 预提取字段避免 user 被 move 进 spawn 后无法访问
     let org_id = user.org_id;
+    // @ 引用的上下文只在绑了项目的会话里生效：没有项目就无从判断能读哪些资料
+    let ctx_project_id = conv.project_id;
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
     tokio::spawn(async move {
@@ -653,7 +682,7 @@ pub async fn chat_stream(
             .send(Ok(Event::default().event("meta").data(meta.to_string())))
             .await;
 
-        let system_prompt = "你是 Worksy 敏捷工作台的 AI 助手。用中文回复，友好、清晰、有建设性。\n\
+        let base_prompt = "你是 Worksy 敏捷工作台的 AI 助手。用中文回复，友好、清晰、有建设性。\n\
             你可以帮助团队：\n\
             - 起草用户故事、任务和 Bug\n\
             - 梳理需求、拆解工作计划\n\
@@ -664,6 +693,21 @@ pub async fn chat_stream(
             【重要】你具备图片生成能力。当用户要求生成图片时，在回复末尾追加 [IMAGE:英文图片描述]。\n\
             系统会自动生成图片并追加到对话中。不要在回复中说你无法生成图片。\n\
             示例：用户说\"帮我画一只猫\"→ 你回复\"好的，我来生成一张猫的图片：[IMAGE:a cute cartoon cat sitting on a cloud, simple and clean style]\"";
+
+        // 把用户 @ 的项目实体正文作为隐藏上下文附在 system 后面：
+        // 取数受会话绑定的项目约束，用户读不到的资料模型也读不到。
+        let ctx_block = match (ctx_project_id, input.refs.as_ref()) {
+            (Some(pid), Some(refs)) if !refs.is_empty() => {
+                let items = ai_context::load_ref_bodies(&state.db, pid, refs).await;
+                ai_context::build_context_block(&items)
+            }
+            _ => String::new(),
+        };
+        let system_prompt = if ctx_block.is_empty() {
+            base_prompt.to_string()
+        } else {
+            format!("{base_prompt}\n\n{ctx_block}")
+        };
 
         let http = match reqwest::Client::builder()
             .no_proxy()
@@ -687,7 +731,7 @@ pub async fn chat_stream(
         // 4. 流式 chunk（过滤 [IMAGE:...] 标签，不让其出现在前端）
         let (tok_tx, mut tok_rx) = mpsc::channel::<String>(64);
         let llm_future = llm_client::stream_chat_messages(
-            &http, &decision, system_prompt, &history_msgs, tok_tx,
+            &http, &decision, &system_prompt, &history_msgs, tok_tx,
         );
 
         tokio::pin!(llm_future);

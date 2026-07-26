@@ -9,6 +9,9 @@ pub struct Model {
     pub id: i64,
     pub org_id: i64,
     pub user_id: i64,
+    /// 绑定的项目：有值时这个会话能 @ 引用该项目的实体作为上下文；
+    /// 为空则是不挂项目的通用会话（历史会话也都是空）。
+    pub project_id: Option<i64>,
     pub title: String,
     /// "chat" | "image" | "video"
     pub agent_type: String,
