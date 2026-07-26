@@ -13,6 +13,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 
 use crate::auth::middleware::CurrentUser;
@@ -38,10 +39,10 @@ async fn download_and_store_video(upload_dir: &str, ext_url: &str) -> Option<Str
     let bytes = resp.bytes().await.ok()?;
     let now = time::now();
     let dir = format!("{}/inline/{}/{}", upload_dir.trim_end_matches('/'), now.format("%Y"), now.format("%m"));
-    std::fs::create_dir_all(&dir).ok()?;
+    tokio::fs::create_dir_all(&dir).await.ok()?;
     let filename = format!("{}.mp4", uuid::Uuid::new_v4());
     let path = format!("{}/{}", dir, filename);
-    std::fs::write(&path, &bytes).ok()?;
+    tokio::fs::write(&path, &bytes).await.ok()?;
     Some(format!("/api/uploads/inline/{}/{}/{}", now.format("%Y"), now.format("%m"), filename))
 }
 
@@ -116,15 +117,22 @@ async fn update_video_message(
 
 /// 下载外部图片并保存到 upload_dir，返回本地 API URL。
 async fn download_and_store_image(upload_dir: &str, ext_url: &str) -> Option<String> {
-    let resp = reqwest::get(ext_url).await.ok()?;
+    // 裸 reqwest::get 没有任何超时，慢上游会把这个任务一直挂住
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .ok()?;
+    let resp = http.get(ext_url).send().await.ok()?;
     let bytes = resp.bytes().await.ok()?;
     let now = time::now();
     let dir = format!("{}/inline/{}/{}", upload_dir.trim_end_matches('/'), now.format("%Y"), now.format("%m"));
-    std::fs::create_dir_all(&dir).ok()?;
+    tokio::fs::create_dir_all(&dir).await.ok()?;
     let ext = ext_url.rsplit('.').next().unwrap_or("png");
     let filename = format!("{}.{}", uuid::Uuid::new_v4(), ext);
     let path = format!("{}/{}", dir, filename);
-    std::fs::write(&path, &bytes).ok()?;
+    tokio::fs::write(&path, &bytes).await.ok()?;
     // 返回本地 URL（与 /api/uploads/inline 路由一致）
     Some(format!("/api/uploads/inline/{}/{}/{}", now.format("%Y"), now.format("%m"), filename))
 }
@@ -162,6 +170,39 @@ fn resolve_inline_path(upload_dir: &str, url: &str) -> Option<std::path::PathBuf
 /// 每个标签都是一次付费调用，必须封顶。
 const MAX_IMAGES_PER_TURN: usize = 3;
 
+/// 喂给模型的历史消息上限：条数挡住长会话，字符数挡住少数超长消息。
+/// 不设限则请求体随会话无限膨胀，最终上游 400 或按超额 token 计费。
+const MAX_HISTORY_MSGS: usize = 40;
+const MAX_HISTORY_CHARS: usize = 24_000;
+
+/// 把历史消息裁进上下文窗口：保留最近的若干条，并在字符预算内从新往旧收。
+/// 最后一条（当前这轮用户输入）无论多长都必须保留，否则请求没有意义。
+fn window_history(
+    msgs: Vec<(String, String)>,
+    max_msgs: usize,
+    max_chars: usize,
+) -> Vec<serde_json::Value> {
+    let start = msgs.len().saturating_sub(max_msgs);
+    let recent = &msgs[start..];
+
+    let mut picked: Vec<&(String, String)> = Vec::new();
+    let mut used = 0usize;
+    for (i, m) in recent.iter().enumerate().rev() {
+        let cost = m.1.chars().count();
+        let is_last = i + 1 == recent.len();
+        if !is_last && used + cost > max_chars {
+            break;
+        }
+        used += cost;
+        picked.push(m);
+    }
+    picked.reverse();
+    picked
+        .into_iter()
+        .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+        .collect()
+}
+
 /// 从回复正文剥离 [IMAGE:...] 标签，返回（纯文本, 生图提示词列表）。
 fn extract_image_prompts(full_content: &str) -> (String, Vec<String>) {
     let mut image_prompts: Vec<String> = Vec::new();
@@ -194,9 +235,9 @@ fn user_message_content(text: &str, image_data_uri: Option<String>) -> serde_jso
 }
 
 /// 把上传图片的 API URL（/api/uploads/inline/...）转为 base64 data URI。
-fn image_to_data_uri(upload_dir: &str, url: &str) -> Option<String> {
+async fn image_to_data_uri(upload_dir: &str, url: &str) -> Option<String> {
     let abs = resolve_inline_path(upload_dir, url)?;
-    let bytes = std::fs::read(&abs).ok()?;
+    let bytes = tokio::fs::read(&abs).await.ok()?;
     let ext = abs.extension().and_then(|e| e.to_str()).unwrap_or("png");
     let mime = match ext {
         "jpg" | "jpeg" => "image/jpeg",
@@ -554,16 +595,21 @@ pub async fn chat_stream(
             }
         };
 
-        // 2. 加载最近 20 条历史消息
+        // 2. 加载历史消息：DB 侧先按时间倒序取最近若干条（别把长会话整段拉进内存），
+        //    再翻回正序交给 window_history 做条数 + 字符预算的二次收口。
         let history = match ai_message::Entity::find()
             .filter(ai_message::Column::OrgId.eq(org_id))
             .filter(ai_message::Column::ConversationId.eq(id))
             .filter(ai_message::Column::DeletedAt.is_null())
-            .order_by_asc(ai_message::Column::CreatedAt)
+            .order_by_desc(ai_message::Column::CreatedAt)
+            .limit(MAX_HISTORY_MSGS as u64)
             .all(&state.db)
             .await
         {
-            Ok(rows) => rows,
+            Ok(mut rows) => {
+                rows.reverse();
+                rows
+            }
             Err(e) => {
                 let _ = tx
                     .send(Ok(Event::default().event("error").data(e.to_string())))
@@ -572,17 +618,21 @@ pub async fn chat_stream(
             }
         };
 
-        let mut history_msgs: Vec<serde_json::Value> = history
-            .iter()
-            .filter(|m| m.role == "user" || m.role == "assistant")
-            .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
-            .collect();
+        let mut history_msgs = window_history(
+            history
+                .iter()
+                .filter(|m| m.role == "user" || m.role == "assistant")
+                .map(|m| (m.role.clone(), m.content.clone()))
+                .collect(),
+            MAX_HISTORY_MSGS,
+            MAX_HISTORY_CHARS,
+        );
 
         // 如果当前消息带图片，把最后一条 user 消息改写为多模态 content。
         // 本地图片转 base64 data URI（外部 LLM API 无法访问内网 URL）；解析失败则不附图，
         // 绝不回退透传原始 URL——那等于把任意内网地址交给外部模型去取。
         if let Some(ref img_url) = input.image_url {
-            if let Some(img_src) = image_to_data_uri(&state.config.upload_dir, img_url) {
+            if let Some(img_src) = image_to_data_uri(&state.config.upload_dir, img_url).await {
                 if let Some(last) = history_msgs.last_mut() {
                     if last["role"] == "user" {
                         last["content"] = user_message_content(&input.content, Some(img_src));
@@ -1209,6 +1259,54 @@ mod tests {
         // 绕过 inline 目录直接读 uploads 下其它区域（如附件私有目录）也必须拒绝
         let got = resolve_inline_path("/srv/uploads", "/api/uploads/2026/07/private-attachment.pdf");
         assert_eq!(got, None, "非 inline 前缀必须拒绝");
+    }
+
+    fn pairs(n: usize, body: &str) -> Vec<(String, String)> {
+        (0..n)
+            .map(|i| {
+                let role = if i % 2 == 0 { "user" } else { "assistant" };
+                (role.to_string(), format!("{body}{i}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn window_history_keeps_only_recent_messages() {
+        let got = window_history(pairs(100, "m"), 40, MAX_HISTORY_CHARS);
+        assert_eq!(got.len(), 40, "超出条数上限时只保留最近 40 条");
+        assert_eq!(got.last().unwrap()["content"], "m99", "最后一条必须是最新的");
+        assert_eq!(got[0]["content"], "m60", "应从第 60 条开始（最近 40 条）");
+    }
+
+    #[test]
+    fn window_history_respects_char_budget() {
+        // 每条 100 字符，预算 250 → 从新往旧只装得下 2 条
+        let msgs: Vec<(String, String)> = (0..10)
+            .map(|i| ("user".to_string(), format!("{i}").repeat(100)))
+            .collect();
+        let got = window_history(msgs, 40, 250);
+        assert_eq!(got.len(), 2, "超字符预算时丢弃更旧的消息");
+        assert_eq!(got.last().unwrap()["content"], "9".repeat(100));
+    }
+
+    #[test]
+    fn window_history_always_keeps_last_message() {
+        // 当前这轮输入本身就超预算，也不能被裁掉，否则请求没有意义
+        let msgs = vec![
+            ("user".to_string(), "旧".repeat(100)),
+            ("user".to_string(), "超长当前输入".repeat(9999)),
+        ];
+        let got = window_history(msgs, 40, 100);
+        assert_eq!(got.len(), 1);
+        assert!(got[0]["content"].as_str().unwrap().starts_with("超长当前输入"));
+    }
+
+    #[test]
+    fn window_history_passes_short_history_through() {
+        let got = window_history(pairs(3, "x"), 40, MAX_HISTORY_CHARS);
+        assert_eq!(got.len(), 3, "未超限时原样保留");
+        assert_eq!(got[0]["role"], "user");
+        assert_eq!(got[1]["role"], "assistant");
     }
 
     #[test]

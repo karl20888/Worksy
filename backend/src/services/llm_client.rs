@@ -130,13 +130,11 @@ pub async fn stream_chat(
     }
 
     let mut stream = resp.bytes_stream();
-    let mut buf = String::new();
+    let mut buf: Vec<u8> = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("流读取失败: {e}"))?;
-        buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(pos) = buf.find('\n') {
-            let line: String = buf.drain(..=pos).collect();
-            let line = line.trim_end();
+        buf.extend_from_slice(&chunk);
+        for line in drain_lines(&mut buf)? {
             if let Some(data) = line.strip_prefix("data:") {
                 if let Some(delta) = extract_delta(&decision.protocol, data) {
                     if tx.send(delta).await.is_err() {
@@ -364,9 +362,69 @@ pub async fn poll_video_task(
     })
 }
 
+/// SSE 缓冲上限：上游若长时间不发换行，缓冲不能无限涨。
+const MAX_STREAM_BUF: usize = 1 << 20; // 1 MiB
+
+/// 从字节缓冲里切出所有完整行（行尾已 trim）。
+/// 必须按**行边界**解码而不是按 chunk 边界：TCP 随时可能把一个汉字切成两半，
+/// 逐 chunk 调 from_utf8_lossy 会把它变成替换字符，中文流式输出就会冒乱码。
+fn drain_lines(buf: &mut Vec<u8>) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+        let line: Vec<u8> = buf.drain(..=pos).collect();
+        lines.push(String::from_utf8_lossy(&line).trim_end().to_string());
+    }
+    if buf.len() > MAX_STREAM_BUF {
+        return Err("流响应异常：单行超出缓冲上限".into());
+    }
+    Ok(lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_chunk_decoding_corrupts_multibyte_chars() {
+        // 记录旧实现为什么不行：汉字被切在两个 chunk 之间时，逐 chunk 解码必然产出替换字符
+        let bytes = "你好".as_bytes();
+        let joined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&bytes[..2]),
+            String::from_utf8_lossy(&bytes[2..])
+        );
+        assert!(joined.contains('\u{FFFD}'), "逐 chunk 解码会毁掉跨包汉字");
+    }
+
+    #[test]
+    fn drain_lines_holds_incomplete_multibyte_until_complete() {
+        let full = "data: 你好世界\n".as_bytes();
+        let mut buf: Vec<u8> = Vec::new();
+
+        // 在第一个汉字的字节中间断开（模拟 TCP 分片）
+        buf.extend_from_slice(&full[..8]);
+        let lines = drain_lines(&mut buf).unwrap();
+        assert!(lines.is_empty(), "没收到换行前不产出任何行");
+
+        buf.extend_from_slice(&full[8..]);
+        let lines = drain_lines(&mut buf).unwrap();
+        assert_eq!(lines, vec!["data: 你好世界"]);
+        assert!(!lines[0].contains('\u{FFFD}'), "跨包汉字必须完好无损");
+    }
+
+    #[test]
+    fn drain_lines_splits_multiple_lines() {
+        let mut buf = b"data: a\ndata: b\ndata: c".to_vec();
+        let lines = drain_lines(&mut buf).unwrap();
+        assert_eq!(lines, vec!["data: a", "data: b"]);
+        assert_eq!(buf, b"data: c", "不完整的尾行留在缓冲里");
+    }
+
+    #[test]
+    fn drain_lines_rejects_unbounded_buffer() {
+        let mut buf = vec![b'x'; MAX_STREAM_BUF + 1];
+        assert!(drain_lines(&mut buf).is_err(), "无换行的超大缓冲必须报错");
+    }
 
     #[test]
     fn url_openai_keeps_v1() {

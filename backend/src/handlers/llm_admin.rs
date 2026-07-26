@@ -358,12 +358,15 @@ fn parse_models_json(body: &serde_json::Value) -> Vec<String> {
 }
 
 /// 测试连接：免填模型，直接探 /models 端点（对齐 amis-ai）。
+/// 注：这两个端点会真的向 base_url 发起出站请求，属于可被滥用的探测面，
+/// 因此同样纳入 AI 限流；design_config 只读本地配置不外发，故不设限。
 pub async fn test_provider(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ensure_admin(&user)?;
+    crate::services::rate_limit::ensure_ai_rate(&state, user.org_id, user.id).await?;
     let p = llm_provider::Entity::find_by_id(id)
         .one(&state.db)
         .await?
@@ -385,6 +388,7 @@ pub async fn list_provider_models(
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ensure_admin(&user)?;
+    crate::services::rate_limit::ensure_ai_rate(&state, user.org_id, user.id).await?;
     let p = llm_provider::Entity::find_by_id(id)
         .one(&state.db)
         .await?
