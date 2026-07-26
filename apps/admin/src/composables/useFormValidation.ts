@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue'
+import { reactive } from 'vue'
 
 type FieldRule<T = Record<string, unknown>> = (value: unknown, form: T) => string // 返回 '' 表示通过
 

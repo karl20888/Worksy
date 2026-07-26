@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Send, Square, Paperclip, X } from 'lucide-vue-next'
 import { UiSelect, toast, type SelectOption } from '@/ui'
 import MessageBubble from './MessageBubble.vue'
@@ -9,6 +9,7 @@ import {
   createVideoTask,
   pollVideoStatus,
   type MessageView,
+  type MessageStatus,
   type ChatHandlers,
 } from '@/api/aiChat'
 import client from '@/api/client'
@@ -36,8 +37,23 @@ const mode = ref<AgentMode>('chat')
 // 消息
 // ———————————————————————————
 const localMsgs = ref<MessageView[]>([...props.messages])
-watch(() => props.conversationId, () => { localMsgs.value = [...props.messages] })
+watch(() => props.conversationId, () => {
+  stopVideoPolling()
+  localMsgs.value = [...props.messages]
+  resumePendingVideos()
+})
 function syncToParent() { emit('update:messages', [...localMsgs.value]) }
+
+/** 按 id 局部改一条消息（整表替换保证引用变更、触发渲染） */
+function patchMsg(id: number, patch: Partial<MessageView>) {
+  localMsgs.value = localMsgs.value.map((m) => (m.id === id ? { ...m, ...patch } : m))
+}
+
+/** axios(CanceledError) 与 fetch(AbortError) 的取消信号形态不同，统一识别 */
+function isAbortError(e: unknown): boolean {
+  const err = e as { code?: string; name?: string } | null
+  return err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError'
+}
 
 // ———————————————————————————
 // 输入状态
@@ -46,6 +62,11 @@ const inputText = ref('')
 const inputLoading = ref(false)
 const abortCtrl = ref<AbortController | null>(null)
 const scrollContainer = ref<HTMLElement | null>(null)
+/**
+ * 当前"在途"的那条占位气泡（三种模式共用一个出口）。
+ * 记 id 是为了让迟到的 finally 不会把**新**请求的加载态误清掉。
+ */
+const pending = ref<{ id: number; kind: AgentMode } | null>(null)
 
 // 图片模式参数
 const SIZE_PRESETS: SelectOption[] = [
@@ -228,9 +249,12 @@ async function sendChat() {
 
   let assistantText = ''
   const tempId = -Date.now()
+  // 已经收口过（final / error）就别再被后续的 catch 覆盖成泛化文案，否则具体错因会丢
+  let settled = false
+  pending.value = { id: tempId, kind: 'chat' }
   localMsgs.value = [...localMsgs.value, {
     id: tempId, conversation_id: props.conversationId, role: 'assistant',
-    content: '', metadata: null, created_at: new Date().toISOString(),
+    content: '', metadata: null, created_at: new Date().toISOString(), status: 'streaming',
   }]
   scrollToBottom()
 
@@ -238,13 +262,14 @@ async function sendChat() {
     onMeta() {},
     onChunk(d) {
       assistantText += d
-      localMsgs.value = localMsgs.value.map((m) => m.id === tempId ? { ...m, content: assistantText } : m)
+      patchMsg(tempId, { content: assistantText })
       scrollToBottom()
     },
     onFinal(info) {
-      localMsgs.value = localMsgs.value.map((m) => m.id === tempId ? info.message : m)
+      settled = true
+      localMsgs.value = localMsgs.value.map((m) => m.id === tempId ? { ...info.message, status: 'done' as MessageStatus } : m)
       syncToParent()
-      finishChat()
+      finishIfPending(tempId)
       scrollToBottom()
     },
     onImage(info: Record<string, unknown>) {
@@ -269,18 +294,63 @@ async function sendChat() {
       scrollToBottom()
     },
     onError(msg) {
-      localMsgs.value = localMsgs.value.map((m) => m.id === tempId ? { ...m, content: `❌ ${msg}` } : m)
-      syncToParent()
-      finishChat()
+      if (settled) return
+      settled = true
+      markError(tempId, `❌ ${msg}`)
     },
   }
 
   try { await streamChat(props.conversationId, text, handlers, ctrl.signal, imageUrl || undefined) }
-  catch { if (!ctrl.signal.aborted) finishChat() }
+  catch {
+    // 走到这儿说明流是异常断的：必须写错误文案，否则占位气泡停在空内容 + streaming 态 = 永久假"生成中"
+    if (!ctrl.signal.aborted && !settled) { settled = true; markError(tempId, '⚠️ 生成失败，请重试') }
+  }
+  finally {
+    // 流"正常关闭"却没送来 final 时（网关截断 SSE、后端 final 发送落空），
+    // 上面两条路都不会执行 —— 不在这里兜底，气泡就永远停在 streaming、输入框永久锁死。
+    if (!ctrl.signal.aborted && !settled) {
+      settled = true
+      if (assistantText) patchMsg(tempId, { status: 'done' }) // 已生成的半截内容留着
+      else markError(tempId, '⚠️ 连接中断，请重试')
+      finishIfPending(tempId)
+    }
+  }
 }
 
-function finishChat() { emit('streaming', false); inputLoading.value = false; abortCtrl.value = null }
-function stopStream() { abortCtrl.value?.abort(); abortCtrl.value = null; finishChat() }
+/** 出错的唯一出口：SSE onError 与 catch 都走它，杜绝"有的路径写文案有的不写"的分叉 */
+function markError(msgId: number, text: string) {
+  patchMsg(msgId, { content: text, status: 'error' })
+  syncToParent()
+  finishIfPending(msgId)
+}
+
+function finishChat() { emit('streaming', false); inputLoading.value = false; abortCtrl.value = null; pending.value = null }
+/** 只有收尾的确实是当前在途请求时才解锁输入，避免旧请求的迟到回调打断新请求 */
+function finishIfPending(msgId: number) { if (pending.value?.id === msgId) finishChat() }
+
+/** 停止：三种模式统一收口——掐断请求 + 停轮询 + 把在途气泡落到终态，不留会一直闪的孤儿 */
+function stopStream() {
+  abortCtrl.value?.abort()
+  abortCtrl.value = null
+  const cur = pending.value
+  // 模式感知：只掐当前这一次生成；顺手把后台恢复的其它视频轮询也打死就冤枉了
+  if (cur?.kind === 'video') stopVideoTask(cur.id)
+  else if (!cur) stopVideoPolling()
+  localMsgs.value = localMsgs.value.map((m) => {
+    if (m.status !== 'streaming') return m
+    // 图片/视频占位没有增量文本，直接换掉；聊天已吐出的半截答案要保留
+    const isMedia = !!m.metadata?.video_id || (cur != null && cur.id === m.id && cur.kind !== 'chat')
+    return {
+      ...m,
+      content: isMedia || !m.content ? '⏹ 已停止' : `${m.content}\n\n⏹ 已停止`,
+      // 视频气泡还挂着 queued/in_progress 会继续转圈，改成 stopped 让转圈消失
+      metadata: m.metadata?.video_id ? { ...m.metadata, status: 'stopped' } : m.metadata,
+      status: 'error' as MessageStatus,
+    }
+  })
+  syncToParent()
+  finishChat()
+}
 
 // ———————————————————————————
 // 图片生成
@@ -298,10 +368,15 @@ async function sendImage() {
   }]
   scrollToBottom()
 
+  const ctrl = new AbortController()
+  abortCtrl.value = ctrl
+
   const placeholderId = -Date.now()
+  pending.value = { id: placeholderId, kind: 'image' }
   localMsgs.value = [...localMsgs.value, {
     id: placeholderId, conversation_id: props.conversationId, role: 'assistant',
-    content: `🎨 正在生成图片（${effectiveSize.value}）...`, metadata: null, created_at: new Date().toISOString(),
+    content: `🎨 正在生成图片（${effectiveSize.value}）...`, metadata: null,
+    created_at: new Date().toISOString(), status: 'streaming',
   }]
   scrollToBottom()
 
@@ -309,33 +384,72 @@ async function sendImage() {
     const extra: Record<string, unknown> | undefined = refImageUrl.value
       ? { image: [refImageUrl.value], response_format: 'url' }
       : undefined
-    const result = await apiGenerateImage(props.conversationId, prompt, effectiveSize.value, extra)
-    localMsgs.value = localMsgs.value.map((m) =>
-      m.id === placeholderId
-        ? { ...m, content: `已生成图片：${prompt}`, metadata: { image_url: result.image_url, size: effectiveSize.value } }
-        : m,
-    )
+    const result = await apiGenerateImage(props.conversationId, prompt, effectiveSize.value, extra, ctrl.signal)
+    patchMsg(placeholderId, {
+      content: `已生成图片：${prompt}`,
+      metadata: { image_url: result.image_url, size: effectiveSize.value },
+      status: 'done',
+    })
     refImageUrl.value = ''
     scrollToBottom()
   } catch (e: unknown) {
-    localMsgs.value = localMsgs.value.map((m) =>
-      m.id === placeholderId ? { ...m, content: `❌ ${e instanceof Error ? e.message : '生成失败'}` } : m,
-    )
+    // 用户主动停止：气泡已由 stopStream 落成"已停止"，别再盖一层报错吓人
+    if (!isAbortError(e)) {
+      patchMsg(placeholderId, { content: `❌ ${e instanceof Error ? e.message : '生成失败'}`, status: 'error' })
+    }
   } finally {
     syncToParent()
-    emit('streaming', false)
-    inputLoading.value = false
+    finishIfPending(placeholderId)
   }
 }
 
 // ———————————————————————————
-// 视频生成：双轨轮询
-//  Track A (保守): 每 120s 调状态 API，等上次完成再发下次
-//  Track B (乐观): 每 120s 也调状态 API，错开 60s，互不阻塞
-//  任一条拿到结果 → 两条都停
+// 视频生成：单链轮询
+//  之前是双轨（A 120s 起 / B 60s 起）：请求量翻倍、两条链抢着改同一条消息，
+//  而用户要等满 60s 才见到第一个反馈。改成一条链——3s 首查、之后每 8s 一次。
 // ———————————————————————————
-let videoPollA: ReturnType<typeof setTimeout> | null = null
-let videoPollB: ReturnType<typeof setTimeout> | null = null
+const VIDEO_FIRST_DELAY_MS = 3_000
+const VIDEO_INTERVAL_MS = 8_000
+/** 超过它就别耗着用户了，落错误态给个准话 */
+const VIDEO_MAX_WAIT_MS = 8 * 60 * 1000
+/** 偶发抖动容忍，连续这么多次失败才判定真出事 */
+const VIDEO_MAX_FAIL_STREAK = 3
+
+interface VideoTask {
+  videoId: string
+  msgId: number
+  startedAt: number
+  progress: number | null
+  timer: ReturnType<typeof setTimeout> | null
+  failStreak: number
+  ctrl: AbortController
+}
+/** 支持多条并存：刷新恢复时历史里可能不止一条卡在"生成中" */
+const videoTasks = new Map<number, VideoTask>()
+let videoTicker: ReturnType<typeof setInterval> | null = null
+
+function formatWait(sec: number): string {
+  if (sec < 60) return `${sec}s`
+  return `${Math.floor(sec / 60)}m ${sec % 60}s`
+}
+
+/** 唯一的"生成中"文案写入者：每秒刷新，让用户看得见时间在走 */
+function ensureVideoTicker() {
+  if (videoTicker) return
+  videoTicker = setInterval(() => {
+    if (videoTasks.size === 0) { stopVideoTicker(); return }
+    const now = Date.now()
+    for (const task of videoTasks.values()) {
+      const sec = Math.max(0, Math.floor((now - task.startedAt) / 1000))
+      const pct = task.progress != null && task.progress > 0 ? `（${task.progress}%）` : ''
+      patchMsg(task.msgId, { content: `🎬 生成中… 已等待 ${formatWait(sec)}${pct}` })
+    }
+  }, 1000)
+}
+
+function stopVideoTicker() {
+  if (videoTicker) { clearInterval(videoTicker); videoTicker = null }
+}
 
 async function sendVideo() {
   const prompt = inputText.value.trim()
@@ -346,6 +460,12 @@ async function sendVideo() {
   inputText.value = ''
   inputLoading.value = true
   emit('streaming', true)
+
+  const ctrl = new AbortController()
+  abortCtrl.value = ctrl
+  // 创建请求还在途时停止按钮就已经可点，这时还拿不到 video_id。
+  // 不先占位，stopStream 会因 pending 为空而把后台恢复的其它视频轮询一并打死。
+  pending.value = { id: -1, kind: 'video' }
 
   localMsgs.value = [...localMsgs.value, {
     id: Date.now(), conversation_id: props.conversationId, role: 'user',
@@ -365,65 +485,146 @@ async function sendVideo() {
       height: h, width: w, num_frames: frames, frame_rate: fps,
       negative_prompt: videoNegativePrompt.value || undefined,
       extra_body: Object.keys(extra).length > 0 ? extra : undefined,
-    })
+    }, ctrl.signal)
     const vid = Date.now()
+    pending.value = { id: vid, kind: 'video' }
     localMsgs.value = [...localMsgs.value, {
       id: vid, conversation_id: props.conversationId, role: 'assistant',
-      content: `🎬 视频生成中... 预计 ${computedDuration.value}s`,
+      content: '🎬 生成中… 已等待 0s',
       metadata: { video_id: result.video_id, status: 'queued' },
-      created_at: new Date().toISOString(),
+      created_at: new Date().toISOString(), status: 'streaming',
     }]
     videoRefUrl.value = ''
     scrollToBottom()
-    startDualPolling(result.video_id, vid)
+    startVideoPolling(result.video_id, vid)
   } catch (e: unknown) {
-    toast.error(e instanceof Error ? e.message : '视频创建失败')
-    emit('streaming', false)
-    inputLoading.value = false
+    if (!isAbortError(e)) toast.error(e instanceof Error ? e.message : '视频创建失败')
+    finishChat()
   }
 }
 
-async function tryCheckVideo(videoId: string, msgId: number): Promise<boolean> {
+/** 单次状态查询；返回 true 表示这条任务已收口，无需再排下一轮 */
+async function checkVideoOnce(task: VideoTask): Promise<boolean> {
   try {
-    const s = await pollVideoStatus(videoId, props.conversationId)
+    const s = await pollVideoStatus(task.videoId, props.conversationId, task.ctrl.signal)
+    if (!videoTasks.has(task.msgId)) return true // 等待期间被停掉了，别再写回
+    task.failStreak = 0
     if (s.status === 'completed') {
-      localMsgs.value = localMsgs.value.map((m) => m.id === msgId ? { ...m, content: '视频已生成完成', metadata: { video_id: videoId, status: 'completed', video_url: s.video_url, seconds: s.seconds } } : m)
-      syncToParent(); stopDualPolling(); emit('streaming', false); inputLoading.value = false
+      patchMsg(task.msgId, {
+        content: '视频已生成完成',
+        metadata: { video_id: task.videoId, status: 'completed', video_url: s.video_url, seconds: s.seconds },
+        status: 'done',
+      })
+      settleVideo(task)
       return true
-    } else if (s.status === 'failed') {
-      localMsgs.value = localMsgs.value.map((m) => m.id === msgId ? { ...m, content: `❌ 视频生成失败：${s.error ?? '未知'}`, metadata: { video_id: videoId, status: 'failed' } } : m)
-      syncToParent(); stopDualPolling(); emit('streaming', false); inputLoading.value = false
-      return true
-    } else {
-      localMsgs.value = localMsgs.value.map((m) => m.id === msgId ? { ...m, content: `🎬 视频生成中 (${s.progress ?? 0}%)...`, metadata: { video_id: videoId, status: s.status } } : m)
     }
-  } catch { /* 拦截/超时不中断，下轮继续 */ }
-  return false
-}
-
-function startDualPolling(videoId: string, msgId: number) {
-  function scheduleA() {
-    videoPollA = setTimeout(async () => {
-      const done = await tryCheckVideo(videoId, msgId)
-      if (!done) scheduleA()
-    }, 120_000)
+    // 后端未配置模型 / 网络失败 / 上游轮询出错都返回 HTTP 200 + status:'error'，
+    // 只认 failed 会把这些当成"还在生成"，一路假装转圈到 8 分钟超时。
+    // 未知状态同样按终态处理，宁可报错也不让用户干等。
+    const PENDING = ['queued', 'in_progress', 'running', 'processing']
+    if (!PENDING.includes(s.status)) {
+      failVideo(task, `❌ 视频生成失败：${s.error ?? s.status ?? '未知'}`)
+      return true
+    }
+    task.progress = s.progress ?? null
+    patchMsg(task.msgId, { metadata: { video_id: task.videoId, status: s.status } })
+    return false
+  } catch (e) {
+    if (isAbortError(e)) return true // 主动停止：静默退出，气泡由 stopStream 收口
+    task.failStreak += 1
+    // 全盘静默会让"查不动了"看起来跟"还在生成"一模一样，连续失败必须说话
+    if (task.failStreak >= VIDEO_MAX_FAIL_STREAK) {
+      toast.error('视频状态查询连续失败，已停止轮询')
+      failVideo(task, '❌ 视频状态查询失败，请稍后重试')
+      return true
+    }
+    return false
   }
-  function scheduleB() {
-    videoPollB = setTimeout(async () => {
-      const done = await tryCheckVideo(videoId, msgId)
-      if (!done) scheduleB()
-    }, 120_000)
+}
+
+async function pollTick(task: VideoTask) {
+  if (!videoTasks.has(task.msgId)) return
+  const done = await checkVideoOnce(task)
+  if (done || !videoTasks.has(task.msgId)) return
+  if (Date.now() - task.startedAt > VIDEO_MAX_WAIT_MS) {
+    failVideo(task, '⏱ 视频生成超时，请稍后重试')
+    return
   }
-  scheduleA() // Track A: 120s 后首次
-  videoPollB = setTimeout(() => scheduleB(), 60_000) // Track B: 60s 后首次（错开半周期）
+  task.timer = setTimeout(() => { void pollTick(task) }, VIDEO_INTERVAL_MS)
 }
 
-function stopDualPolling() {
-  if (videoPollA) { clearTimeout(videoPollA); videoPollA = null }
-  if (videoPollB) { clearTimeout(videoPollB); videoPollB = null }
+function startVideoPolling(videoId: string, msgId: number, startedAt = Date.now()) {
+  stopVideoTask(msgId) // 同一条消息只挂一条链，防止重发/恢复叠成双份请求
+  const task: VideoTask = {
+    videoId, msgId, startedAt, progress: null, timer: null, failStreak: 0, ctrl: new AbortController(),
+  }
+  videoTasks.set(msgId, task)
+  task.timer = setTimeout(() => { void pollTick(task) }, VIDEO_FIRST_DELAY_MS)
+  ensureVideoTicker()
 }
 
-onBeforeUnmount(() => { stopDualPolling(); abortCtrl.value?.abort() })
+function settleVideo(task: VideoTask) {
+  stopVideoTask(task.msgId)
+  syncToParent()
+  finishIfPending(task.msgId)
+  scrollToBottom()
+}
+
+function failVideo(task: VideoTask, text: string) {
+  patchMsg(task.msgId, {
+    content: text,
+    metadata: { video_id: task.videoId, status: 'failed' },
+    status: 'error',
+  })
+  settleVideo(task)
+}
+
+function stopVideoTask(msgId: number) {
+  const task = videoTasks.get(msgId)
+  if (!task) return
+  if (task.timer) clearTimeout(task.timer)
+  task.ctrl.abort()
+  videoTasks.delete(msgId)
+  if (videoTasks.size === 0) stopVideoTicker()
+}
+
+function stopVideoPolling() {
+  for (const task of videoTasks.values()) {
+    if (task.timer) clearTimeout(task.timer)
+    task.ctrl.abort()
+  }
+  videoTasks.clear()
+  stopVideoTicker()
+}
+
+/**
+ * 刷新页面后 setTimeout 链随组件一起没了，历史里 queued/in_progress 的视频会永远停在转圈。
+ * 挂载/换会话时重新接上，起算点用消息创建时间，超时上限才算得准。
+ */
+function resumePendingVideos() {
+  for (const m of localMsgs.value) {
+    const st = m.metadata?.status
+    const videoId = m.metadata?.video_id
+    if (!videoId || (st !== 'queued' && st !== 'in_progress')) continue
+    if (videoTasks.has(m.id)) continue
+    const parsed = new Date(m.created_at).getTime()
+    const startedAt = Number.isFinite(parsed) ? parsed : Date.now()
+    // 后端只在 completed 时回写 metadata，失败/放弃的视频在库里永远是 queued。
+    // 不卡陈旧度的话，每次进会话都会给这些僵尸任务各起一条轮询、各发一次真实请求。
+    if (Date.now() - startedAt > VIDEO_MAX_WAIT_MS) {
+      patchMsg(m.id, {
+        content: '⏱ 视频生成超时，请稍后重试',
+        metadata: { ...m.metadata, status: 'failed' },
+        status: 'error',
+      })
+      continue
+    }
+    startVideoPolling(videoId, m.id, startedAt)
+  }
+}
+
+onMounted(resumePendingVideos)
+onBeforeUnmount(() => { stopVideoPolling(); abortCtrl.value?.abort() })
 
 // ———————————————————————————
 // 提交

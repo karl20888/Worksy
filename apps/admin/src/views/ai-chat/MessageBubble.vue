@@ -58,8 +58,8 @@ function openImage() {
         <div v-else-if="videoStatus === 'failed'" class="text-xs text-destructive">视频生成失败，请重试</div>
       </div>
 
-      <!-- 流式闪烁光标 -->
-      <span v-if="isAssistant && !message.content && !hasImage && !hasVideo" class="inline-block w-2 h-4 bg-current ml-0.5 animate-pulse align-middle" />
+      <!-- 流式闪烁光标：只认显式的 streaming 态；靠"content 为空"推断会让出错的空气泡永远闪 -->
+      <span v-if="isAssistant && message.status === 'streaming' && !hasImage && !hasVideo" class="inline-block w-2 h-4 bg-current ml-0.5 animate-pulse align-middle" />
     </div>
 
     <!-- 用户头像 -->

@@ -15,6 +15,13 @@ export interface ConversationView {
   updated_at: string
 }
 
+/**
+ * 气泡的前端生命周期标记：**仅前端用、不落库**（后端不返回该字段）。
+ * 之所以要它：靠"content 为空"判断"还在生成"会把出错留下的空气泡也当成生成中，
+ * 于是闪烁光标永不停下、用户以为一直在转——状态必须显式表达，不能靠内容反推。
+ */
+export type MessageStatus = 'streaming' | 'error' | 'done'
+
 export interface MessageView {
   id: number
   conversation_id: number
@@ -31,6 +38,7 @@ export interface MessageView {
     seconds?: string
   } | null
   created_at: string
+  status?: MessageStatus
 }
 
 export interface ConversationDetail {
@@ -190,12 +198,13 @@ export async function generateImage(
   prompt: string,
   size?: string,
   extraBody?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<ImageGenResult> {
   const { data } = await client.post(`/ai-chat/conversations/${convId}/image`, {
     prompt,
     size: size || '1024x768',
     extra_body: extraBody,
-  }, { timeout: 120000 }) // 图片生成需 15-60s
+  }, { timeout: 120000, signal }) // 图片生成需 15-60s；signal 让"停止"能真正掐断请求
   return data
 }
 
@@ -217,23 +226,26 @@ export async function createVideoTask(
   convId: number,
   prompt: string,
   params?: VideoParams,
+  signal?: AbortSignal,
 ): Promise<VideoCreateResult> {
   const { data } = await client.post(`/ai-chat/conversations/${convId}/video`, {
     prompt,
     ...params,
-  }, { timeout: 60000 })
+  }, { timeout: 60000, signal })
   return data
 }
 
 export async function pollVideoStatus(
   videoId: string,
   conversationId?: number,
+  signal?: AbortSignal,
 ): Promise<VideoPollResult> {
   const params = conversationId ? { conversation_id: conversationId } : {}
   // completed 态后端要下载视频落盘（10-20s），默认 15s 超时会误杀，调到 60s
   const { data } = await client.get(`/ai-chat/videos/${videoId}/status`, {
     params,
     timeout: 60000,
+    signal,
   })
   return data
 }

@@ -1116,7 +1116,8 @@ pub async fn poll_video(
     Path(video_id): Path<String>,
     Query(q): Query<PollVideoQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    rate_limit::ensure_ai_rate(&state, user.org_id, user.id).await?;
+    // 轮询走独立的宽松桶：前端每几秒查一次状态，占生成配额会把用户自己的聊天挤成 429
+    rate_limit::ensure_ai_poll_rate(&state, user.org_id, user.id).await?;
     // 带会话时先校验归属：轮询会用我方 key 打上游、落盘文件、回写消息，
     // 不校验就等于让任何人拿别人的会话 id 触发这些副作用。
     if let Some(cid) = q.conversation_id {

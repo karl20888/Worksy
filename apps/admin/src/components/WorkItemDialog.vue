@@ -159,20 +159,68 @@ const aiInput = ref('')
 const aiPreview = ref('')
 const aiLoading = ref(false)
 
-function applyDraft(d: DraftResult) {
+/** AI 起草会整片改写表单，留一份改前快照才有"后悔药" */
+type DraftSnapshot = Pick<
+  typeof form,
+  'type' | 'title' | 'description' | 'priority' | 'acceptance_criteria' | 'story_point' | 'severity' | 'reproduce_steps'
+>
+const draftSnapshot = ref<DraftSnapshot | null>(null)
+
+/** 富文本存的是 HTML，去标签去空白后再判空；与模板一致视同"没动过" */
+function hasUserContent(value: string, template = ''): boolean {
+  const norm = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, '')
+  const v = norm(value)
+  return v.length > 0 && v !== norm(template)
+}
+
+/** 返回是否真的落笔（用户在二次确认里点了取消就不落） */
+async function applyDraft(d: DraftResult): Promise<boolean> {
+  const willOverwrite =
+    (!!d.description && hasUserContent(form.description, USER_STORY_TEMPLATE)) ||
+    (!!d.acceptance_criteria && hasUserContent(form.acceptance_criteria, AC_TEMPLATE))
+  if (willOverwrite) {
+    const ok = await confirmDialog({
+      title: 'AI 草稿会覆盖已填内容',
+      message: '描述 / 验收标准里已经有你写的内容，套用草稿会替换掉它们。\n（覆盖后仍可点「撤销本次覆盖」还原）\n\n继续吗？',
+      type: 'warning',
+      confirmText: '覆盖',
+    })
+    if (!ok) return false
+  }
+
+  draftSnapshot.value = {
+    type: form.type,
+    title: form.title,
+    description: form.description,
+    priority: form.priority,
+    acceptance_criteria: form.acceptance_criteria,
+    story_point: form.story_point,
+    severity: form.severity,
+    reproduce_steps: form.reproduce_steps,
+  }
+
   if (d.type && ['story', 'task', 'bug'].includes(d.type)) form.type = d.type as WorkItemType
   if (d.title) form.title = d.title
-  form.description = d.description ?? ''
+  // 模型没给的字段一律不动：拿 undefined 去清空用户手打的内容是纯粹的破坏
+  if (d.description) form.description = d.description
   if (d.priority && ['p0', 'p1', 'p2', 'p3'].includes(d.priority)) form.priority = d.priority as WorkItemPriority
-  form.acceptance_criteria = d.acceptance_criteria ?? ''
+  if (d.acceptance_criteria) form.acceptance_criteria = d.acceptance_criteria
   if (d.story_point != null) {
     const sp = Number(d.story_point)
     if ([1, 2, 3, 5, 8, 13, 21].includes(sp)) form.story_point = sp
   }
   if (d.type === 'bug' && d.extras) {
-    form.severity = d.extras.severity ?? ''
-    form.reproduce_steps = d.extras.reproduce_steps ?? ''
+    if (d.extras.severity) form.severity = d.extras.severity
+    if (d.extras.reproduce_steps) form.reproduce_steps = d.extras.reproduce_steps
   }
+  return true
+}
+
+function undoDraft() {
+  if (!draftSnapshot.value) return
+  Object.assign(form, draftSnapshot.value)
+  draftSnapshot.value = null
+  toast.success('已还原到 AI 起草前')
 }
 
 async function onAiDraft() {
@@ -186,7 +234,11 @@ async function onAiDraft() {
       { input, project_id: projectId, type: form.type },
       {
         onDelta: (t) => { aiPreview.value += t },
-        onResult: (d) => { applyDraft(d); toast.success('已生成草稿，请审阅后保存') },
+        onResult: (d) => {
+          void applyDraft(d).then((applied) => {
+            if (applied) toast.success('已生成草稿，请审阅后保存')
+          })
+        },
         onError: (m) => toast.error(`起草失败：${m}`),
       },
     )
@@ -287,6 +339,9 @@ async function reset() {
   bugExtras.value = null
   parentSnapshot.value = null
   loadedWi.value = null
+  aiInput.value = ''
+  aiPreview.value = ''
+  draftSnapshot.value = null
 
   // 根据父类型推断默认创建类型：story → task；否则跟随 defaultType / 'task'
   let defaultType: WorkItemType = props.defaultType ?? 'task'
@@ -804,9 +859,19 @@ const openProxy = computed({
             <UiTextarea v-model="aiInput" :rows="2" placeholder="用一句话描述需求，AI 帮你补全标题/描述/验收标准…" />
             <div class="flex items-center justify-between">
               <span class="text-xs text-[var(--color-text-faint)]">生成后可自由修改再保存</span>
-              <UiButton size="sm" variant="primary" :loading="aiLoading" @click="onAiDraft">
-                <Sparkles :size="13" /> 生成草稿
-              </UiButton>
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="draftSnapshot"
+                  type="button"
+                  class="text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:underline cursor-pointer"
+                  @click="undoDraft"
+                >
+                  撤销本次覆盖
+                </button>
+                <UiButton size="sm" variant="primary" :loading="aiLoading" @click="onAiDraft">
+                  <Sparkles :size="13" /> 生成草稿
+                </UiButton>
+              </div>
             </div>
             <div
               v-if="aiPreview"

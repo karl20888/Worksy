@@ -21,9 +21,21 @@ fn resolve_limit(configured: Option<i64>) -> i64 {
     configured.unwrap_or(DEFAULT_AI_RATE_PER_MIN)
 }
 
-/// 每用户请求时间戳滑动窗口。
+/// 限流桶：状态轮询与真正产生 LLM 计费的生成请求分开计数。
+/// 前端视频轮询每 8s 一次（7.5 次/分），跟生成共用一个桶会直接吃掉用户四分之一配额，
+/// 多条视频并行恢复时甚至把用户自己的聊天打成 429。
+#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
+pub enum RateBucket {
+    Generate,
+    Poll,
+}
+
+/// 轮询桶相对生成桶放宽的倍数。
+const POLL_RATE_MULTIPLIER: i64 = 8;
+
+/// 每用户请求时间戳滑动窗口（按桶隔离）。
 #[derive(Default)]
-pub struct AiRateWindows(Mutex<HashMap<i64, VecDeque<Instant>>>);
+pub struct AiRateWindows(Mutex<HashMap<(RateBucket, i64), VecDeque<Instant>>>);
 
 impl AiRateWindows {
     /// 当前仍被跟踪的用户数（窗口回收是否生效的观测点）。
@@ -34,7 +46,7 @@ impl AiRateWindows {
 
     /// 纯窗口判定：limit<=0 恒放行；放行时记录本次时间戳。
     /// now 由调用方传入，便于单测推演时间。
-    fn check(&self, user_id: i64, limit: i64, now: Instant) -> bool {
+    fn check(&self, bucket: RateBucket, user_id: i64, limit: i64, now: Instant) -> bool {
         if limit <= 0 {
             return true;
         }
@@ -48,7 +60,7 @@ impl AiRateWindows {
             }
             !q.is_empty()
         });
-        let q = map.entry(user_id).or_default();
+        let q = map.entry((bucket, user_id)).or_default();
         if (q.len() as i64) >= limit {
             return false;
         }
@@ -57,21 +69,49 @@ impl AiRateWindows {
     }
 }
 
+/// 状态轮询前置检查：走独立的宽松桶，不占用户的生成配额。
+pub async fn ensure_ai_poll_rate(
+    state: &AppState,
+    org_id: i64,
+    user_id: i64,
+) -> Result<(), ApiError> {
+    ensure_rate(state, org_id, user_id, RateBucket::Poll).await
+}
+
 /// AI 调用前置检查：读配置 → 滑动窗口判定 → 超限 429。
 pub async fn ensure_ai_rate(state: &AppState, org_id: i64, user_id: i64) -> Result<(), ApiError> {
+    ensure_rate(state, org_id, user_id, RateBucket::Generate).await
+}
+
+async fn ensure_rate(
+    state: &AppState,
+    org_id: i64,
+    user_id: i64,
+    bucket: RateBucket,
+) -> Result<(), ApiError> {
     let configured = system_setting::Entity::find()
         .filter(system_setting::Column::OrgId.eq(org_id))
         .filter(system_setting::Column::Key.eq(system_setting::KEY_AI_RATE_LIMIT_PER_MINUTE))
         .one(&state.db)
         .await?
         .and_then(|s| s.value.as_i64());
-    let limit = resolve_limit(configured);
-    if state.ai_rate.check(user_id, limit, Instant::now()) {
+    let limit = bucket_limit(resolve_limit(configured), bucket);
+    if state.ai_rate.check(bucket, user_id, limit, Instant::now()) {
         Ok(())
     } else {
         Err(ApiError::TooManyRequests(format!(
             "AI 调用太频繁：每用户每分钟最多 {limit} 次，请稍后再试"
         )))
+    }
+}
+
+/// 轮询桶按倍数放宽：它只是查状态，不产生 LLM 计费。
+fn bucket_limit(limit: i64, bucket: RateBucket) -> i64 {
+    match bucket {
+        RateBucket::Generate => limit,
+        // limit<=0 表示不限流，放大后必须仍是不限流
+        RateBucket::Poll if limit > 0 => limit.saturating_mul(POLL_RATE_MULTIPLIER),
+        RateBucket::Poll => limit,
     }
 }
 
@@ -100,11 +140,11 @@ mod tests {
     fn idle_user_windows_are_evicted() {
         let w = AiRateWindows::default();
         let t0 = Instant::now();
-        w.check(1, 5, t0);
-        w.check(2, 5, t0);
+        w.check(RateBucket::Generate, 1, 5, t0);
+        w.check(RateBucket::Generate, 2, 5, t0);
         assert_eq!(w.tracked_users(), 2);
         // 一小时后另一个用户来访：早已过期的窗口不该继续占着内存
-        w.check(3, 5, t0 + Duration::from_secs(3600));
+        w.check(RateBucket::Generate, 3, 5, t0 + Duration::from_secs(3600));
         assert_eq!(w.tracked_users(), 1, "过期用户窗口必须回收");
     }
 
@@ -113,23 +153,52 @@ mod tests {
         let w = AiRateWindows::default();
         let now = Instant::now();
         for _ in 0..100 {
-            assert!(w.check(1, 0, now));
+            assert!(w.check(RateBucket::Generate, 1, 0, now));
         }
         // 负数同样视为不限流
-        assert!(w.check(1, -1, now));
+        assert!(w.check(RateBucket::Generate, 1, -1, now));
+    }
+
+    #[test]
+    fn polling_does_not_consume_generate_quota() {
+        let w = AiRateWindows::default();
+        let t0 = Instant::now();
+        // 轮询把自己的桶打满
+        for i in 0..2 {
+            assert!(w.check(RateBucket::Poll, 5, 2, t0 + Duration::from_secs(i)));
+        }
+        assert!(!w.check(RateBucket::Poll, 5, 2, t0 + Duration::from_secs(3)));
+        // 生成桶必须毫发无伤——否则查状态就能把用户的生成额度吃光
+        assert!(w.check(RateBucket::Generate, 5, 2, t0 + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn poll_bucket_is_looser_than_generate() {
+        assert_eq!(bucket_limit(30, RateBucket::Generate), 30);
+        assert_eq!(
+            bucket_limit(30, RateBucket::Poll),
+            30 * POLL_RATE_MULTIPLIER
+        );
+    }
+
+    #[test]
+    fn unlimited_stays_unlimited_in_poll_bucket() {
+        // 放大不能把"不限流"变成有限
+        assert_eq!(bucket_limit(0, RateBucket::Poll), 0);
+        assert_eq!(bucket_limit(-1, RateBucket::Poll), -1);
     }
 
     #[test]
     fn over_limit_rejected_then_window_slides() {
         let w = AiRateWindows::default();
         let t0 = Instant::now();
-        assert!(w.check(7, 2, t0));
-        assert!(w.check(7, 2, t0 + Duration::from_secs(1)));
+        assert!(w.check(RateBucket::Generate, 7, 2, t0));
+        assert!(w.check(RateBucket::Generate, 7, 2, t0 + Duration::from_secs(1)));
         // 第 3 次（窗口内）拒绝
-        assert!(!w.check(7, 2, t0 + Duration::from_secs(2)));
+        assert!(!w.check(RateBucket::Generate, 7, 2, t0 + Duration::from_secs(2)));
         // 61s 后最早一条滑出窗口 → 放行
-        assert!(w.check(7, 2, t0 + Duration::from_secs(61)));
+        assert!(w.check(RateBucket::Generate, 7, 2, t0 + Duration::from_secs(61)));
         // 用户隔离：别的用户不受影响
-        assert!(w.check(8, 2, t0 + Duration::from_secs(2)));
+        assert!(w.check(RateBucket::Generate, 8, 2, t0 + Duration::from_secs(2)));
     }
 }

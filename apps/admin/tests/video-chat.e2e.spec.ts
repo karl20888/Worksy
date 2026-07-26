@@ -78,16 +78,15 @@ test.describe('AI 视频聊天端到端测试', () => {
       // 尝试找到并修改 setTimeout 调用的间隔
       console.log('E2E: 尝试加速视频状态轮询...')
 
-      // 覆盖全局 setTimeout 来加速轮询
+      // 覆盖全局 setTimeout 来加速轮询（前端为单链轮询：首查 3s、之后每 8s）
       const originalSetTimeout = window.setTimeout
-      window.setTimeout = function(callback: Function, delay: number, ...args: any[]) {
-        // 如果是视频轮询的 120s 或 60s，改为 2s
-        if (delay === 120000 || delay === 60000) {
+      window.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay === 8000) {
           console.log(`E2E: 加速轮询间隔 ${delay}ms → 2000ms`)
           return originalSetTimeout.call(window, callback, 2000, ...args)
         }
         return originalSetTimeout.call(window, callback, delay, ...args)
-      } as any
+      }) as typeof window.setTimeout
     })
 
     // 现在等待状态变化 - 最多等 30 秒（实际测试时后端应该 mock 或快速返回）
