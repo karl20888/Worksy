@@ -1,20 +1,32 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Plus, Trash2, MessageSquare, ImageIcon, Video, Pencil } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import { Plus, Trash2, MessageSquare, ImageIcon, Video, Pencil, FolderGit2 } from 'lucide-vue-next'
+import { UiSelect, type SelectOption } from '@/ui'
 import type { ConversationView } from '@/api/aiChat'
+import type { Project } from '@/api/projects'
 
-defineProps<{
+const props = defineProps<{
   conversations: ConversationView[]
   activeId: number | null
   disabled: boolean
+  projects: Project[]
 }>()
 
 const emit = defineEmits<{
   select: [id: number]
-  create: [agentType: string]
+  create: [agentType: string, projectId: number | null]
   delete: [id: number]
   rename: [id: number, title: string]
 }>()
+
+// 只在"新建"这一刻生效：会话建好后项目就定死了，这里不做事后改绑
+const newConvProjectId = ref<number | null>(null)
+const projectOptions = computed<SelectOption[]>(() =>
+  props.projects.map((p) => ({ label: `${p.key} · ${p.name}`, value: p.id })),
+)
+const projectNameOf = computed<Record<number, string>>(() =>
+  Object.fromEntries(props.projects.map((p) => [p.id, p.name])),
+)
 
 const editingId = ref<number | null>(null)
 const editTitle = ref('')
@@ -45,11 +57,18 @@ function cancelRename() {
 
 <template>
   <div class="w-[260px] border-r border-border bg-background flex flex-col shrink-0">
-    <!-- 新建按钮 -->
-    <div class="p-3">
+    <!-- 新建按钮 + 项目绑定 -->
+    <div class="p-3 flex flex-col gap-2">
+      <UiSelect
+        v-model="newConvProjectId"
+        :options="projectOptions"
+        size="sm"
+        clearable
+        placeholder="不绑定项目（通用）"
+      />
       <button
         class="flex items-center gap-2 w-full px-3 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
-        @click="emit('create', 'chat')"
+        @click="emit('create', 'chat', newConvProjectId)"
       >
         <Plus class="size-4" />
         新建对话
@@ -96,6 +115,18 @@ function cancelRename() {
             {{ conv.title }}
           </span>
         </template>
+        <!-- 绑定项目：一眼看出这个会话挂在哪，未知 id（跨组织/已删）就不显示 -->
+        <div v-if="conv.project_id && projectNameOf[conv.project_id]" class="mt-0.5 ml-6">
+          <span
+            class="inline-flex items-center gap-1 max-w-[150px] px-1.5 py-px rounded text-[11px]
+                   bg-[var(--color-primary-soft)] text-[var(--color-primary)]"
+            :title="projectNameOf[conv.project_id]"
+          >
+            <FolderGit2 class="size-3 shrink-0" />
+            <span class="truncate">{{ projectNameOf[conv.project_id] }}</span>
+          </span>
+        </div>
+
         <!-- 操作按钮 -->
         <span class="absolute right-2 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-1">
           <button

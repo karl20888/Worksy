@@ -3,11 +3,18 @@ import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import type { MessageView } from '@/api/aiChat'
 import MarkdownContent from './MarkdownContent.vue'
+import RefChips from './RefChips.vue'
+import { fallbackChip, type ChatRefChip } from './refChip'
 
-const props = defineProps<{
-  message: MessageView
-  aiAvatarUrl: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    message: MessageView
+    aiAvatarUrl: string | null
+    /** token → 标签的解析结果，由 ChatView 统一批量解析后下发 */
+    refLabels?: Record<string, ChatRefChip>
+  }>(),
+  { refLabels: () => ({}) },
+)
 
 const auth = useAuthStore()
 
@@ -20,6 +27,13 @@ const hasImage = computed(() => !!props.message.metadata?.image_url)
 const hasVideo = computed(() => !!props.message.metadata?.video_id)
 const videoStatus = computed(() => props.message.metadata?.status ?? '')
 const videoUrl = computed(() => props.message.metadata?.video_url ?? '')
+
+/** 这条消息当时喂给 AI 的业务引用（只读回看） */
+const refChips = computed<ChatRefChip[]>(() =>
+  (props.message.metadata?.refs ?? [])
+    .map((t) => props.refLabels[t] ?? fallbackChip(t))
+    .filter((c): c is ChatRefChip => c !== null),
+)
 
 function openImage() {
   const url = props.message.metadata?.image_url
@@ -43,6 +57,11 @@ function openImage() {
       <!-- 文本：AI Markdown / 用户纯文本 -->
       <MarkdownContent v-if="isAssistant && message.content" :content="message.content" />
       <div v-else-if="isUser && message.content" class="whitespace-pre-wrap break-words">{{ message.content }}</div>
+
+      <!-- 引用回看：气泡底部列出当时喂给 AI 的实体 -->
+      <div v-if="isUser && refChips.length > 0" class="mt-2">
+        <RefChips :chips="refChips" />
+      </div>
 
       <!-- 图片 -->
       <div v-if="hasImage" class="mt-2">

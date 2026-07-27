@@ -11,6 +11,8 @@ export interface ConversationView {
   title: string
   agent_type: string
   user_id: number
+  /** 绑定的项目；null = 不挂项目的全局通用会话（AI 拿不到业务上下文） */
+  project_id?: number | null
   created_at: string
   updated_at: string
 }
@@ -36,6 +38,8 @@ export interface MessageView {
     status?: string
     video_url?: string
     seconds?: string
+    /** 这条消息喂给 AI 的业务引用，形如 ["work_item:12"]；供气泡回看 */
+    refs?: string[]
   } | null
   created_at: string
   status?: MessageStatus
@@ -95,13 +99,18 @@ export interface ChatHandlers {
   onTitleChanged?: (title: string) => void
 }
 
-/** SSE 流式文本聊天，可选 imageUrl 触发多模态视觉理解 */
+/**
+ * SSE 流式文本聊天。
+ * imageUrl 触发多模态视觉理解；refs 形如 `["work_item:12"]`，让后端把业务实体正文注入上下文。
+ * 新参数一律追加在末位，老调用点不用改。
+ */
 export async function streamChat(
   convId: number,
   content: string,
   handlers: ChatHandlers,
   signal?: AbortSignal,
   imageUrl?: string,
+  refs?: string[],
 ): Promise<void> {
   const auth = useAuthStore()
   try {
@@ -111,7 +120,12 @@ export async function streamChat(
         'content-type': 'application/json',
         authorization: `Bearer ${auth.token}`,
       },
-      body: JSON.stringify({ content, image_url: imageUrl ?? null }),
+      // 空数组直接省掉键，别给后端塞个没意义的 []
+      body: JSON.stringify({
+        content,
+        image_url: imageUrl ?? null,
+        refs: refs && refs.length > 0 ? refs : undefined,
+      }),
       signal,
       openWhenHidden: true,
       async onopen(res) {
@@ -170,8 +184,16 @@ export async function listConversations(agentType?: string): Promise<Conversatio
   return data
 }
 
-export async function createConversation(agentType: string, title?: string): Promise<ConversationView> {
-  const { data } = await client.post('/ai-chat/conversations', { agent_type: agentType, title })
+export async function createConversation(
+  agentType: string,
+  title?: string,
+  projectId?: number | null,
+): Promise<ConversationView> {
+  const { data } = await client.post('/ai-chat/conversations', {
+    agent_type: agentType,
+    title,
+    project_id: projectId ?? undefined,
+  })
   return data
 }
 

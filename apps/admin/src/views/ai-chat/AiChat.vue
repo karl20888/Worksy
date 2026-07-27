@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { MessageSquare } from 'lucide-vue-next'
 import client from '@/api/client'
 import ConversationList from './ConversationList.vue'
 import ChatView from './ChatView.vue'
 import type { ConversationView, MessageView } from '@/api/aiChat'
 import { listConversations, createConversation, getConversation, deleteConversation, updateConversation } from '@/api/aiChat'
+import { listProjects, type Project } from '@/api/projects'
 import { toast } from '@/ui'
 
 const conversations = ref<ConversationView[]>([])
@@ -14,6 +15,19 @@ const messages = ref<MessageView[]>([])
 const streaming = ref(false)
 const loading = ref(false)
 const aiAvatarUrl = ref<string | null>(null)
+const projects = ref<Project[]>([])
+
+/** 当前会话绑定的项目：决定 ChatView 里能不能 @ 引用业务实体 */
+const activeProjectId = computed<number | null>(
+  () => conversations.value.find((c) => c.id === activeId.value)?.project_id ?? null,
+)
+
+async function loadProjects() {
+  try {
+    projects.value = await listProjects()
+  } catch { /* 拿不到项目只是不能绑定，不该拦住聊天 */ }
+}
+loadProjects()
 
 // 加载系统设置（AI 头像）
 async function loadSettings() {
@@ -47,9 +61,9 @@ async function selectConversation(id: number) {
   }
 }
 
-async function handleCreate(agentType: string) {
+async function handleCreate(agentType: string, projectId: number | null = null) {
   try {
-    const conv = await createConversation(agentType)
+    const conv = await createConversation(agentType, undefined, projectId)
     conversations.value.unshift(conv)
     activeId.value = conv.id
     messages.value = []
@@ -111,6 +125,7 @@ refreshConversations().then(() => {
       :conversations="conversations"
       :active-id="activeId"
       :disabled="streaming"
+      :projects="projects"
       @select="selectConversation"
       @create="handleCreate"
       @delete="handleDelete"
@@ -123,6 +138,7 @@ refreshConversations().then(() => {
           :conversation-id="activeId"
           :agent-type="conversations.find(c => c.id === activeId)?.agent_type ?? 'chat'"
           :ai-avatar-url="aiAvatarUrl"
+          :project-id="activeProjectId"
           :messages="messages"
           :streaming="streaming"
           @update:messages="updateMessages"

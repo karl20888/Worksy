@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Send, Square, Paperclip, X } from 'lucide-vue-next'
+import { Send, Square, Paperclip, X, AtSign } from 'lucide-vue-next'
+import { PopoverRoot, PopoverAnchor, PopoverPortal, PopoverContent } from 'reka-ui'
 import { UiSelect, toast, type SelectOption } from '@/ui'
 import MessageBubble from './MessageBubble.vue'
+import RefChips from './RefChips.vue'
+import { toChip, fallbackChip, type ChatRefChip } from './refChip'
+import { useMentionSuggest } from '@/composables/useMentionSuggest'
+import ReferencePicker from '@/components/rich/ReferencePicker.vue'
+import { resolveRefs, type MentionItem, type RefType } from '@/api/references'
 import {
   streamChat,
   generateImage as apiGenerateImage,
@@ -20,6 +26,8 @@ const props = defineProps<{
   aiAvatarUrl: string | null
   messages: MessageView[]
   streaming: boolean
+  /** 会话绑定的项目；null = 全局通用会话，没有业务上下文可引用 */
+  projectId: number | null
 }>()
 
 const emit = defineEmits<{
@@ -40,7 +48,10 @@ const localMsgs = ref<MessageView[]>([...props.messages])
 watch(() => props.conversationId, () => {
   stopVideoPolling()
   localMsgs.value = [...props.messages]
+  refChips.value = [] // 引用是"这条消息"的上下文，换会话不该跟着串台
+  closeRefPicker()
   resumePendingVideos()
+  void ensureRefLabels()
 })
 function syncToParent() { emit('update:messages', [...localMsgs.value]) }
 
@@ -218,6 +229,140 @@ async function handleUpload(e: Event) {
 function clearUploadedImage() { uploadedImageUrl.value = null }
 
 // ———————————————————————————
+// 业务引用：把项目里的需求/文档等 @ 给 AI
+// ———————————————————————————
+/** 只放行内容实体：人塞不进上下文；代码文件还要带 ref/path，本轮不支持 */
+const REF_TYPES: RefType[] = ['work_item', 'document', 'drawing', 'design']
+const MAX_REFS = 10
+
+const suggest = useMentionSuggest(REF_TYPES)
+const refChips = ref<ChatRefChip[]>([])
+const showRefPicker = ref(false)
+/** 输入框里敲 @ 触发时记下这段文字的位置——选中后要抹掉它：引用走 refs 参数，不该留在正文里 */
+const refAnchor = ref<{ start: number; end: number } | null>(null)
+const textareaEl = ref<HTMLTextAreaElement | null>(null)
+
+/** 引用只对文本聊天有意义：生图/生视频接口没有 refs 通道，摆出入口只会误导 */
+const canRef = computed(() => props.projectId != null && mode.value === 'chat')
+
+// 切走聊天模式后残留的弹层会飘在参数区上面，直接收掉
+watch(mode, () => { if (!canRef.value) closeRefPicker() })
+
+/**
+ * 按钮入口=替用户敲一个 @。
+ * 让两条触发路径共用同一套锚点逻辑：既能接着打字筛选，弹层也永远跟着输入框的失焦一起收，
+ * 不会出现"没焦点可失、点哪儿都关不掉"的孤儿弹层。
+ */
+function openRefPicker() {
+  if (!canRef.value) return
+  const el = textareaEl.value
+  const v = inputText.value
+  // 没焦点时 selectionStart 恒为 0，照它插会把 @ 塞到已输入内容的最前面
+  const focused = el != null && document.activeElement === el
+  const pos = focused ? (el.selectionStart ?? v.length) : v.length
+  // 紧贴单词后面的 @ 会被当成邮箱而不触发，补个空格
+  const insert = /[A-Za-z0-9_]/.test(v[pos - 1] ?? '') ? ' @' : '@'
+  inputText.value = v.slice(0, pos) + insert + v.slice(pos)
+  const at = pos + insert.length - 1
+  refAnchor.value = { start: at, end: at + 1 }
+  showRefPicker.value = true
+  void suggest.query(props.projectId!, '')
+  nextTick(() => { el?.focus(); el?.setSelectionRange(at + 1, at + 1) })
+}
+
+function closeRefPicker() {
+  showRefPicker.value = false
+  refAnchor.value = null
+  suggest.reset()
+}
+
+/** 光标左边找 @：找到就把它后面那截当关键词搜（与评论区的触发规则保持一致） */
+function checkRefTrigger(el: HTMLTextAreaElement) {
+  if (!canRef.value) return
+  const value = el.value
+  const cursor = el.selectionStart ?? value.length
+  let i = cursor - 1
+  while (i >= 0) {
+    const c = value[i]
+    if (c === '@') {
+      const prev = i === 0 ? '' : value[i - 1]
+      // 紧跟在字母数字后面的 @ 多半是邮箱，不该弹
+      if (prev !== '' && /[A-Za-z0-9_]/.test(prev)) break
+      const tail = value.slice(i + 1, cursor)
+      if (!/^[A-Za-z0-9_一-龥:.\-/]*$/.test(tail)) break
+      refAnchor.value = { start: i, end: cursor }
+      showRefPicker.value = true
+      suggest.run(props.projectId!, tail)
+      return
+    }
+    if (/\s/.test(c)) break
+    i--
+  }
+  closeRefPicker()
+}
+
+/** 敲出来的 "@关键词" 只是触发器，选完就得抹掉——留在正文里等于给 AI 塞噪音 */
+function stripRefTrigger() {
+  const anchor = refAnchor.value
+  if (!anchor) return
+  const v = inputText.value
+  inputText.value = v.slice(0, anchor.start) + v.slice(anchor.end)
+  const el = textareaEl.value
+  nextTick(() => { el?.focus(); el?.setSelectionRange(anchor.start, anchor.start) })
+}
+
+function addRef(item: MentionItem) {
+  const chip = toChip(item)
+  if (!chip) return
+  // 重复 / 超限也要收掉触发词，否则 "@" 会孤零零留在输入框里跟着消息发出去
+  if (refChips.value.some((c) => c.token === chip.token)) {
+    stripRefTrigger()
+    closeRefPicker()
+    return
+  }
+  if (refChips.value.length >= MAX_REFS) {
+    toast.error(`一次最多引用 ${MAX_REFS} 项`)
+    stripRefTrigger()
+    closeRefPicker()
+    return
+  }
+  refChips.value = [...refChips.value, chip]
+  refLabels.value = { ...refLabels.value, [chip.token]: chip }
+  stripRefTrigger()
+  closeRefPicker()
+}
+
+function removeRef(token: string) {
+  refChips.value = refChips.value.filter((c) => c.token !== token)
+}
+
+/** token → 展示标签。发送时直接写入；历史消息里的靠 resolve 批量补 */
+const refLabels = ref<Record<string, ChatRefChip>>({})
+const resolveTried = new Set<string>()
+
+async function ensureRefLabels() {
+  const want = new Set<string>()
+  for (const m of localMsgs.value) {
+    for (const t of m.metadata?.refs ?? []) {
+      if (!refLabels.value[t] && !resolveTried.has(t)) want.add(t)
+    }
+  }
+  if (want.size === 0) return
+  // 先记账再请求：解析不出来的（实体已删）不该每次进会话都再打一轮接口
+  for (const t of want) resolveTried.add(t)
+  try {
+    const map = await resolveRefs([...want])
+    const next = { ...refLabels.value }
+    for (const [token, r] of Object.entries(map)) {
+      const chip = fallbackChip(token)
+      if (!chip || !r.exists) continue
+      next[token] = { ...chip, label: r.label ?? r.title ?? chip.label }
+    }
+    refLabels.value = next
+  } catch { /* 解析失败留给 fallbackChip 兜底显示 */ }
+}
+
+// ———————————————————————————
 // 滚动
 // ———————————————————————————
 async function scrollToBottom() {
@@ -233,18 +378,25 @@ async function sendChat() {
   const text = inputText.value.trim()
   if (!text || inputLoading.value) return
   const imageUrl = uploadedImageUrl.value
+  const refs = refChips.value.map((c) => c.token)
   inputText.value = ''
   inputLoading.value = true
   emit('streaming', true)
+  closeRefPicker()
 
   const ctrl = new AbortController()
   abortCtrl.value = ctrl
 
+  const userMeta: NonNullable<MessageView['metadata']> = {}
+  if (imageUrl) userMeta.image_url = imageUrl
+  if (refs.length > 0) userMeta.refs = refs
   localMsgs.value = [...localMsgs.value, {
     id: Date.now(), conversation_id: props.conversationId, role: 'user',
-    content: text, metadata: imageUrl ? { image_url: imageUrl } : null, created_at: new Date().toISOString(),
+    content: text, metadata: Object.keys(userMeta).length > 0 ? userMeta : null,
+    created_at: new Date().toISOString(),
   }]
   clearUploadedImage()
+  refChips.value = []
   scrollToBottom()
 
   let assistantText = ''
@@ -300,7 +452,7 @@ async function sendChat() {
     },
   }
 
-  try { await streamChat(props.conversationId, text, handlers, ctrl.signal, imageUrl || undefined) }
+  try { await streamChat(props.conversationId, text, handlers, ctrl.signal, imageUrl || undefined, refs) }
   catch {
     // 走到这儿说明流是异常断的：必须写错误文案，否则占位气泡停在空内容 + streaming 态 = 永久假"生成中"
     if (!ctrl.signal.aborted && !settled) { settled = true; markError(tempId, '⚠️ 生成失败，请重试') }
@@ -623,7 +775,7 @@ function resumePendingVideos() {
   }
 }
 
-onMounted(resumePendingVideos)
+onMounted(() => { resumePendingVideos(); void ensureRefLabels() })
 onBeforeUnmount(() => { stopVideoPolling(); abortCtrl.value?.abort() })
 
 // ———————————————————————————
@@ -634,14 +786,35 @@ function onSubmit() {
   else if (mode.value === 'video') sendVideo()
   else sendChat()
 }
-function onKeydown(e: KeyboardEvent) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit() } }
+function onKeydown(e: KeyboardEvent) {
+  // 引用弹层开着时方向键/回车归它用，否则一敲回车消息就发出去了、选不中候选
+  if (showRefPicker.value) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); suggest.move(1); return }
+    if (e.key === 'ArrowUp') { e.preventDefault(); suggest.move(-1); return }
+    if (e.key === 'Escape') { e.preventDefault(); closeRefPicker(); return }
+    if ((e.key === 'Enter' || e.key === 'Tab') && suggest.active.value) {
+      e.preventDefault()
+      addRef(suggest.active.value)
+      return
+    }
+  }
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit() }
+}
+
+function onInputEvent(e: Event) {
+  const t = e.target as HTMLTextAreaElement
+  nextTick(() => checkRefTrigger(t))
+}
+
+/** 延迟关闭：候选项是 mousedown 选中的，立刻关会让点击落空 */
+function onInputBlur() { setTimeout(closeRefPicker, 150) }
 </script>
 
 <template>
   <div class="flex-1 flex flex-col min-h-0">
     <div ref="scrollContainer" class="flex-1 overflow-y-auto px-4 py-4">
       <div class="max-w-[760px] mx-auto flex flex-col gap-4">
-        <MessageBubble v-for="msg in localMsgs" :key="msg.id" :message="msg" :ai-avatar-url="aiAvatarUrl" />
+        <MessageBubble v-for="msg in localMsgs" :key="msg.id" :message="msg" :ai-avatar-url="aiAvatarUrl" :ref-labels="refLabels" />
         <div v-if="localMsgs.length === 0 && !inputLoading" class="text-center text-muted-foreground py-16">
           <p class="text-lg mb-2">开始对话</p>
           <p class="text-sm">支持文本聊天、图片生成、视频生成，还可以上传图片让 AI 帮你分析</p>
@@ -758,6 +931,11 @@ function onKeydown(e: KeyboardEvent) { if (e.key === 'Enter' && !e.shiftKey) { e
           </div>
         </div>
 
+        <!-- 已选引用（与下方"已上传图片预览"同一块区域、同一套删除交互） -->
+        <div v-if="canRef && refChips.length > 0" class="mb-2">
+          <RefChips :chips="refChips" removable @remove="removeRef" />
+        </div>
+
         <!-- 已上传聊天图片预览 -->
         <div v-if="uploadedImageUrl" class="mb-2 inline-flex items-start gap-2 relative">
           <img :src="uploadedImageUrl" class="max-h-20 rounded-lg border border-border" />
@@ -765,30 +943,64 @@ function onKeydown(e: KeyboardEvent) { if (e.key === 'Enter' && !e.shiftKey) { e
         </div>
 
         <!-- 输入行 -->
-        <div class="flex items-end gap-2">
-          <template v-if="mode === 'chat'">
-            <input ref="fileInput" type="file" accept="image/*" class="hidden" @change="handleUpload" />
-            <button class="p-2 rounded-lg border border-border hover:bg-accent shrink-0 cursor-pointer" :disabled="inputLoading || uploadLoading" title="上传图片" @click="fileInput?.click()">
-              <span v-if="uploadLoading" class="inline-block size-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-              <Paperclip v-else class="size-4" />
-            </button>
-          </template>
-          <textarea v-model="inputText"
-            :placeholder="mode === 'chat' ? '输入消息，Enter 发送...' : mode === 'image' ? '描述你想要的画面...' : '描述你想要的视频...'"
-            rows="1"
-            class="flex-1 resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[40px] max-h-[120px]"
-            :disabled="inputLoading"
-            @keydown="onKeydown"
-          />
-          <button v-if="!inputLoading"
-            class="p-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 shrink-0 cursor-pointer disabled:opacity-50"
-            :disabled="!inputText.trim()" @click="onSubmit"
-          ><Send class="size-4" /></button>
-          <button v-else
-            class="p-2 rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90 shrink-0 cursor-pointer"
-            @click="stopStream"
-          ><Square class="size-4" /></button>
-        </div>
+        <PopoverRoot :open="showRefPicker" @update:open="(v: boolean) => !v && closeRefPicker()">
+          <PopoverAnchor as-child>
+            <div class="flex items-end gap-2">
+              <template v-if="mode === 'chat'">
+                <input ref="fileInput" type="file" accept="image/*" class="hidden" @change="handleUpload" />
+                <button class="p-2 rounded-lg border border-border hover:bg-accent shrink-0 cursor-pointer" :disabled="inputLoading || uploadLoading" title="上传图片" @click="fileInput?.click()">
+                  <span v-if="uploadLoading" class="inline-block size-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                  <Paperclip v-else class="size-4" />
+                </button>
+              </template>
+              <button v-if="canRef"
+                class="p-2 rounded-lg border border-border hover:bg-accent shrink-0 cursor-pointer"
+                :class="showRefPicker ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : ''"
+                :disabled="inputLoading"
+                title="引用项目里的需求/任务/Bug/文档/画板/设计（也可直接在输入框敲 @）"
+                @mousedown.prevent="showRefPicker ? closeRefPicker() : openRefPicker()"
+              ><AtSign class="size-4" /></button>
+              <textarea v-model="inputText"
+                ref="textareaEl"
+                :placeholder="mode === 'chat' ? (canRef ? '输入消息，@ 引用项目内容，Enter 发送...' : '输入消息，Enter 发送...') : mode === 'image' ? '描述你想要的画面...' : '描述你想要的视频...'"
+                rows="1"
+                class="flex-1 resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[40px] max-h-[120px]"
+                :disabled="inputLoading"
+                @keydown="onKeydown"
+                @input="onInputEvent"
+                @click="(e) => checkRefTrigger(e.target as HTMLTextAreaElement)"
+                @blur="onInputBlur"
+              />
+              <button v-if="!inputLoading"
+                class="p-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 shrink-0 cursor-pointer disabled:opacity-50"
+                :disabled="!inputText.trim()" @click="onSubmit"
+              ><Send class="size-4" /></button>
+              <button v-else
+                class="p-2 rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90 shrink-0 cursor-pointer"
+                @click="stopStream"
+              ><Square class="size-4" /></button>
+            </div>
+          </PopoverAnchor>
+          <PopoverPortal>
+            <PopoverContent
+              side="top"
+              align="start"
+              :side-offset="6"
+              class="z-[100]"
+              @open-auto-focus.prevent
+              @close-auto-focus.prevent
+              @interact-outside.prevent
+            >
+              <ReferencePicker
+                :groups="suggest.groups.value"
+                :active-uid="suggest.activeUid.value"
+                :loading="suggest.loading.value"
+                @pick="addRef"
+                @hover="suggest.hover"
+              />
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
       </div>
     </div>
   </div>
